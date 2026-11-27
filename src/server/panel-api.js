@@ -1,4 +1,5 @@
 const fs = require('fs');
+const LOCALE = require('../locale');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
@@ -16,6 +17,8 @@ const meeting = require('../meetings/meeting');
 const { matchWebIntent } = require('../browser/web-intents');
 const watcher = require('../pc/watch');
 const forja = require('../projects/forja');
+const recipes = require('../ai/recipes');
+const uiPrefs = require('../ui-prefs');
 const tasks = require('../agenda/tasks');
 const devices = require('../pc/devices');
 const scanner = require('../documents/scan');
@@ -25,7 +28,6 @@ const audioIndex = require('../meetings/audio-index');
 const practica = require('../academic/practica');
 const backup = require('../projects/backup');
 const github = require('../projects/github');
-const entregas = require('../academic/entregas');
 const agenda = require('../agenda/agenda');
 const calendar = require('../agenda/calendar');
 const gui = require('../pc/gui');
@@ -473,7 +475,7 @@ function createPanelHandler(deps) {
     getUsageSnapshot, getPlans, notify,
     doPowerAction, POWER_ACTIONS, detectRequestedEngine, executeWithEngine, ollamaModels,
     enqueueTask, buildChatPrompt, cleanPlainText, scanAppsAndLinks,
-    queue, taskQueue, activeTasks, toolbox, inacap, brain, mediaTools, sendJson, readBody,
+    queue, taskQueue, activeTasks, toolbox, brain, mediaTools, sendJson, readBody,
     getTunnelUrl, restartBot, browserBridge, getGamingState, getPerfState, meetingManager, events, hardware
   } = deps;
 
@@ -760,6 +762,11 @@ self.addEventListener('notificationclick', (e) => {
           saveConfig(config); syncAgent?.();
           return sendJson(res, 200, { ok: true, message: 'Guardado. Lo uso desde tu próximo mensaje.' });
         }
+        if (body.action === 'features') {
+          config.features = profile.cleanFeatures(body.features);
+          saveConfig(config); syncAgent?.();
+          return sendJson(res, 200, { ok: true, message: 'Listo, ya quedó así.' });
+        }
         if (body.action === 'edit') { profile.editLine(body.kind, Number(body.line), body.old, body.text); syncAgent?.(); return sendJson(res, 200, { ok: true, message: body.text ? 'Corregido.' : 'Olvidado.' }); }
         if (body.action === 'add') { profile.addFact(body.text); return sendJson(res, 200, { ok: true, message: 'Lo voy a recordar.' }); }
         if (body.action === 'delete_shortcut') { brain.deleteShortcut(String(body.trigger || '')); return sendJson(res, 200, { ok: true, message: 'Atajo borrado.' }); }
@@ -862,6 +869,8 @@ self.addEventListener('notificationclick', (e) => {
       return sendJson(res, 200, {
         ...usage,
         ownerName: config.ownerName || '',
+        features: profile.features(config),
+        ui: uiPrefs.load(),
         queued: taskQueue.length,
         maxParallel: queue?.maxParallel || 2,
         activeTasks: [...activeTasks].map((t) => ({ id: t.id, title: t.title, engine: t.engine, chatId: t.chatId || null })),
@@ -923,7 +932,7 @@ self.addEventListener('notificationclick', (e) => {
         config.dailyBudget = Object.fromEntries(Object.entries(body.dailyBudget).map(([k, v]) => [k, Math.max(0, Math.round(Number(v) || 0))]).filter(([k, v]) => valid(k) && v > 0));
       }
       if (body.sessionMaxTurns) {
-        config.sessionMaxTurns = Math.max(2, Math.min(60, Number(body.sessionMaxTurns) || 12));
+        config.sessionMaxTurns = Math.max(2, Math.min(60, Number(body.sessionMaxTurns) || 8));
         agy.setSessionMaxTurns(config.sessionMaxTurns);
       }
       saveConfig(config);
@@ -1147,7 +1156,6 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         runningApps: Array.isArray(runningApps) ? runningApps : [],
         links,
         roots: ROOT_SHORTCUTS,
-        inacapConfigured: !!config.inacapIcsUrl,
         projectsDir: PROYECTOS_DIR
       });
     }
@@ -1206,63 +1214,6 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         return sendJson(res, 200, { ok: true, message: 'Memoria actualizada.' });
       }
       return sendJson(res, 400, { ok: false, message: 'Acción brain desconocida.' });
-    }
-
-    if (req.method === 'GET' && pathname === '/api/inacap') {
-      const today = new Date();
-      const todayDay = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-      const icsList = config.inacapIcsUrl ? await inacap.fetchPending(config.inacapIcsUrl, 45).catch(() => []) : [];
-      const siga = inacap.loadSiga();
-      const sigaList = inacap.upcomingSiga(45);
-      const merged = [...sigaList, ...icsList]
-        .sort((a, b) => a.due - b.due)
-        .map((ev) => {
-          const evDay = new Date(ev.due.getFullYear(), ev.due.getMonth(), ev.due.getDate()).getTime();
-          return {
-            summary: ev.title || ev.summary || '(sin título)',
-            course: ev.course,
-            dateStr: ev.dateStr || '',
-            dueIso: ev.due.toISOString(),
-            daysLeft: Math.round((evDay - todayDay) / 86400000)
-          };
-        });
-      return sendJson(res, 200, {
-        ok: true,
-        configured: !!config.inacapIcsUrl,
-        sigaConnected: !!siga?.updatedAt,
-        sigaUpdatedAt: siga?.updatedAt || null,
-        term: siga?.term || '',
-        courses: siga?.courses || [],
-        schedule: siga?.schedule || [],
-        items: merged
-      });
-    }
-    if (req.method === 'POST' && pathname === '/api/inacap') {
-      const { url } = JSON.parse(await readBody(req) || '{}');
-      if (!inacap.isValidUrl(String(url || '').trim())) {
-        return sendJson(res, 400, { ok: false, message: 'URL .ics inválida (debe ser de aai.inacap.cl o lms.inacap.cl)' });
-      }
-      config.inacapIcsUrl = String(url).trim();
-      saveConfig(config);
-      return sendJson(res, 200, { ok: true, message: 'Calendario Inacap conectado.' });
-    }
-    if (req.method === 'POST' && pathname === '/api/inacap/sync-siga') {
-      if (!browserBridge) return sendJson(res, 503, { ok: false, message: 'Extensión de navegador no conectada.' });
-      const body = JSON.parse(await readBody(req) || '{}');
-      try {
-        const data = await browserBridge.exec('siga_sync', { tabId: body.tabId }, 35000);
-        const saved = inacap.saveSiga(data);
-        return sendJson(res, 200, {
-          ok: true,
-          message: `SIGA sincronizado: ${saved.courses.length} ramos, ${saved.evaluations.length} evaluaciones.`,
-          siga: saved
-        });
-      } catch (e) {
-        const msg = /Acción desconocida:\s*siga_sync/i.test(e.message)
-          ? 'La extensión en Chrome sigue con la versión anterior. Recárgala en chrome://extensions (icono ↻) y reintenta.'
-          : e.message;
-        return sendJson(res, 502, { ok: false, message: msg });
-      }
     }
 
     if (req.method === 'GET' && pathname === '/api/gmail') {
@@ -1357,14 +1308,6 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       return sendJson(res, 200, { ok: true, text });
     }
 
-    // ---- Kit de entregas Inacap: ubica carpeta del ramo y guías; el panel abre un chat con el pedido listo ----
-    if (req.method === 'POST' && pathname === '/api/entrega/prepare') {
-      const { title, course, dueIso } = JSON.parse(await readBody(req) || '{}');
-      if (!title || !course) return sendJson(res, 400, { ok: false, message: 'Falta la evaluación o el ramo.' });
-      const p = entregas.plan({ title: String(title), course: String(course), dueIso });
-      return sendJson(res, 200, { ok: true, text: p.text, folder: p.folder, files: p.guides.map((g) => ({ path: g, name: path.basename(g) })) });
-    }
-
     // ---- Pendientes y recordatorios ----
     if (req.method === 'GET' && pathname === '/api/tasks') {
       return sendJson(res, 200, { ok: true, tasks: tasks.open().map((t) => ({ ...t, when: t.due ? tasks.fmtDue(t.due) : '' })) });
@@ -1384,7 +1327,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       return sendJson(res, 400, { ok: false, message: 'Acción desconocida.' });
     }
 
-    // ---- Agenda unificada (Google Calendar + Inacap + Tareas) ----
+    // ---- Agenda unificada (Google Calendar + Tareas) ----
     if (req.method === 'GET' && pathname === '/api/agenda') {
       const days = Number(urlObj.searchParams.get('days')) || 14;
       const resAgenda = await agenda.getUnifiedAgenda({ days, config });
@@ -1480,7 +1423,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       return sendJson(res, r.ok === false ? 400 : 200, r);
     }
 
-    // ---- Nota de voz y Dictado Google Speech (es-CL) + respaldo Whisper local ----
+    // ---- Nota de voz y Dictado Google Speech (idioma del sistema) + respaldo Whisper local ----
     if (req.method === 'POST' && pathname === '/api/voice-note/arm-chat') {
       chatDictateArmedUntil = Date.now() + 90000;
       return sendJson(res, 200, { ok: true });
@@ -1625,7 +1568,8 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       const body = JSON.parse(await readBody(req, 200000) || '{}');
       // Atajo enseñado ("cuando diga X haz Y"): se procesa lo que representa, por las mismas vías que si lo escribiera.
       const typed = String(body.value || '').trim();
-      const text = brain.expandShortcut(typed) || typed;
+      const shortcut = brain.findShortcut(typed);
+      const text = shortcut?.prompt || typed;
       const attachments = Array.isArray(body.attachments) ? body.attachments.filter(p => typeof p === 'string' && isAllowedPath(p, allowedRoots) && fs.existsSync(p)) : [];
       if (!text && !attachments.length) return sendJson(res, 400, { ok: false, message: 'Escribe un mensaje o adjunta un archivo.' });
       const promptText = text || 'Analiza los archivos adjuntos y dime qué contienen o qué puedo hacer con ellos.';
@@ -1638,6 +1582,12 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: updated.title, engine, task });
       };
       const plain = !attachments.length && !body.engine;
+
+      // Atajo con receta: repite los comandos de la última vez, sin IA. Si algo falla, sigue al modelo como siempre.
+      if (plain && shortcut?.run?.length) {
+        const out = await recipes.run(shortcut.run).catch(() => null);
+        if (out !== null) return localReply(out || 'Listo.', 'Atajo', 'chat', `atajo:${shortcut.trigger}`);
+      }
 
       // Enseñanzas ("recuerda que…", "cuando diga X haz Y", "qué sabes de mí"): memoria y atajos sin IA.
       const teach = plain ? brain.matchTeach(text) : null;
@@ -1670,7 +1620,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       if (backupIntent) {
         if (backupIntent.type === 'status') {
           const s = backup.loadState();
-          return localReply(s.lastOk ? `Último respaldo bien: ${new Date(s.lastOk).toLocaleString('es-CL')} en ${s.dest}.` : 'Todavía no hay un respaldo completo.', 'Respaldo', 'pc', 'backup:status');
+          return localReply(s.lastOk ? `Último respaldo bien: ${new Date(s.lastOk).toLocaleString(LOCALE)} en ${s.dest}.` : 'Todavía no hay un respaldo completo.', 'Respaldo', 'pc', 'backup:status');
         }
         backup.backup({ dest: config.backupDir || backup.DEFAULT_DEST }).then((r) => notify.add(r.ok ? 'system' : 'alert', 'Respaldo de proyectos', r.message));
         return localReply('Respaldando tus proyectos en segundo plano; te aviso al terminar.', 'Respaldo', 'pc', 'backup:run');
@@ -1890,8 +1840,9 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
             onSwitch: (model, why) => { job.engine = model; job.reason = why; signal(job); },
             getDelta: (sinceSeq) => brain.deltaChatContext(chatId, sinceSeq),
             onDelta: (t) => { job.partial = t; job.step = ''; signal(job); },
-            onTool: (name, state, detail) => {
+            onTool: (name, state, detail, fullCmd) => {
               signal(job);
+              if (state === 'DONE' && fullCmd) (job.commands ||= []).push(fullCmd);
               job.step = state === 'ACTIVE' ? name : '';
               job.stepDetail = state === 'ACTIVE' ? detail : '';
               if (state === 'DONE') job.tools = (job.tools || 0) + 1;
@@ -1909,6 +1860,8 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
             q: promptText, a: clean, attachments, engine: job.engine, task: route.task, actions: turnActions
           });
           agy.markSessionSeq(job.engine, chatId, turn.seq);
+          // Si se resolvió solo con comandos seguros, queda la receta para repetirlo sin IA cuando sea atajo.
+          if (!job.stopped && !/^(Error|No pude)/.test(clean)) { try { recipes.record(promptText, job.commands || []); } catch {} }
           job.actions = turn.actions;
           job.chatTitle = updated.title;
           job.message = clean;

@@ -497,7 +497,7 @@ async function setRouterMode(auto) { await api('/api/router', 'POST', { auto });
 async function saveRouter() {
   const routing = {};
   for (const t of routerData.value.tasks) routing[t.id] = t.model;
-  const r = await api('/api/router', 'POST', { routing, sessionMaxTurns: Number(routerData.value.sessionMaxTurns) || 12 });
+  const r = await api('/api/router', 'POST', { routing, sessionMaxTurns: Number(routerData.value.sessionMaxTurns) || 8 });
   toast(r.message);
 }
 async function addRoutine() {

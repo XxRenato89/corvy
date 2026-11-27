@@ -12,10 +12,6 @@ let FILE = path.join(__dirname, '..', '..', 'data', 'vocabulario.json');
 
 const DEFAULTS = [
   { term: 'Corvy', oye: ['corbi', 'corvi', 'korvy', 'corby'], auto: true },
-  { term: 'Inacap', oye: ['inaca'], auto: true },
-  { term: 'iCUE', oye: ['ai kiu', 'aikiu', 'i cue'], auto: true },
-  { term: 'BioMap', oye: ['bio map'], auto: true },
-  { term: 'Forja', oye: ['forha'], auto: true },
   { term: 'Tailscale', oye: ['tail scale', 'teil escel', 'teilskeil'], auto: true },
   { term: 'GitHub', oye: ['git hub', 'guit hub', 'guitjab'], auto: true },
   { term: 'Supabase', oye: ['supa beis', 'supabeis', 'supa base', 'supa veis', 'supabeys'], auto: true },
@@ -67,7 +63,7 @@ if (require.main === module) {
   const assert = require('assert');
   const os = require('os');
   FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'corvy-vocab-')), 'v.json');
-  assert.strictEqual(fix('hola corbi revisa inaca y apaga ai kiu'), 'hola Corvy revisa Inacap y apaga iCUE');
+  assert.strictEqual(fix('hola corbi sube a git hub y revisa versel'), 'hola Corvy sube a GitHub y revisa Vercel');
   assert.ok(fs.existsSync(FILE), 'crea el archivo con la lista por defecto');
   assert.strictEqual(fix('conecta la tabla en supa beis'), 'conecta la tabla en Supabase');
   assert.strictEqual(fix('vuelvo a su país mañana'), 'vuelvo a su país mañana', 'una palabra real no se toca');

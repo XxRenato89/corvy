@@ -2,52 +2,82 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <title>Corvy Browser</title>
+  <title>Corvy</title>
+  <link rel="stylesheet" href="ui.css">
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { width: 320px; background: #0f172a; color: #f1f5f9; font-family: system-ui, -apple-system, sans-serif; padding: 14px; }
-    .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-    .brand { display: flex; align-items: center; gap: 9px; font-weight: 800; font-size: 15px; }
-    .brand img { width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid #818cf8; }
-    .pill { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 99px; background: rgba(239,68,68,0.2); color: #fca5a5; }
-    .pill.on { background: rgba(74,222,128,0.18); color: #4ade80; }
-    .tab-box { background: #1e293b; border: 1px solid rgba(255,255,255,0.09); border-radius: 12px; padding: 9px 11px; margin-bottom: 10px; }
-    .tab-t { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .tab-u { font-size: 10.5px; opacity: 0.65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
-    .actions { display: flex; flex-direction: column; gap: 7px; }
-    button { cursor: pointer; border: none; border-radius: 11px; padding: 9px 12px; font-size: 12.5px; font-weight: 700; }
-    .btn-p { background: #818cf8; color: #0f172a; }
-    .btn-s { background: #334155; color: #f1f5f9; border: 1px solid rgba(255,255,255,0.1); }
-    .btn-g { background: rgba(255,255,255,0.06); color: #f1f5f9; border: 1px solid rgba(255,255,255,0.1); }
-    details { margin-top: 12px; background: #1e293b; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 8px 10px; }
-    summary { font-size: 11.5px; font-weight: 600; cursor: pointer; opacity: 0.85; }
-    label { display: block; font-size: 10.5px; opacity: 0.7; margin: 8px 0 3px; }
-    input { width: 100%; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.12); border-radius: 9px; padding: 7px 9px; color: #fff; font-size: 12px; outline: none; }
-    .save-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+    body { width: 340px; }
+    .wrap { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+    .head { display: flex; align-items: center; gap: 10px; }
+    .head .who { flex: 1; min-width: 0; }
+    .head .name { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+    .status { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--sub); }
+    .tab-card { display: flex; flex-direction: column; gap: 10px; }
+    .tab-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .tab-row .txt { min-width: 0; flex: 1; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .sec-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+    .sec-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--sub); display: flex; align-items: center; gap: 6px; }
+    .count { font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
+    .list { display: flex; flex-direction: column; gap: 2px; max-height: 210px; overflow-y: auto; }
+    .item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 8px; border-radius: 8px; text-align: left; }
+    .item:hover, .item:focus-visible { background: var(--surface-2); }
+    .item .txt { min-width: 0; flex: 1; }
+    .item .live { font-size: 10px; font-weight: 600; color: var(--accent); display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .empty { font-size: 12px; color: var(--sub); padding: 10px 8px; line-height: 1.45; }
+    .links { display: flex; gap: 6px; }
+    details summary { font-size: 12px; color: var(--sub); cursor: pointer; padding: 2px 0; }
+    details[open] summary { margin-bottom: 8px; }
+    label { display: block; font-size: 11px; color: var(--sub); margin: 8px 0 4px; }
+    .save-row { display: flex; justify-content: flex-end; margin-top: 10px; }
   </style>
 </head>
 <body>
-  <div class="head">
-    <div class="brand"><img src="icons/icon48.png" alt="Corvy"><span>Corvy Browser</span></div>
-    <span class="pill" id="statusPill">Desconectado</span>
+  <div class="wrap">
+    <header class="head">
+      <img class="avatar" src="icons/icon48.png" alt="">
+      <div class="who">
+        <div class="name">Corvy</div>
+        <div class="status"><span class="dot" id="dot"></span><span id="statusText">Conectando…</span></div>
+      </div>
+      <button class="icon-btn" id="btnPanel" title="Abrir corvyOS" aria-label="Abrir corvyOS">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
+      </button>
+    </header>
+
+    <section class="card tab-card">
+      <div class="tab-row">
+        <img class="fav" id="tabFav" alt="">
+        <div class="txt">
+          <div class="t1" id="tabTitle">Pestaña actual</div>
+          <div class="t2" id="tabHost">—</div>
+        </div>
+      </div>
+      <div class="row2">
+        <button class="btn primary" id="btnSide">Preguntar a Corvy</button>
+        <button class="btn" id="btnAnalyze">Resumir página</button>
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-head">
+        <div class="sec-title">Trabajando en <span class="count" id="count">0</span></div>
+        <div class="links">
+          <button class="link" id="btnUngroup" hidden>Desagrupar</button>
+          <button class="link danger" id="btnCloseAll" hidden>Cerrar todas</button>
+        </div>
+      </div>
+      <div class="list" id="list"></div>
+    </section>
+
+    <details>
+      <summary>Conexión local</summary>
+      <label for="serverUrl">URL de corvyOS</label>
+      <input id="serverUrl" type="text" placeholder="http://127.0.0.1:4322">
+      <label for="token">Token</label>
+      <input id="token" type="password" placeholder="panelToken">
+      <div class="save-row"><button class="btn" id="btnSave">Guardar y reconectar</button></div>
+    </details>
   </div>
-  <div class="tab-box">
-    <div class="tab-t" id="tabTitle">Pestaña actual</div>
-    <div class="tab-u" id="tabUrl">—</div>
-  </div>
-  <div class="actions">
-    <button class="btn-p" id="btnSide">Abrir chat lateral (Side Panel)</button>
-    <button class="btn-s" id="btnAnalyze">Analizar esta pestaña con Corvy</button>
-    <button class="btn-g" id="btnPanel">Abrir panel corvyOS</button>
-  </div>
-  <details>
-    <summary>Conexión local</summary>
-    <label>URL de corvyOS</label>
-    <input id="serverUrl" type="text" placeholder="http://127.0.0.1:4322">
-    <label>Token</label>
-    <input id="token" type="password" placeholder="panelToken">
-    <div class="save-row"><button class="btn-s" id="btnSave">Guardar y reconectar</button></div>
-  </details>
   <script src="local-config.js"></script>
   <script src="popup.js"></script>
 </body>

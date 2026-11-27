@@ -14,6 +14,7 @@ const learn = require('../ai/learn');
 const { findBrowserExe } = require('../browser/browser-bridge');
 const { spawn } = require('child_process');
 const notify = require('../notifications/notify');
+const uiPrefs = require('../ui-prefs');
 
 const CATALOG = [
   'calendar.list', 'calendar.add', 'agenda.summary',
@@ -25,7 +26,8 @@ const CATALOG = [
   'gpu.status', 'gpu.default', 'gpu.profile',
   'rgb.status', 'rgb.off', 'rgb.on',
   'phone.ring', 'phone.open_url', 'phone.clipboard',
-  'notify.push'
+  'notify.push',
+  'ui.get', 'ui.set'
 ];
 
 async function runAction(name, params = {}, deps = {}) {
@@ -40,7 +42,6 @@ async function runAction(name, params = {}, deps = {}) {
       const lines = [];
       if (a.nextUp) lines.push(`Próximo: ${a.nextUp.title} (${a.nextUp.start || ''})`);
       for (const e of (a.google?.events || []).slice(0, 5)) lines.push(`• [Calendar] ${e.title} (${e.start || ''})`);
-      for (const i of (a.inacap?.items || []).slice(0, 5)) lines.push(`• [Inacap] ${i.title} (${i.start || ''})`);
       for (const t of (a.tasks || []).slice(0, 5)) lines.push(`• [Tarea] ${t.title}${t.whenFormatted ? ` (${t.whenFormatted})` : ''}`);
       return { ok: true, message: lines.length ? lines.join('\n') : 'No tienes compromisos próximos en tu agenda.', data: a };
     }
@@ -98,6 +99,10 @@ async function runAction(name, params = {}, deps = {}) {
         return { ok: false, message: e.message };
       }
     }
+    case 'ui.get':
+      return { ok: true, ui: uiPrefs.load(), tabs: uiPrefs.TABS };
+    case 'ui.set':
+      return { ok: true, ui: uiPrefs.set(params), message: 'Interfaz actualizada: el panel la aplica al instante.' };
     case 'learn.save':
       return learn.saveRule(params);
     case 'learn.feedback':

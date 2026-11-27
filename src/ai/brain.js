@@ -11,6 +11,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const recipes = require('./recipes');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const CHATS_DIR = path.join(DATA_DIR, 'chats');
@@ -414,10 +415,11 @@ function forget(what) {
 const loadShortcuts = () => { const l = readJson(SHORTCUTS_PATH, []); return Array.isArray(l) ? l : []; };
 const saveShortcuts = (list) => fs.writeFileSync(SHORTCUTS_PATH, JSON.stringify(list, null, 2), 'utf8');
 
-function addShortcut(trigger, prompt, { pinned = false } = {}) {
+// run: comandos seguros que repiten el pedido sin IA (src/ai/recipes.js); sin run, el atajo va al modelo.
+function addShortcut(trigger, prompt, { pinned = false, run = null } = {}) {
   const key = normReq(trigger);
   const list = loadShortcuts().filter((s) => normReq(s.trigger) !== key);
-  list.push({ trigger: String(trigger).trim().slice(0, 60), prompt: String(prompt).trim().slice(0, 400), pinned, uses: 0, createdAt: new Date().toISOString() });
+  list.push({ trigger: String(trigger).trim().slice(0, 60), prompt: String(prompt).trim().slice(0, 400), pinned, uses: 0, createdAt: new Date().toISOString(), ...(run?.length ? { run } : {}) });
   saveShortcuts(list);
 }
 
@@ -430,7 +432,7 @@ function deleteShortcut(trigger) {
 }
 
 /** Si el mensaje es exactamente un atajo, devuelve lo que hay que pedir en su lugar (y cuenta el uso). */
-function expandShortcut(text) {
+function findShortcut(text) {
   const key = normReq(text);
   if (!key) return null;
   const list = loadShortcuts();
@@ -438,8 +440,9 @@ function expandShortcut(text) {
   if (!hit) return null;
   hit.uses = (hit.uses || 0) + 1;
   saveShortcuts(list);
-  return hit.prompt;
+  return hit;
 }
+const expandShortcut = (text) => findShortcut(text)?.prompt || null;
 
 /** Ejecuta una enseñanza y devuelve la respuesta para el chat. */
 function applyTeach(intent) {
@@ -473,6 +476,17 @@ const toHHMM = (min) => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
 // Pedidos que no son hábitos: los que Corvy escribió solo, confirmaciones y charla corta.
 const IGNORE_REQ = /^(si|no|ok|dale|gracias|listo|hola|chao|vale|bueno|perfecto|ya)$/;
 
+// Misma intención aunque cambien artículos, plurales o el nombre del asistente al inicio.
+const STOP = new Set(['el', 'la', 'los', 'las', 'mi', 'mis', 'tu', 'un', 'una', 'de', 'del', 'en', 'a', 'y', 'que', 'me', 'por', 'favor', 'porfa', 'corvy', 'oye', 'hola', 'puedes', 'podrias']);
+const intentWords = (k) => new Set(String(k).split(' ').filter((w) => w.length > 1 && !STOP.has(w)).map((w) => w.replace(/(es|s)$/, '')));
+function sameIntent(a, b) {
+  if (a === b) return true;
+  const wa = intentWords(a), wb = intentWords(b);
+  if (!wa.size || !wb.size) return false;
+  const inter = [...wa].filter((w) => wb.has(w)).length;
+  return inter / (wa.size + wb.size - inter) >= 0.75;
+}
+
 function recentRequests(days, now) {
   const since = now.getTime() - days * 86400000;
   return readJsonl(HISTORY_PATH)
@@ -492,11 +506,16 @@ function ideas(now = new Date(), { history = null } = {}) {
   const state = loadState();
   const dismissed = state.ideasDismissed || {};
   const taken = new Set([...loadRoutines().map((r) => normReq(r?.prompt)), ...loadShortcuts().flatMap((s) => [normReq(s.trigger), normReq(s.prompt)])]);
+  // Pedidos parecidos cuentan juntos ("revisa mis correos" = "revisa el correo").
   const groups = new Map();
-  for (const e of reqs) { if (!groups.has(e.key)) groups.set(e.key, []); groups.get(e.key).push(e); }
+  for (const e of reqs) {
+    const g = [...groups.keys()].find((k) => sameIntent(k, e.key)) || e.key;
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(e);
+  }
   const out = [];
   for (const [key, list] of groups) {
-    if (list.length < 3 || taken.has(key)) continue;
+    if (list.length < 3 || list.some((e) => taken.has(e.key))) continue;
     const text = list[list.length - 1].q.trim();
     const mid = median(list.map((e) => minuteOfDay(e.d)));
     const near = list.filter((e) => Math.abs(minuteOfDay(e.d) - mid) <= 60);
@@ -504,6 +523,9 @@ function ideas(now = new Date(), { history = null } = {}) {
     const idea = nearDays >= 3
       ? { id: `routine:${key}`, type: 'routine', prompt: text, time: toHHMM(Math.floor(mid / 5) * 5), count: list.length, text: `Pides "${text}" casi todos los días cerca de las ${toHHMM(Math.floor(mid / 5) * 5)}. ¿Lo hago solo a esa hora?` }
       : { id: `shortcut:${key}`, type: 'shortcut', prompt: text, count: list.length, text: `Has pedido "${text}" ${list.length} veces. ¿Lo dejo como botón de un toque?` };
+    idea.variants = [...new Set(list.map((e) => e.q.trim()))];
+    // Si alguna vez se resolvió solo con comandos seguros, el botón lo repite sin IA.
+    if (idea.type === 'shortcut' && idea.variants.some((q) => recipes.get(q))) idea.text = `Has pedido "${text}" ${list.length} veces. ¿Lo dejo como botón? Lo hago al instante y sin gastar tokens.`;
     if (!dismissed[idea.id]) out.push(idea);
   }
   return out.sort((a, b) => b.count - a.count).slice(0, 3);
@@ -518,7 +540,8 @@ function acceptIdea(id, now = new Date()) {
     fs.writeFileSync(ROUTINES_PATH, JSON.stringify(list, null, 2), 'utf8');
     return `Programado todos los días a las ${idea.time}: ${idea.prompt}`;
   }
-  addShortcut(idea.prompt, idea.prompt, { pinned: true });
+  const run = [...idea.variants].reverse().map((q) => recipes.get(q)).find(Boolean) || null;
+  addShortcut(idea.prompt, idea.prompt, { pinned: true, run });
   return `Listo, "${idea.prompt}" quedó como botón.`;
 }
 
@@ -560,7 +583,7 @@ function forNow(now = new Date(), { history = null, events = null } = {}) {
 module.exports = {
   MEMORY_PATH, HISTORY_PATH, ROUTINES_PATH, CHATS_DIR, RECENT_FILES_PATH, SHORTCUTS_PATH,
   init, scrubPersonal, backupMemory, logTurn, logEvent, recentTurns, historyCount, context, chatContext, deltaChatContext,
-  similarRequest, findRetry, matchTeach, applyTeach, expandShortcut, loadShortcuts, addShortcut, deleteShortcut, ideas, acceptIdea, dismissIdea, forNow,
+  similarRequest, findRetry, matchTeach, applyTeach, expandShortcut, findShortcut, sameIntent, loadShortcuts, addShortcut, deleteShortcut, ideas, acceptIdea, dismissIdea, forNow,
   getRecentFiles, recordRecentFile,
   listChats, getChat, createChat, ensureChat, renameChat, deleteChat, clearChat, appendChatTurn, rateTurn,
   dueRoutines, routineKey, loadRoutines, loadState, setState, markDone, dayKey
@@ -640,6 +663,10 @@ if (require.main === module) {
   ];
   const got = ideas(new Date(2026, 10, 14, 12), { history: hist });
   assert.deepStrictEqual(got.map((i) => [i.type, i.time || '']), [['routine', '08:05'], ['shortcut', '']]);
+  assert.ok(sameIntent(normReq('Corvy revisa mis correos'), normReq('revisa el correo')), 'parecidos cuentan juntos');
+  assert.ok(!sameIntent(normReq('pon lofi'), normReq('pon reggaeton')));
+  const hist2 = [at(10, 14, 0, 'revisa mis correos'), at(11, 22, 0, 'revisa el correo'), at(13, 3, 0, 'Corvy, revisa mis correos')];
+  assert.strictEqual(ideas(new Date(2026, 10, 14, 12), { history: hist2 })[0]?.count, 3);
   const now = new Date(2026, 10, 14, 8, 10);
   const fn = forNow(now, { history: hist, events: [{ t: new Date(2026, 10, 11, 8, 30).toISOString(), type: 'lock' }, { t: new Date(2026, 10, 12, 8, 0).toISOString(), type: 'lock' }] });
   assert.ok(fn.some((x) => x.kind === 'ask' && /revisa mis correos/i.test(x.value)));

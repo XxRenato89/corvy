@@ -27,8 +27,11 @@ const BRAIN_DIRS = [
   { dir: path.join(HOME, '.gemini', 'antigravity', 'brain'), convDir: null }
 ];
 // Cada turno de una sesión tibia relee toda la conversación (casi todo desde caché). Tope bajo = menos tokens.
-let sessionMaxTurns = 12;
-const setSessionMaxTurns = (n) => { sessionMaxTurns = Math.max(2, Math.min(60, Number(n) || 12)); };
+let sessionMaxTurns = 8;
+const setSessionMaxTurns = (n) => { sessionMaxTurns = Math.max(2, Math.min(60, Number(n) || 8)); };
+// Una sesión tibia relee todo su historial (incluidas salidas viejas de herramientas) en cada paso: si un turno ya
+// cargó más que esto, se cierra al terminar y el siguiente pedido parte liviano con solo el resumen del chat.
+const HEAVY_TURN_INPUT = 60000;
 // Agente propio de agy: su prompt reemplaza al genérico (que trae skills y plugins) y baja la base
 // de ~13,4K a ~8,7K tokens por llamada. Las instrucciones de Corvy viven aquí, no en cada mensaje.
 const AGENT_NAME = 'corvy';
@@ -143,7 +146,8 @@ function handleEvent(line, turn) {
     const su = ev.step_update;
     const params = su.tool_info?.parameters || {};
     const detail = String(params.CommandLine || params.AbsolutePath || params.TargetFile || params.Query || params.Url || '').replace(/\s+/g, ' ').slice(0, 90);
-    turn.onTool?.(su.tool_name || 'tool', su.state, detail);
+    // El 4.º dato es el comando completo: con él se arman los atajos sin IA (src/ai/recipes.js).
+    turn.onTool?.(su.tool_name || 'tool', su.state, detail, String(params.CommandLine || ''));
   } else if (ev.event === 'result') {
     turn.done({ ok: ev.result?.status === 'SUCCESS', text: ev.result?.response || turn.text, error: ev.result?.error || '', usage: ev.result?.usage || {}, conversationId: ev.result?.conversation_id });
   }
@@ -272,7 +276,7 @@ const pool = new Map(); // model -> WarmSession
 function getWarm(model, cwd, addDirs, chatId = null) {
   let s = pool.get(model);
   const mismatch = s && chatId && s.chatId && s.chatId !== chatId;
-  if (s && (!s.alive || s.turns >= sessionMaxTurns || mismatch)) {
+  if (s && (!s.alive || s.retire || s.turns >= sessionMaxTurns || mismatch)) {
     if (s.busy) return null;
     s.kill(); pool.delete(model); s = null;
   }
@@ -328,6 +332,7 @@ async function run(model, { preamble = '', message, chatId = null, getDelta = nu
     }
     session.primed = true;
     r = await session.send(content, { onDelta, onTool });
+    if ((r.usage?.input_tokens || 0) > HEAVY_TURN_INPUT || (r.usage?.cache_read_tokens || 0) > 8 * HEAVY_TURN_INPUT) session.retire = true;
     // Si la sesión murió sin responder nada, reintenta en frío una vez (salvo que la detuviera el usuario).
     if (!r.ok && !r.text && !session.alive && !session.stopped) r = await runCold(model, [preamble, message].filter(Boolean).join('\n\n'), { cwd, addDirs, onDelta, onTool, chatId });
     else r.warm = true;

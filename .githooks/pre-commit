@@ -1,0 +1,3 @@
+#!/bin/sh
+# Revisa que el commit no traiga datos privados de este PC (scripts/check-publish.js).
+exec node scripts/check-publish.js

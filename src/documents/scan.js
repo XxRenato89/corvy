@@ -51,8 +51,7 @@ if (require.main === module) {
     const assert = require('assert');
     assert.strictEqual(titleFrom('12\nInforme de Redes II\nalgo'), 'Informe de Redes II');
     assert.strictEqual(titleFrom('   \n123'), '');
-    assert.ok(fs.existsSync(PY), 'falta el python de tools/markitdown-venv');
-    console.log('OK scan.js');
+    console.log(fs.existsSync(PY) ? 'OK scan.js' : 'OK scan.js (sin tools/markitdown-venv: instálalo con npm run instalar)');
   } else {
     scan(args, path.join(os.tmpdir(), 'corvy-scan')).then((r) => console.log(r.pdf, r.txt, '\n', r.text.slice(0, 300))).catch((e) => { console.error(e.message); process.exit(1); });
   }

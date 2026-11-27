@@ -1,7 +1,7 @@
 /**
  * Corvy — Actividad del PC por día (data/activity.json) y resumen semanal del domingo (0 tokens).
  *   tick(gaming) cada minuto: suma 1 min encendido y, si hay juego en pantalla completa, 1 min a ese juego.
- *   weekly(): horas de PC y juegos, tokens de IA, pedidos, pendientes hechos y entregas de la semana que viene.
+ *   weekly(): horas de PC y juegos, tokens de IA, pedidos, y pendientes hechos.
  * Autotest: node src/activity.js
  */
 const fs = require('fs');
@@ -51,7 +51,7 @@ function tokensSince(since) {
 }
 
 /** Texto del resumen semanal. requests y tasksDone los pasa bot.js (vienen de brain y tasks). */
-function weekly({ now = new Date(), data = null, requests = 0, tasksDone = 0, inacapNext = [], usage = null } = {}) {
+function weekly({ now = new Date(), data = null, requests = 0, tasksDone = 0, usage = null } = {}) {
   const all = data || load();
   const days = lastDays(7, now).map((k) => all[k]).filter(Boolean);
   const prev = lastDays(14, now).slice(7).map((k) => all[k]).filter(Boolean);
@@ -69,8 +69,6 @@ function weekly({ now = new Date(), data = null, requests = 0, tasksDone = 0, in
     `• Me pediste ${requests} cosas; la IA gastó ${u.total >= 1e6 ? `${(u.total / 1e6).toFixed(1)} M` : `${Math.round(u.total / 1000)} K`} tokens en ${u.calls} llamadas.`,
     `• Pendientes completados: ${tasksDone}.`
   ];
-  if (inacapNext.length) lines.push(`• Inacap la próxima semana:\n${inacapNext.slice(0, 6).map((e) => `   ${e.due.toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric' })}: ${e.course ? `[${e.course}] ` : ''}${e.title}`).join('\n')}`);
-  else lines.push('• Inacap: nada vence la próxima semana.');
   return lines.join('\n');
 }
 
@@ -84,7 +82,7 @@ if (require.main === module) {
   for (let i = 0; i < 90; i++) tick({ active: true, app: 'League of Legends (TM) Client' }, now, data);
   assert.strictEqual(data['2026-11-15'].on, 210);
   assert.deepStrictEqual(data['2026-11-15'].games, { 'League of Legends': 90 });
-  const txt = weekly({ now, data, requests: 12, tasksDone: 3, usage: { total: 2500000, calls: 40 }, inacapNext: [{ due: new Date(2026, 10, 18), course: 'Redes', title: 'Control' }] });
-  assert.ok(txt.includes('PC encendido 3.5 h') && txt.includes('League of Legends 1.5 h') && txt.includes('2.5 M tokens') && txt.includes('[Redes] Control'));
+  const txt = weekly({ now, data, requests: 12, tasksDone: 3, usage: { total: 2500000, calls: 40 } });
+  assert.ok(txt.includes('PC encendido 3.5 h') && txt.includes('League of Legends 1.5 h') && txt.includes('2.5 M tokens'));
   console.log('OK activity.js');
 }

@@ -7,6 +7,7 @@
  * Autotest: node src/router.js
  */
 const fs = require('fs');
+const LOCALE = require('../locale');
 const path = require('path');
 const os = require('os');
 
@@ -31,7 +32,7 @@ const RULES = [
   ['heavy', /\b(analiza(lo)? a fondo|planifica|plan de|estrategia|compara (en detalle|a fondo)|informe completo|investigacion profunda|arquitectura|paso a paso detallado|evalua (todo|el proyecto))\b/, 3],
   ['media', /\b(imagen(es)?|foto(s)?|video(s)?|youtube|instagram|reel(s)?|tiktok|shorts|captura|mira (la|esta|el)|aprende de|whatsapp|navegador|pestana|firebase|chrome|brave|edge|sitio|pagina web)\b/, 3],
   ['code', /\b(codigo|programa(r|me)?|script|funcion|bug|error de|arregla|depura|refactor|commit|repo(sitorio)?|npm|node|python|react|expo|vercel|deploy|compila|api|endpoint|html|css|javascript|typescript)\b/, 2],
-  // Entregas de Inacap: documento largo + PPT + revisión contra rúbrica.
+  // Entregas (skill local): documento largo + PPT + revisión contra rúbrica.
   ['heavy', /(^|\s)\/entrega\b/, 6],
   // Forja (diseño de interfaces) necesita criterio visual y varios archivos: mismo modelo que código.
   ['code', /(^|\s)\/forja\b|\bcon forja\b|\bdisena(r|me)? (una |la |el |un )?(interfaz|pantalla|landing|web|pagina|app|dashboard|logo)\b/, 4],
@@ -156,7 +157,7 @@ function instantAnswer(text, snap, now = new Date()) {
   const ask = (re) => re.test(t);
   if (ask(/^(que hora es|hora|dime la hora|que hora tenemos)( ahora)?$/)) return `Son las ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}.`;
   if (ask(/^(que (dia|fecha) es( hoy)?|que dia de la semana es( hoy)?|fecha( de hoy)?|que dia estamos)$/)) {
-    const s = now.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const s = now.toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
     return `Hoy es ${s}.`;
   }
   if (!snap) return null;

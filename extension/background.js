@@ -358,6 +358,78 @@ async function verifyWhatsAppSend(tabId) {
   return { error: 'El texto sigue en el cuadro de WhatsApp y no se encontró el botón Enviar.' };
 }
 
+// ---- Pestañas de trabajo: Corvy junta lo que usa en el grupo "Corvy" y marca con un borde la página donde actúa ----
+const GROUP_TITLE = 'Corvy';
+// Acciones que no trabajan "en" una pestaña: no se agrupan ni se marcan.
+const NO_MARK = new Set(['tabs', 'close', 'reload_ext', 'download']);
+
+// Se inyecta en la página: borde índigo + etiqueta, en shadow DOM para no ensuciar snapshots (innerText) ni clics.
+function pageGlow(on, label) {
+  const ID = '__corvy_glow';
+  let host = document.getElementById(ID);
+  clearTimeout(window.__corvyGlowT);
+  if (!on) { host?.remove(); return; }
+  if (!host) {
+    host = document.createElement('div');
+    host.id = ID;
+    host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647';
+    const root = host.attachShadow({ mode: 'closed' });
+    root.innerHTML = `<style>
+      .b{position:fixed;inset:0;border:3px solid #818cf8;border-radius:6px;box-shadow:inset 0 0 22px rgba(129,140,248,.45);animation:p 2.2s ease-in-out infinite}
+      .t{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:6px 12px 6px 10px;border-radius:999px;background:#0f172a;color:#f1f5f9;border:1px solid #818cf8;font:600 12px/1.2 'Segoe UI',system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+      .d{width:8px;height:8px;border-radius:50%;background:#818cf8;animation:p 1.1s ease-in-out infinite}
+      @keyframes p{50%{opacity:.45}}
+      @media (prefers-reduced-motion:reduce){.b,.d{animation:none}}
+    </style><div class="b"></div><div class="t" role="status"><span class="d"></span><span class="l"></span></div>`;
+    host.__label = root.querySelector('.l');
+    document.documentElement.appendChild(host);
+  }
+  if (host.__label) host.__label.textContent = label;
+  // Se apaga solo si Corvy deja de actuar en esta pestaña.
+  window.__corvyGlowT = setTimeout(() => host.remove(), 8000);
+}
+
+async function setGlow(tabId, on, label = 'Corvy está trabajando aquí') {
+  try { await chrome.scripting.executeScript({ target: { tabId }, func: pageGlow, args: [on, label] }); } catch { /* chrome://, tienda, etc. */ }
+}
+
+async function addToCorvyGroup(tabId) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    // Pestañas fijadas o que ya están en un grupo tuyo se dejan donde están.
+    if (tab.pinned || tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) return;
+    const win = await chrome.windows.get(tab.windowId);
+    if (win.type !== 'normal') return;
+    const [g] = await chrome.tabGroups.query({ windowId: tab.windowId, title: GROUP_TITLE });
+    if (g) { await chrome.tabs.group({ groupId: g.id, tabIds: [tabId] }); return; }
+    const groupId = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: tab.windowId } });
+    await chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: 'purple', collapsed: false });
+  } catch { /* la pestaña se cerró o el navegador no admite grupos */ }
+}
+
+async function corvyTabs() {
+  const groups = await chrome.tabGroups.query({ title: GROUP_TITLE });
+  if (!groups.length) return [];
+  const all = await chrome.tabs.query({});
+  const ids = new Set(groups.map((g) => g.id));
+  return all.filter((t) => ids.has(t.groupId));
+}
+
+let lastWorkTab = null;
+async function runAction(action, params = {}) {
+  const mark = !NO_MARK.has(action);
+  if (mark && params.tabId) await setGlow(Number(params.tabId), true);
+  const data = await handleAction(action, params);
+  const tabId = Number(data?.tabId || data?.id || params.tabId) || null;
+  if (mark && tabId) {
+    lastWorkTab = tabId;
+    chrome.storage.session?.set({ lastWorkTab }).catch(() => {});
+    addToCorvyGroup(tabId);
+    setGlow(tabId, true);
+  }
+  return data;
+}
+
 async function handleAction(action, params = {}) {
   if (action === 'tabs') {
     const list = await chrome.tabs.query({});
@@ -414,6 +486,7 @@ async function handleAction(action, params = {}) {
   if (action === 'screenshot') {
     const tab = await getTargetTab(params.tabId);
     await chrome.tabs.update(tab.id, { active: true });
+    await setGlow(tab.id, false);
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
     return { dataUrl, title: tab.title, url: tab.url };
   }
@@ -668,6 +741,7 @@ async function handleAction(action, params = {}) {
     const tab = await getTargetTab(params.tabId);
     await chrome.tabs.update(tab.id, { active: true });
     await bringToFront(tab.windowId);
+    await setGlow(tab.id, false); // que el borde no salga en los cuadros capturados
     // Espera hasta 4 s a que el <video> cargue en SPAs (Instagram Reels, TikTok, YouTube Shorts).
     for (let attempt = 0; attempt < 8; attempt++) {
       const [{ result: ready }] = await chrome.scripting.executeScript({
@@ -853,7 +927,7 @@ async function handleAction(action, params = {}) {
         const lower = target.toLowerCase();
         const pane = document.querySelector('#pane-side');
         if (pane) {
-          // Primero el nombre exacto: con "contiene", "A" abría "claudios" y "Ana" podía abrir "Mariana".
+          // Primero el nombre exacto: con "contiene", "A" abría "Amigos" y "Ana" podía abrir "Mariana".
           const spans = [...pane.querySelectorAll('span[title]')];
           const title = (sp) => (sp.getAttribute('title') || '').trim();
           const sp = spans.find((s) => title(s).toLowerCase() === lower) || spans.find((s) => title(s).toLowerCase().includes(lower));
@@ -911,7 +985,8 @@ async function handleAction(action, params = {}) {
     const read = await execInTab(tab.id, (max) => {
       const main = document.querySelector('#main');
       if (!main) return { error: 'No hay ningún chat abierto en #main.' };
-      const title = (main.querySelector('header span[title]')?.getAttribute('title') || main.querySelector('header')?.innerText || '').split('\n')[0].trim();
+      // La primera línea del encabezado es el nombre; en grupos el primer span[title] dice "haz clic aquí para ver la información del grupo".
+      const title = (main.querySelector('header')?.innerText || main.querySelector('header span[title]')?.getAttribute('title') || '').split('\n')[0].trim();
       const rows = [...main.querySelectorAll('[data-id]')];
       let nextDl = 0;
       const messages = rows.slice(-max).map((m) => {
@@ -1007,130 +1082,11 @@ async function handleAction(action, params = {}) {
     });
     return { tabId: tab.id, ...result };
   }
-  if (action === 'siga_sync') {
-    const tab = await findSigaTab(params.tabId);
-    const data = await execInTab(tab.id, async () => {
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-
-      const findModalClose = () => [...document.querySelectorAll('button, [role="button"]')].find((b) => norm(b.innerText).toLowerCase() === 'close');
-      const findEvalTable = () => [...document.querySelectorAll('table')].find((t) => /NRO\s+EVALUACI[OÓ]N/i.test(t.innerText) && /PONDERACI[OÓ]N/i.test(t.innerText));
-
-      const closeModal = async () => {
-        const btn = findModalClose();
-        if (btn) btn.click();
-        for (let i = 0; i < 12; i++) {
-          if (!findEvalTable()) break;
-          await wait(100);
-        }
-      };
-
-      await closeModal();
-
-      const tables = [...document.querySelectorAll('table')];
-      const courseTable = tables.find((t) => /PROM\s*CURSO/i.test(t.innerText) && /ASISTENCIA/i.test(t.innerText));
-      if (!courseTable) return { error: 'No encontré la tabla de asignaturas en SIGA. Asegúrate de estar en Resumen Académico.' };
-
-      const courseRows = [...courseTable.querySelectorAll('tbody tr')].filter((tr) => tr.querySelectorAll('td').length >= 3);
-      const courses = [];
-      const evaluations = [];
-
-      for (const tr of courseRows) {
-        const tds = [...tr.querySelectorAll('td')];
-        const firstLines = (tds[0]?.innerText || '').split('\n').map((x) => norm(x)).filter(Boolean);
-        const name = firstLines[0] || '';
-        const code = firstLines[1] || '';
-        const lastGrade = norm(tds[1]?.innerText).replace(/\binfo\b/ig, '').trim();
-        const classAvg = norm(tds[2]?.innerText);
-        const attMatch = norm(tds[3]?.innerText).match(/(\d+%)/);
-        const attendance = attMatch ? attMatch[1] : norm(tds[3]?.innerText);
-        const teacherLines = (tds[4]?.innerText || '').split('\n').map((x) => norm(x)).filter(Boolean);
-        const teacher = teacherLines[0] || '';
-        const courseEntry = { name, code, lastGrade, classAvg, attendance, teacher };
-
-        // Abrir detalle del ramo y esperar su tabla de evaluaciones sin usar texto viejo.
-        await closeModal();
-        (tds[0] || tr).click();
-
-        let evalTable = null;
-        for (let i = 0; i < 25; i++) {
-          await wait(130);
-          const candidate = findEvalTable();
-          if (candidate && candidate.querySelectorAll('tbody tr').length > 0) {
-            evalTable = candidate;
-            break;
-          }
-        }
-
-        if (evalTable) {
-          const modalRoot = evalTable.closest('.modal, [role="dialog"], mat-dialog-container') || evalTable.parentElement?.parentElement || document;
-          const modalText = modalRoot.innerText || '';
-          const lastClassMatch = modalText.match(/Fecha\s+[UÚ]ltima\s+Clase:\s*([^\n]+)/i);
-          const statusMatch = modalText.match(/Situaci[oó]n\s+Final:\s*([^\n]+)/i);
-          if (lastClassMatch) courseEntry.lastClassDate = norm(lastClassMatch[1]);
-          if (statusMatch) courseEntry.finalStatus = norm(statusMatch[1]);
-
-          for (const er of evalTable.querySelectorAll('tbody tr')) {
-            const cells = [...er.querySelectorAll('td')].map((c) => norm(c.innerText));
-            if (cells.length >= 4 && cells[3]) {
-              evaluations.push({
-                course: name,
-                code,
-                nro: cells[0] || '',
-                description: cells[1] || '',
-                weight: cells[2] || '',
-                dateStr: cells[3] || '',
-                grade: cells[4] || '',
-                classAvg: cells[5] || ''
-              });
-            }
-          }
-          await closeModal();
-        }
-        courses.push(courseEntry);
-      }
-
-      // Horario semanal visible debajo del resumen.
-      const schedTable = [...document.querySelectorAll('table')].find((t) => /LUNES/i.test(t.tHead?.innerText || t.rows[0]?.innerText || ''));
-      const schedule = [];
-      if (schedTable) {
-        const headers = [...(schedTable.rows[0]?.cells || [])].map((c) => norm(c.innerText));
-        for (let r = 1; r < schedTable.rows.length; r++) {
-          const cells = [...schedTable.rows[r].cells].map((c) => norm(c.innerText));
-          const time = cells[0] || '';
-          if (!time) continue;
-          for (let c = 1; c < cells.length; c++) {
-            if (cells[c]) schedule.push({ day: headers[c] || `Dia ${c}`, time, detail: cells[c] });
-          }
-        }
-      }
-
-      const bodyTxt = document.body.innerText || '';
-      const termMatch = bodyTxt.match(/Resumen\s+Acad[eé]mico\s*\|\s*([A-Za-zÁÉÍÓÚáéíóúñÑ]+\s+\d{4})/i);
-      const studentEl = document.querySelector('header, .user-name, [class*="nombre"], h1, h2');
-      return {
-        term: termMatch ? norm(termMatch[1]) : '',
-        student: norm(studentEl?.innerText || '').slice(0, 80),
-        courses,
-        evaluations,
-        schedule
-      };
-    }, []);
-    if (data?.error) throw new Error(data.error);
-    return { tabId: tab.id, url: tab.url, ...(data || {}) };
-  }
   if (action === 'reload_ext') {
     setTimeout(() => chrome.runtime.reload(), 120);
     return { reloading: true };
   }
   throw new Error(`Acción desconocida: ${action}`);
-}
-
-async function findSigaTab(explicitId) {
-  if (explicitId) return chrome.tabs.get(explicitId);
-  const all = await chrome.tabs.query({ url: 'https://siga.inacap.cl/*' });
-  if (!all.length) throw new Error('No hay ninguna pestaña con SIGA (siga.inacap.cl) abierta.');
-  return all.find((t) => t.active) || all[0];
 }
 
 async function findWhatsAppTab(explicitId) {
@@ -1172,7 +1128,7 @@ async function connectWs() {
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === 'req' && msg.id) {
         try {
-          const data = await handleAction(msg.action, msg.params || {});
+          const data = await runAction(msg.action, msg.params || {});
           curWs.send(JSON.stringify({ type: 'res', id: msg.id, ok: true, data }));
         } catch (err) {
           curWs.send(JSON.stringify({ type: 'res', id: msg.id, ok: false, error: err.message }));

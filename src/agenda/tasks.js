@@ -5,6 +5,7 @@
  * Autotest: node src/tasks.js
  */
 const fs = require('fs');
+const LOCALE = require('../locale');
 const path = require('path');
 
 const TASKS_PATH = path.join(__dirname, '..', '..', 'data', 'tasks.json');
@@ -106,7 +107,7 @@ const fmtDue = (iso, now = new Date()) => {
   const d = new Date(iso);
   const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
-  return days === 0 ? `hoy ${hm}` : days === 1 ? `mañana ${hm}` : `${d.toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric' })} ${hm}`;
+  return days === 0 ? `hoy ${hm}` : days === 1 ? `mañana ${hm}` : `${d.toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric' })} ${hm}`;
 };
 
 /** Recordatorios que vencieron y aún no se avisaron; los marca como avisados. */

@@ -3,7 +3,7 @@
     <!-- Cabecera (.screen-head Console) -->
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <div class="text-xs text-muted-foreground">Google Calendar, Inacap y Tareas</div>
+        <div class="text-xs text-muted-foreground">Google Calendar y Tareas</div>
         <h2 class="m-0 font-display text-h3 md:text-[30px] font-semibold tracking-heading leading-heading">
           Agenda & Calendario
         </h2>
@@ -106,12 +106,12 @@
           </div>
         </template>
         <div v-else class="text-ui text-muted-foreground my-auto">
-          No hay compromisos próximos en Google Calendar ni evaluaciones en Inacap.
+          No hay compromisos próximos en Google Calendar ni tareas pendientes.
         </div>
       </div>
     </div>
 
-    <!-- Filtros por origen (Todos, Google Calendar, Inacap, Tareas) -->
+    <!-- Filtros por origen (Todos, Google Calendar, Tareas) -->
     <div class="flex items-center justify-between gap-2 flex-wrap">
       <div class="flex gap-1.5 overflow-x-auto pb-0.5">
         <button
@@ -208,7 +208,7 @@
     <div v-else class="p-6 bg-surface md:bg-surface-2 border border-border rounded-lg text-center flex flex-col items-center gap-2">
       <div class="text-md font-semibold">Sin eventos pendientes</div>
       <p class="m-0 text-ui text-muted-foreground">
-        {{ activeFilter === 'all' ? 'No hay compromisos próximos en Google Calendar ni evaluaciones de Inacap.' : 'No hay elementos con este filtro.' }}
+        {{ activeFilter === 'all' ? 'No hay compromisos próximos en Google Calendar ni tareas pendientes.' : 'No hay elementos con este filtro.' }}
       </p>
     </div>
 
@@ -263,7 +263,7 @@
             <input
               v-model="newEvent.location"
               type="text"
-              placeholder="Ej: Inacap Sala 302, Google Meet..."
+              placeholder="Ej: Oficina, Google Meet..."
               class="w-full min-h-10 px-3 rounded-sm border border-border bg-background text-foreground text-sm focus:border-primary outline-none"
             >
           </div>
@@ -296,7 +296,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue';
-import { api, toast } from '@/store';
+import { api, toast, LOCALE } from '@/store';
 
 const loading = ref(false);
 const savingEvent = ref(false);
@@ -305,12 +305,12 @@ const activeFilter = ref('all');
 const selectedDayKey = ref('');
 const calCursor = ref(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
 
-const counts = reactive({ total: 0, calendar: 0, inacap: 0, tasks: 0 });
+const counts = reactive({ total: 0, calendar: 0, tasks: 0 });
 const rawEvents = ref([]);
 const newEvent = reactive({ summary: '', start: '', end: '', location: '', description: '' });
 
 const toDateKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const calMonthLabel = computed(() => calCursor.value.toLocaleDateString('es-CL', { month: 'long', year: 'numeric' }));
+const calMonthLabel = computed(() => calCursor.value.toLocaleDateString(LOCALE, { month: 'long', year: 'numeric' }));
 
 function shiftMonth(delta) {
   calCursor.value = new Date(calCursor.value.getFullYear(), calCursor.value.getMonth() + delta, 1);
@@ -368,7 +368,6 @@ function initDefaultDates() {
 const filters = computed(() => [
   { id: 'all', label: 'Todos', count: counts.total },
   { id: 'calendar', label: 'Google Calendar', count: counts.calendar },
-  { id: 'inacap', label: 'Inacap', count: counts.inacap },
   { id: 'tasks', label: 'Tareas', count: counts.tasks }
 ]);
 
@@ -396,7 +395,7 @@ const groupedEvents = computed(() => {
     const d = ev.start ? new Date(ev.start) : new Date();
     const dateKey = toDateKey(d);
     if (!map.has(dateKey)) {
-      let dateLabel = d.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' });
+      let dateLabel = d.toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' });
       if (dateKey === todayKey) dateLabel = `Hoy · ${dateLabel}`;
       else if (dateKey === tomKey) dateLabel = `Mañana · ${dateLabel}`;
       const group = { dateKey, dateLabel, items: [] };
@@ -419,10 +418,10 @@ function formatEventTime(ev) {
   if (ev.allDay) return 'Todo el día';
   if (!ev.start) return 'Sin hora';
   const s = new Date(ev.start);
-  const sFmt = s.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+  const sFmt = s.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
   if (!ev.end) return sFmt;
   const e = new Date(ev.end);
-  const eFmt = e.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+  const eFmt = e.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
   return `${sFmt} – ${eFmt}`;
 }
 
@@ -447,14 +446,6 @@ async function loadAgenda(showToast = false) {
         allDay: !!e.isAllDay,
         daysLeft: calcDaysLeft(e.start)
       }));
-      const inaItems = (res.inacap?.items || []).map((e) => ({
-        ...e,
-        title: e.title || e.summary,
-        source: 'inacap',
-        badge: 'Inacap',
-        allDay: !!e.isAllDay,
-        daysLeft: calcDaysLeft(e.start)
-      }));
       const taskItems = (res.tasks || []).map((t) => ({
         id: t.id,
         rawId: t.raw?.id || String(t.id).replace(/^task-/, ''),
@@ -467,7 +458,7 @@ async function loadAgenda(showToast = false) {
         daysLeft: t.due ? calcDaysLeft(t.due) : 0
       }));
 
-      const merged = [...calItems, ...inaItems, ...taskItems].sort((a, b) => {
+      const merged = [...calItems, ...taskItems].sort((a, b) => {
         const ta = a.start ? new Date(a.start).getTime() : Infinity;
         const tb = b.start ? new Date(b.start).getTime() : Infinity;
         return ta - tb;
@@ -475,7 +466,6 @@ async function loadAgenda(showToast = false) {
 
       rawEvents.value = merged;
       counts.calendar = calItems.length;
-      counts.inacap = inaItems.length;
       counts.tasks = taskItems.length;
       counts.total = merged.length;
       if (showToast) toast(`Agenda al día (${counts.total} eventos)`);

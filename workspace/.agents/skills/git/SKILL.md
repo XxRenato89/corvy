@@ -37,5 +37,9 @@ description: Git y GitHub con gh - crear repositorios, ver cambios, hacer commit
 - gh para el flujo (gh pr create, gh pr checkout, gh pr review, gh run list), siempre con confirmación antes de commit o push.
 - .gitignore estricto (.env, claves, node_modules, .venv) y cero secretos en el código.
 
+## Repo de Corvy (público)
+- Cada commit pasa por `scripts/check-publish.js` (hook en `.githooks`). Si bloquea, quita el dato que indica o agrega el archivo a `.gitignore`. Nunca uses `--no-verify` ni cambies `core.hooksPath`; si crees que es un falso positivo, dile al usuario qué archivo y línea y deja que él decida.
+- Las skills nuevas quedan locales por defecto. Para publicar una, agrégala a la lista `!workspace/.agents/skills/<nombre>/` de `.gitignore` solo si el usuario lo pide y no menciona proyectos ni clientes.
+
 ## Al terminar
 - Entrega la URL del repo o del PR (`gh repo view --json url -q .url`).

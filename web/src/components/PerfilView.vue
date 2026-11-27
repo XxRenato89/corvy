@@ -38,6 +38,21 @@
         </div>
       </section>
 
+      <!-- Funciones que este usuario usa -->
+      <section class="p-5 bg-surface-2 border border-border rounded-lg" aria-labelledby="pf-feat">
+        <h3 id="pf-feat" class="m-0 text-base font-semibold">Funciones</h3>
+        <p class="m-0 mt-1 text-xs text-muted-foreground">Apaga lo que no usas: lo oculto del panel y no se lo explico al modelo, así gasto menos tokens.</p>
+        <div class="mt-3 flex flex-col gap-2">
+          <label v-for="f in p.featuresCatalog" :key="f.id" class="flex items-center justify-between gap-3 p-3 rounded-sm bg-surface border border-border cursor-pointer">
+            <span class="min-w-0">
+              <span class="block text-ui font-medium">{{ f.label }}</span>
+              <span class="block text-xs text-muted-foreground">{{ f.hint }}</span>
+            </span>
+            <input type="checkbox" class="size-4 accent-primary shrink-0" :checked="p.features[f.id]" :disabled="busy" @change="toggleFeature(f.id, $event.target.checked)">
+          </label>
+        </div>
+      </section>
+
       <!-- Ideas detectadas -->
       <section v-if="p.ideas?.length" class="p-5 bg-surface-2 border border-primary/40 rounded-lg" aria-labelledby="pf-ideas">
         <h3 id="pf-ideas" class="m-0 text-base font-semibold">Detecté esto en lo que me pides</h3>
@@ -122,7 +137,7 @@
 
 <script setup>
 import { computed, onActivated, onMounted, reactive, ref } from 'vue';
-import { api, toast } from '@/store';
+import { api, store, toast } from '@/store';
 import Button from '@/components/ui/Button.vue';
 import LearnedItem from '@/components/LearnedItem.vue';
 
@@ -156,6 +171,7 @@ async function post(body, after = load) {
 
 const toggleUse = (id) => { who.uses = who.uses.includes(id) ? who.uses.filter((u) => u !== id) : [...who.uses, id]; };
 const saveWho = () => post({ action: 'identity', ownerName: who.name, uses: who.uses });
+const toggleFeature = (id, on) => post({ action: 'features', features: { ...p.value.features, [id]: on } }, async () => { await load(); if (store.status) store.status.features = { ...p.value.features }; });
 const edit = ({ kind, item, text }) => post({ action: 'edit', kind, line: item.line, old: item.text, text });
 async function addFact() { if (await post({ action: 'add', text: newFact.value })) newFact.value = ''; }
 async function reset() { if (await post({ action: 'reset', confirm: confirm.value.trim().toLowerCase() })) confirm.value = ''; }

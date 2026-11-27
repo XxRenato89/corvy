@@ -6,6 +6,7 @@
  * Autotest: node src/practica.js test
  */
 const fs = require('fs');
+const LOCALE = require('../locale');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
@@ -37,7 +38,7 @@ function weekEntries(now = new Date(), entries = load()) {
   for (const e of entries) {
     const d = new Date(e.t);
     if (d < start || d >= end) continue;
-    const k = d.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' });
+    const k = d.toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' });
     if (!days.has(k)) days.set(k, []);
     days.get(k).push(e.text);
   }
@@ -76,7 +77,7 @@ async function weeklyReport({ now = new Date(), outDir, place = '' } = {}) {
   if (!days.length) return null;
   const { start, end } = weekRange(now);
   const last = new Date(end.getTime() - 86400000);
-  const fmt = (d) => d.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const fmt = (d) => d.toLocaleDateString(LOCALE, { day: '2-digit', month: '2-digit', year: 'numeric' });
   fs.mkdirSync(outDir, { recursive: true });
   const out = path.join(outDir, `Informe práctica ${fmt(start).replace(/\//g, '-')} a ${fmt(last).replace(/\//g, '-')}.docx`);
   return writeDocx({ period: `${fmt(start)} al ${fmt(last)}`, place, days }, out);
@@ -99,8 +100,10 @@ if (require.main === module) {
   const w = weekEntries(new Date(2026, 10, 19), entries);
   assert.strictEqual(w.length, 2);
   assert.deepStrictEqual(w[0].items, ['Revisé el rack', 'Crimpé cables']);
+  // El Word sale con el Python de MarkItDown (lo instala npm run instalar); sin él se prueba solo lo demás.
+  if (!fs.existsSync(PY)) { console.log('OK practica.js (sin tools/markitdown-venv: se omite el Word)'); return; }
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'corvy-prac-'));
-  writeDocx({ period: '16-11 al 22-11', place: 'SLEP Los Puelches', days: w }, path.join(outDir, 'x.docx'))
+  writeDocx({ period: '16-11 al 22-11', place: 'Centro de práctica de ejemplo', days: w }, path.join(outDir, 'x.docx'))
     .then((p) => { assert.ok(fs.statSync(p).size > 1000); fs.rmSync(outDir, { recursive: true, force: true }); console.log('OK practica.js'); })
     .catch((e) => { console.error(e.message); process.exit(1); });
 }

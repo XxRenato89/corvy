@@ -6,6 +6,7 @@
  *   exportProfile(config) / importProfile(data)        perfil portátil para llevarlo a otro PC
  *   reset()                      olvida todo lo aprendido (respalda antes en data/memory-backups)
  *   promptLine(config)           una línea con nombre y usos para el preámbulo del modelo
+ *   FEATURES / features(config)  funciones que cada usuario prende o apaga (todas prendidas por defecto)
  * Autotest: node src/ai/profile.js test
  */
 const fs = require('fs');
@@ -29,6 +30,15 @@ const USES = [
   { id: 'hogar', label: 'Día a día', hint: 'recordatorios, música y WhatsApp' }
 ];
 const USE_IDS = new Set(USES.map((u) => u.id));
+
+// Funciones opcionales: apagadas, Corvy no las menciona al modelo (menos tokens) y el panel las oculta.
+const FEATURES = [
+  { id: 'correo', label: 'Gmail', hint: 'correos sin leer en el resumen, el Hub y lo que sabe el modelo' },
+  { id: 'agenda', label: 'Google Calendar', hint: 'próximo compromiso en Inicio y en el contexto' },
+  { id: 'whatsapp', label: 'WhatsApp Web', hint: 'leer, enviar y bajar audios desde el navegador' }
+];
+const features = (config = {}) => Object.fromEntries(FEATURES.map((f) => [f.id, config.features?.[f.id] !== false]));
+const cleanFeatures = (obj) => Object.fromEntries(FEATURES.map((f) => [f.id, obj?.[f.id] !== false]));
 const cleanUses = (list) => [...new Set((Array.isArray(list) ? list : []).filter((u) => USE_IDS.has(u)))];
 
 const readText = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -56,6 +66,8 @@ function read(config = {}) {
     ownerName: config.ownerName || '',
     uses: cleanUses(config.uses),
     usesCatalog: USES,
+    features: features(config),
+    featuresCatalog: FEATURES,
     memory: parseSections(readText(FILES.memory)),
     rules,
     shortcuts: readJson(FILES.shortcuts, []),
@@ -142,7 +154,7 @@ function promptLine(config = {}) {
   return parts.join(' ');
 }
 
-module.exports = { USES, read, editLine, addFact, exportProfile, importProfile, reset, promptLine, cleanUses };
+module.exports = { USES, FEATURES, features, cleanFeatures, read, editLine, addFact, exportProfile, importProfile, reset, promptLine, cleanUses };
 
 if (require.main === module && process.argv[2] === 'test') {
   const assert = require('assert');
@@ -181,6 +193,8 @@ if (require.main === module && process.argv[2] === 'test') {
 
   assert.match(promptLine({ ownerName: 'Ana', uses: ['estudio', 'juegos'] }), /Ana.*estudiar, jugar/);
   assert.strictEqual(promptLine({}), '');
+  assert.deepStrictEqual(features({}), { correo: true, agenda: true, whatsapp: true }, 'todo prendido por defecto');
+  assert.deepStrictEqual(cleanFeatures({ correo: false, raro: false }), { correo: false, agenda: true, whatsapp: true });
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('OK profile.js');
 }

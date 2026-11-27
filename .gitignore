@@ -82,18 +82,6 @@ data/feedback.jsonl
 data/notifications.jsonl
 data/last-before.json
 
-# Skills personales (proyectos de clientes, Inacap) y Forja (incluye Hallmark, de terceros y sin licencia para redistribuir): solo en este PC
-workspace/.agents/skills/dhbr-kits/
-workspace/.agents/skills/emulador/
-workspace/.agents/skills/emuladores-flujos/
-workspace/.agents/skills/entregas/
-workspace/.agents/skills/proyecto-biomap/
-workspace/.agents/skills/proyecto-chamba-evelyn/
-workspace/.agents/skills/proyecto-colegio-maria-inmaculada/
-workspace/.agents/skills/proyecto-k18armitiendanube/
-workspace/.agents/skills/proyecto-rentacar/
-workspace/.agents/skills/resenas-humanas/
-workspace/.agents/skills/forja/
 
 # Respaldos locales
 *.bak
@@ -102,3 +90,39 @@ workspace/.agents/skills/forja/
 data/opencode-health.json
 **/.claude/settings.local.json
 mobile/.claude/
+
+# Skills: solo se publican las genéricas de esta lista. Las que Corvy crea al aprender, las de tus proyectos
+# y Forja (trae material de terceros) quedan en tu PC. Para publicar una nueva, agrégala aquí con "!".
+workspace/.agents/skills/*
+!workspace/.agents/skills/aprender/
+!workspace/.agents/skills/interfaz/
+!workspace/.agents/skills/archivos/
+!workspace/.agents/skills/arquitectura-limpia/
+!workspace/.agents/skills/claude/
+!workspace/.agents/skills/claude-rc/
+!workspace/.agents/skills/delegar/
+!workspace/.agents/skills/documentos/
+!workspace/.agents/skills/expo/
+!workspace/.agents/skills/fastapi/
+!workspace/.agents/skills/git/
+!workspace/.agents/skills/github-actions/
+!workspace/.agents/skills/investigar/
+!workspace/.agents/skills/metodo-corby/
+!workspace/.agents/skills/metodo-de-trabajo/
+!workspace/.agents/skills/navegador/
+!workspace/.agents/skills/pc/
+!workspace/.agents/skills/proyecto-corvy/
+!workspace/.agents/skills/proyectos/
+!workspace/.agents/skills/react-typescript/
+!workspace/.agents/skills/supabase/
+
+# Python compilado
+__pycache__/
+*.pyc
+
+# Palabras privadas que la revisión de publicación bloquea (scripts/check-publish.js)
+data/publish-blocklist.txt
+
+# Atajos sin IA y ajustes de interfaz de cada usuario
+data/recipes.json
+data/ui.json

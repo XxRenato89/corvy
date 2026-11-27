@@ -176,14 +176,14 @@
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { ChevronRight, Smartphone, X } from 'lucide-vue-next';
-import { api, copyToClipboard, enableBrowserPush, openClipboardModal, openInboxModal, openMobileModal, store, takeScreenshot, toast } from '@/store';
+import { api, copyToClipboard, enableBrowserPush, openClipboardModal, openInboxModal, openMobileModal, store, takeScreenshot, toast, LOCALE } from '@/store';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import Textarea from '@/components/ui/Textarea.vue';
 import QRCode from 'qrcode';
 import TailscaleSetup from '@/components/TailscaleSetup.vue';
 
-const NOTE_KIND = { routine: 'Rutina', alert: 'Alerta', mail: 'Correo', inacap: 'Inacap', idea: 'Idea', file: 'Archivo', system: 'Sistema' };
+const NOTE_KIND = { routine: 'Rutina', alert: 'Alerta', mail: 'Correo', idea: 'Idea', file: 'Archivo', system: 'Sistema' };
 const ntfyDraft = ref('');
 const cmdkQuery = ref('');
 const cmdkSel = ref(0);
@@ -199,7 +199,7 @@ const pushStatusText = computed(() => {
   return Notification.permission === 'denied' ? 'Bloqueadas en el navegador' : 'Desactivadas';
 });
 
-const fmtDate = (t) => new Date(t).toLocaleString('es-CL', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+const fmtDate = (t) => new Date(t).toLocaleString(LOCALE, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 const inboxItems = computed(() => (store.modal?.kind === 'inbox' ? store.modal.data?.items || [] : []));
 const unreadCount = computed(() => inboxItems.value.filter((n) => !n.read).length);
@@ -212,7 +212,7 @@ const inboxGroups = computed(() => {
   for (const n of inboxItems.value) {
     const d = new Date(n.t);
     const k = dayKey(d);
-    const label = k === today ? 'Hoy' : k === yesterday ? 'Ayer' : d.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'short' });
+    const label = k === today ? 'Hoy' : k === yesterday ? 'Ayer' : d.toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'short' });
     const last = groups[groups.length - 1];
     if (last && last.label === label) last.items.push(n);
     else groups.push({ label, items: [n] });
@@ -221,13 +221,12 @@ const inboxGroups = computed(() => {
 });
 const fmtTime = (t) => {
   const d = new Date(t);
-  return dayKey(d) === dayKey(new Date()) ? d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }) : fmtDate(t);
+  return dayKey(d) === dayKey(new Date()) ? d.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }) : fmtDate(t);
 };
 const KIND_STYLE = {
   routine: { glyph: 'R', cls: 'bg-secondary text-primary' },
   alert: { glyph: '!', cls: 'bg-amber-400/15 text-amber-300' },
   mail: { glyph: '@', cls: 'bg-violet-400/20 text-violet-300' },
-  inacap: { glyph: 'IN', cls: 'bg-emerald-400/15 text-emerald-300' },
   idea: { glyph: '+', cls: 'bg-cyan-400/15 text-cyan-300' },
   system: { glyph: 'i', cls: 'bg-white/10 text-foreground' }
 };
@@ -254,7 +253,6 @@ function noticeAction(n) {
   if (filePathOf(n)) return null;
   if (n.kind === 'alert' && /^Cuota baja/i.test(n.title)) return { label: 'Ver uso de IA', run: () => { store.modal = null; store.tab = 'cuota'; } };
   if (n.kind === 'alert' && GPU_RE.test(`${n.title} ${n.body}`)) return { label: 'Ver procesos', run: () => goHub('cloud') };
-  if (n.kind === 'inacap') return { label: 'Ver evaluaciones', run: () => goHub('academico') };
   if (n.kind === 'mail') return { label: 'Resumir', run: () => toChat(n, { lead: 'Resume este correo en 3 líneas y dime si requiere que haga algo:', send: true }) };
   if (n.kind === 'system') return null;
   return { label: 'Seguir en el chat', run: () => toChat(n) };

@@ -65,6 +65,7 @@ function stop(dir = DEFAULT_DIR) {
 
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
 function matchIntent(text) {
+  if (!fs.existsSync(STUDIO)) return null; // Forja es una skill local opcional: sin ella, "abre forja" va al modelo
   const t = norm(text).replace(/[.!?¡¿]/g, '');
   if (/^(abre|abrir|inicia|iniciar|levanta|prende|enciende)( el)? forja( studio)?$|^forja studio$/.test(t)) return { type: 'start' };
   if (/^(cierra|cerrar|apaga|deten|detener|para)( el)? forja( studio)?$/.test(t)) return { type: 'stop' };
@@ -85,10 +86,13 @@ if (require.main === module) {
   const [cmd, ...rest] = process.argv.slice(2);
   if (cmd === 'test') {
     const assert = require('assert');
-    assert.deepStrictEqual(matchIntent('Abre Forja'), { type: 'start' });
-    assert.deepStrictEqual(matchIntent('cierra forja studio.'), { type: 'stop' });
-    assert.strictEqual(matchIntent('abre forja y diseña una landing'), null);
-    assert.ok(fs.existsSync(STUDIO), 'falta studio-server.js en la skill forja');
+    if (fs.existsSync(STUDIO)) {
+      assert.deepStrictEqual(matchIntent('Abre Forja'), { type: 'start' });
+      assert.deepStrictEqual(matchIntent('cierra forja studio.'), { type: 'stop' });
+      assert.strictEqual(matchIntent('abre forja y diseña una landing'), null);
+    } else {
+      assert.strictEqual(matchIntent('Abre Forja'), null, 'sin la skill forja no se intercepta el pedido');
+    }
     console.log('OK forja.js');
   } else if (cmd === 'stop') {
     console.log(stop() ? 'Forja Studio cerrado.' : 'Forja Studio no estaba corriendo.');

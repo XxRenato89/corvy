@@ -15,8 +15,6 @@ const SITES = {
   'google drive': 'https://drive.google.com/',
   drive: 'https://drive.google.com/',
   calendario: 'https://calendar.google.com/',
-  siga: 'https://siga.inacap.cl/',
-  inacap: 'https://aai.inacap.cl/my/',
   netflix: 'https://www.netflix.com/',
   spotify: 'https://open.spotify.com/'
 };

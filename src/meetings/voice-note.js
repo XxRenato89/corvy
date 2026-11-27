@@ -1,9 +1,10 @@
 /**
- * Corvy — Voz -> texto con Google Speech Recognition (es-CL, <1s) y respaldo local faster-whisper.
+ * Corvy — Voz -> texto con Google Speech Recognition (idioma del sistema, <1s) y respaldo local faster-whisper.
  *   transcribe(audio) -> texto limpio con vocabulario de Corvy corregido.
  * Uso: node src/meetings/voice-note.js <audio>
  */
 const fs = require('fs');
+const LOCALE = require('../locale');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
@@ -13,7 +14,7 @@ const FFMPEG = fs.existsSync('C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe')
   : 'ffmpeg';
 const WHISPER_PY = require('../paths').whisperPython();
 const SCRIPT = path.join(__dirname, 'transcribe-meeting.py');
-const GOOGLE_SPEECH_URL = 'http://www.google.com/speech-api/v2/recognize?client=chromium&lang=es-CL&key=AIzaSyBOti4mM-6x9WDnZIjIeyEU21OpBXqWBgw&pFilter=0';
+const GOOGLE_SPEECH_URL = `http://www.google.com/speech-api/v2/recognize?client=chromium&lang=${LOCALE}&key=AIzaSyBOti4mM-6x9WDnZIjIeyEU21OpBXqWBgw&pFilter=0`;
 
 const run = (bin, args, timeout) => new Promise((resolve, reject) => {
   execFile(bin, args, { windowsHide: true, timeout }, (e, out, err) => (e ? reject(new Error(String(err || e.message).trim().split('\n').pop())) : resolve(out)));

@@ -198,9 +198,14 @@ async function init() {
     e.preventDefault();
     const v = $('input').value;
     $('input').value = '';
+    $('input').style.height = '';
     sendText(v);
   });
 
+  $('input').addEventListener('input', (e) => {
+    e.target.style.height = 'auto';
+    e.target.style.height = `${e.target.scrollHeight}px`;
+  });
   $('input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();

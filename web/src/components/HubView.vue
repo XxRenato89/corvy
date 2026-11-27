@@ -29,10 +29,10 @@
       >Sobre ti</button>
     </div>
 
-    <!-- Cabecera y selector de sub-vista (Inacap · Archivos · Sistema) -->
+    <!-- Cabecera y selector de sub-vista (Correo · Archivos · Sistema) -->
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <div class="text-xs text-muted-foreground">Inacap · Archivos · Sistema</div>
+        <div class="text-xs text-muted-foreground">{{ SUBS.map((s) => s.label).join(' · ') }}</div>
         <h2 class="m-0 font-display text-h3 md:text-[30px] font-semibold tracking-heading leading-heading">
           Hub de proyectos y archivos
         </h2>
@@ -52,110 +52,9 @@
     </div>
 
     <!-- =========================================================== -->
-    <!-- SUB 1: INACAP (Ramos SIGA, Evaluaciones 45d, Gmail no leídos) -->
+    <!-- SUB 1: CORREO (Gmail no leídos)                             -->
     <!-- =========================================================== -->
-    <div v-if="sub === 'academico'" class="grid grid-cols-1 md:grid-cols-12 gap-3.5 md:gap-4">
-      <!-- Ramos SIGA -->
-      <div class="md:col-span-6 p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
-        <div class="flex items-center justify-between flex-wrap gap-2">
-          <div>
-            <h3 class="m-0 text-base font-semibold">Inacap</h3>
-            <div class="text-xs text-muted-foreground">
-              {{ inacap.sigaConnected ? `SIGA · ${inacap.term || 'Sincronizado'}` : 'SIGA & Calendario AAI' }}
-            </div>
-          </div>
-          <div class="flex gap-1.5">
-            <button
-              type="button"
-              class="min-h-8.5 px-3 rounded-sm border border-primary bg-soft text-foreground text-xs font-semibold cursor-pointer"
-              :disabled="syncingSiga"
-              @click="syncSiga"
-            >{{ syncingSiga ? 'Sincronizando…' : 'Sync SIGA' }}</button>
-            <button
-              type="button"
-              class="min-h-8.5 px-2.5 rounded-sm border border-border bg-background text-xs cursor-pointer"
-              @click="loadInacap"
-            >Actualizar</button>
-          </div>
-        </div>
-
-        <div v-if="!inacap.configured && !inacap.sigaConnected" class="flex gap-2">
-          <input
-            v-model="inacapUrl"
-            type="text"
-            placeholder="Opcional: URL .ics de aai.inacap.cl"
-            class="flex-1 min-h-9.5 px-3 rounded-sm border border-border bg-background text-foreground text-ui"
-          >
-          <button
-            type="button"
-            class="min-h-9.5 px-3.5 rounded-sm border border-primary bg-primary text-primary-foreground text-ui font-semibold cursor-pointer"
-            @click="saveInacap"
-          >Conectar</button>
-        </div>
-
-        <table v-if="inacap.courses.length" class="w-full border-collapse text-ui">
-          <thead>
-            <tr>
-              <th class="text-left py-2 px-1.5 text-muted-foreground font-medium border-b border-border">Ramo</th>
-              <th class="text-right py-2 px-1.5 text-muted-foreground font-medium border-b border-border tabular-nums">Nota</th>
-              <th class="text-right py-2 px-1.5 text-muted-foreground font-medium border-b border-border tabular-nums">Asistencia</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="c in inacap.courses" :key="c.code || c.name">
-              <td class="py-2.5 px-1.5 border-b border-border font-medium">{{ c.name }}</td>
-              <td class="py-2.5 px-1.5 border-b border-border text-right tabular-nums font-semibold">{{ c.lastGrade || 'S/N' }}</td>
-              <td class="py-2.5 px-1.5 border-b border-border text-right tabular-nums text-cool">{{ c.attendance || '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- Evaluaciones próximos 45 días -->
-      <div class="md:col-span-6 p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
-        <div class="flex items-center justify-between gap-2">
-          <h3 class="m-0 text-base font-semibold">Evaluaciones</h3>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">próximos 45 días</span>
-        </div>
-
-        <div class="flex flex-col">
-          <div
-            v-for="(ev, i) in inacap.items.slice(0, 10)"
-            :key="i"
-            class="flex items-center justify-between gap-3 py-2.5 border-b border-border first:pt-0 last:border-b-0 last:pb-0"
-          >
-            <div class="flex items-center gap-2.5 min-w-0 flex-1">
-              <span class="w-10 shrink-0 flex flex-col items-center font-mono tabular-nums">
-                <span class="text-base font-semibold leading-tight">{{ evDay(ev.dueIso) }}</span>
-                <span class="text-3xs uppercase text-muted-foreground">{{ evMonth(ev.dueIso) }}</span>
-              </span>
-              <div class="min-w-0 flex-1">
-                <div class="text-ui md:text-sm font-medium truncate">{{ ev.summary }}</div>
-                <div class="text-xs text-muted-foreground truncate">{{ ev.course }}</div>
-              </div>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <span
-                class="text-2xs font-semibold tabular-nums px-2 py-0.5 rounded-full"
-                :class="ev.daysLeft <= 2 ? 'bg-primary text-primary-foreground font-semibold' : 'text-cool'"
-              >{{ fmtDaysLeft(ev.daysLeft) }}</span>
-              <button
-                type="button"
-                class="min-h-8 px-3 rounded-sm border border-border bg-surface-2 md:bg-background text-xs font-medium cursor-pointer"
-                @click="prepareEntrega(ev)"
-              >Preparar</button>
-            </div>
-          </div>
-          <div v-if="(inacap.configured || inacap.sigaConnected) && !inacap.items.length" class="text-ui text-muted-foreground">
-            Sin evaluaciones próximas en los siguientes 45 días.
-          </div>
-          <div v-if="!inacap.configured && !inacap.sigaConnected" class="text-ui text-muted-foreground">
-            Conecta SIGA o el calendario .ics para ver tus evaluaciones.
-          </div>
-        </div>
-      </div>
-
-      <!-- Gmail no leídos -->
+    <div v-if="sub === 'correo'" class="grid grid-cols-1 md:grid-cols-12 gap-3.5 md:gap-4">
       <div class="md:col-span-12 p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-2.5">
         <div class="flex items-center justify-between gap-2">
           <h3 class="m-0 text-base font-semibold">Gmail no leídos</h3>
@@ -240,7 +139,7 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex gap-1.5 overflow-x-auto">
             <button
-              v-for="d in [{ id: 'corvy', label: 'Corvy' }, { id: 'proyectos', label: 'Proyectos' }, { id: 'inacap', label: 'Inacap' }, { id: 'downloads', label: 'Descargas' }]"
+              v-for="d in [{ id: 'corvy', label: 'Corvy' }, { id: 'proyectos', label: 'Proyectos' }, { id: 'downloads', label: 'Descargas' }]"
               :key="d.id"
               type="button"
               class="min-h-8 px-3 rounded-sm border border-border bg-surface-2 md:bg-background text-xs font-medium cursor-pointer hover:border-primary"
@@ -377,17 +276,14 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { api, inApp, nativeSend, openMobileModal, store, toast } from '@/store';
+import { api, inApp, nativeSend, openMobileModal, store, toast, featureOn } from '@/store';
 
-const SUBS = [
-  { id: 'academico', label: 'Inacap' },
+const SUBS = computed(() => [
+  ...(featureOn('correo') ? [{ id: 'correo', label: 'Correo' }] : []),
   { id: 'archivos', label: 'Archivos' },
   { id: 'cloud', label: 'Sistema' }
-];
-const sub = ref('academico');
-const inacap = reactive({ configured: false, sigaConnected: false, term: '', courses: [], items: [] });
-const inacapUrl = ref('');
-const syncingSiga = ref(false);
+]);
+const sub = ref(featureOn('correo') ? 'correo' : 'archivos');
 const gmailItems = ref([]);
 const gmailEmptyText = ref('Sin correos nuevos sin leer.');
 const filesDir = ref('corvy');
@@ -411,47 +307,8 @@ function setSub(s) {
   if (s === 'cloud') { loadCloud(false); loadProcs(); }
 }
 
-function fmtDaysLeft(d) {
-  if (d <= 0) return 'HOY';
-  return d === 1 ? '1 día' : `${d} días`;
-}
-function evDay(iso) {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '--' : String(d.getDate()).padStart(2, '0');
-}
-function evMonth(iso) {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('es-CL', { month: 'short' }).replace('.', '');
-}
 const extOf = (name) => (String(name).split('.').pop() || '').slice(0, 4).toUpperCase();
 
-async function loadInacap() {
-  try {
-    const d = await api('/api/inacap');
-    inacap.configured = !!d.configured;
-    inacap.sigaConnected = !!d.sigaConnected;
-    inacap.term = d.term || '';
-    inacap.courses = d.courses || [];
-    inacap.items = d.items || [];
-  } catch {}
-}
-async function syncSiga() {
-  syncingSiga.value = true;
-  try {
-    const r = await api('/api/inacap/sync-siga', 'POST', {});
-    toast(r.message || 'SIGA sincronizado');
-    await loadInacap();
-  } catch (e) { toast(e.message); }
-  finally { syncingSiga.value = false; }
-}
-async function prepareEntrega(ev) {
-  try {
-    const d = await api('/api/entrega/prepare', 'POST', { title: ev.summary, course: ev.course, dueIso: ev.dueIso });
-    store.chatPrefill = { text: d.text, files: d.files, newThread: true, title: `Entrega: ${ev.course}`.slice(0, 60), send: true };
-    store.tab = 'chat';
-  } catch (e) { toast(e.message); }
-}
-async function saveInacap() { await api('/api/inacap', 'POST', { url: inacapUrl.value }); toast('Inacap conectado'); loadInacap(); }
 async function loadGmail() {
   gmailEmptyText.value = 'Consultando Gmail...';
   try {
@@ -489,5 +346,5 @@ async function killProc(pid) { const r = await api('/api/action', 'POST', { type
 
 watch(() => store.hubSub, (s) => { if (s) { setSub(s); store.hubSub = ''; } }, { immediate: true });
 
-onMounted(() => { loadInacap(); loadGmail(); });
+onMounted(() => { if (sub.value === 'correo') loadGmail(); else setSub(sub.value); });
 </script>

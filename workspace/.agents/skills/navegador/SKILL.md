@@ -53,3 +53,13 @@ description: Controlar el navegador del usuario (pestañas, leer WhatsApp Web / 
 
 ## WhatsApp: chats largos (2026-11-26) — Sesión con Claude 2026-11-26
 - El TEXTO VISIBLE del snapshot se corta a 7000 caracteres: en un chat largo el borrador puede no aparecer ahí. Para confirmar que hay borrador mira que exista el botón Enviar en el cuadro del chat correcto, y después de enviar verifica con wa-chat que el mensaje salió 1 vez y completo.
+
+## Más comandos (antes estaban en las instrucciones fijas de Corvy)
+
+- Abrir el navegador si está cerrado: `launch [url]` (se abre y conecta la extensión solo).
+- WhatsApp Web: `wa-unread` y `wa-chat "<nombre>"` (abre WhatsApp si no estaba y espera). Enviar SOLO con `wa-send "<chat>" "<texto>"`: abre el chat, verifica el encabezado y envía en un paso. `ENVIADO` = listo, no lo repitas ni releas el chat; `NO_ENVIADO` = avisa sin reintentar. No uses `eval` en WhatsApp (su CSP lo bloquea).
+- Notas de voz: abre el chat con `wa-chat` y usa `wa-audios <n>`; baja las últimas n a Descargas y devuelve `[ARCHIVO: ruta]`. Quedan marcadas como escuchadas: úsalo solo si el usuario pidió revisar o bajar audios.
+- Videos en lote, en segundo plano (yt-dlp + ffmpeg + OCR + voz, sin robar el foco): `video-batch --profile <url_perfil> --limit 10`, `video-batch <url1> <url2>` o `video <url>`.
+- Mostrar un cambio visual: `screenshot [tabId]` devuelve `[ARCHIVO: ruta.png]` para pegar en la respuesta.
+- Antes y después al editar una interfaz abierta: `before [url_o_tabId]`, aplica los cambios en el código y luego `after [tabId]`. Revisa la imagen lado a lado; si `ESTADO_COMPARACION` dice `AUTO_CORREGIR`, corrige lo indicado y repite `after` hasta que diga OK. Entrega la línea `[ARCHIVO: ruta_antes_despues.jpg]`.
+- Elegir videos u opciones con imagen: `yt-videos` (o `yt-videos N --query texto`) y copia tal cual sus líneas `[OPCION]`; el panel las muestra como tarjetas. Si piden uno al azar o tu recomendación, márcalo `[OPCION*]` y no lo reproduzcas hasta que confirme.

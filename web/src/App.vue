@@ -31,7 +31,7 @@
         </div>
 
         <button
-          v-for="t in desktopTabs"
+          v-for="t in shownDesktopTabs"
           :key="t.id"
           type="button"
           class="group flex items-center gap-3 w-full min-h-10 px-3 rounded-sm text-sm text-left whitespace-nowrap cursor-pointer transition-colors"
@@ -76,7 +76,7 @@
       aria-label="Navegación móvil"
     >
       <button
-        v-for="t in mobileTabs"
+        v-for="t in shownMobileTabs"
         :key="t.id"
         type="button"
         class="min-h-12 flex flex-col items-center justify-center gap-1 rounded-sm border-0 text-2xs whitespace-nowrap cursor-pointer transition-colors"
@@ -101,7 +101,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Activity, Calendar, Folder, LayoutGrid, MessageSquare, MoreHorizontal, Settings, Terminal, UserRound } from 'lucide-vue-next';
 import { api, initRealtime, loadModels, loadStatus, store, toast } from '@/store';
 import AuthGate from '@/components/AuthGate.vue';
@@ -155,6 +155,20 @@ const mobileTabs = [
   { id: 'agenda', label: 'Agenda', icon: Calendar },
   { id: 'hub', label: 'Más', icon: MoreHorizontal }
 ];
+
+// Interfaz a gusto del usuario (data/ui.json, la cambia Corvy con ui.set): pestañas ocultas, color y CSS propio.
+const userUi = computed(() => store.status?.ui || {});
+const hidden = computed(() => new Set(userUi.value.hiddenTabs || []));
+const shownDesktopTabs = computed(() => desktopTabs.filter((t) => !hidden.value.has(t.id)));
+const shownMobileTabs = computed(() => mobileTabs.filter((t) => !hidden.value.has(t.id)));
+watch(userUi, (ui) => {
+  const root = document.documentElement;
+  if (ui.accent) root.style.setProperty('--col-2', ui.accent); else root.style.removeProperty('--col-2');
+  let tag = document.getElementById('corvy-user-css');
+  if (!tag) { tag = document.createElement('style'); tag.id = 'corvy-user-css'; document.head.appendChild(tag); }
+  tag.textContent = ui.css || '';
+  if (hidden.value.has(store.tab)) store.tab = 'chat';
+}, { immediate: true });
 
 const isMobileTabActive = (id) => store.tab === id || (id === 'hub' && ['hub', 'cuota', 'consola', 'perfil'].includes(store.tab));
 

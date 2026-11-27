@@ -1,0 +1,3 @@
+# El hook de git debe tener saltos de línea LF para correr en Windows y Linux
+.githooks/* text eol=lf
+*.sh text eol=lf

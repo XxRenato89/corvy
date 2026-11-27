@@ -1,6 +1,6 @@
 /**
  * Corvy — Buzón de avisos del panel (reemplaza los mensajes de Telegram).
- * Rutinas, alertas de GPU, correos nuevos, Inacap y propuestas de Corvy llegan aquí y el panel los muestra.
+ * Rutinas, alertas de GPU, correos nuevos y propuestas de Corvy llegan aquí y el panel los muestra.
  *   data/notifications.jsonl   una línea JSON por aviso: { id, t, kind, title, body, read }
  * Autotest: node src/notify.js
  */
@@ -26,7 +26,7 @@ function onAdd(fn) {
   return () => listeners.delete(fn);
 }
 
-// kind: routine | alert | mail | inacap | idea | system
+// kind: routine | alert | mail | idea | system
 function add(kind, title, body = '') {
   const n = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, t: new Date().toISOString(), kind, title: String(title).slice(0, 200), body: String(body).slice(0, 4000), read: false };
   fs.appendFileSync(FILE, JSON.stringify(n) + '\n', 'utf8');

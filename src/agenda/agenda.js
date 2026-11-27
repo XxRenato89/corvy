@@ -1,23 +1,15 @@
 /**
- * Corvy — Agenda unificada (Google Calendar + Inacap LMS + Tareas y Recordatorios locales).
+ * Corvy — Agenda unificada (Google Calendar + Tareas y Recordatorios locales).
  * Resuelve qué toca hoy, conflictos y próximos compromisos sin duplicar interfaces.
  * Autotest: node src/agenda/agenda.js test
  */
 const calendar = require('./calendar');
 const tasks = require('./tasks');
-const inacap = require('../academic/inacap');
 
 async function getUnifiedAgenda({ days = 14, now = new Date(), config = {} } = {}) {
-  let inacapItems = [];
-  try {
-    const icsUrl = config.inacapIcsUrl;
-    const icsList = icsUrl ? await inacap.fetchPending(icsUrl, days, now).catch(() => []) : [];
-    const sigaList = inacap.upcomingSiga ? inacap.upcomingSiga(days, now) : [];
-    inacapItems = [...sigaList, ...icsList];
-  } catch {}
-
   const [calRes] = await Promise.all([
-    calendar.listEvents({ max: 30 }).catch((e) => ({ ok: false, error: e.message, events: [] }))
+    // Google Calendar apagado en "Sobre ti": solo tareas locales.
+    config.features?.agenda === false ? { ok: true, events: [] } : calendar.listEvents({ max: 30 }).catch((e) => ({ ok: false, error: e.message, events: [] }))
   ]);
 
   const openTasks = tasks.open().map((t) => ({
@@ -40,20 +32,10 @@ async function getUnifiedAgenda({ days = 14, now = new Date(), config = {} } = {
     link: ev.htmlLink
   }));
 
-  const inacapEvents = inacapItems.map((it) => ({
-    id: `inacap-${it.id || it.course}-${it.due || it.start}`,
-    source: 'inacap',
-    title: `${it.course ? `[${it.course}] ` : ''}${it.title || it.name}`,
-    start: it.due ? new Date(it.due).toISOString() : (it.start || null),
-    end: it.end || null,
-    isAllDay: false,
-    link: it.link || ''
-  }));
-
   // Próximo evento de hoy (lo más inmediato)
   const nowMs = now.getTime();
 
-  const timedEvents = [...googleEvents, ...inacapEvents]
+  const timedEvents = googleEvents
     .filter((e) => e.start)
     .map((e) => ({ ...e, startMs: new Date(e.start).getTime() }))
     .filter((e) => !isNaN(e.startMs) && e.startMs >= nowMs - 30 * 60 * 1000)
@@ -69,10 +51,6 @@ async function getUnifiedAgenda({ days = 14, now = new Date(), config = {} } = {
       ok: calRes.ok,
       error: calRes.error || null,
       events: googleEvents
-    },
-    inacap: {
-      ok: true,
-      items: inacapEvents
     },
     tasks: openTasks
   };

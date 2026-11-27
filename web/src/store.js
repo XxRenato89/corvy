@@ -1,5 +1,10 @@
 import { reactive } from 'vue';
 
+// Fechas y dictado en el español del navegador (es-MX, es-ES…); si el navegador está en otro idioma, español genérico.
+// Funciones que el usuario apagó en "Sobre ti" (todas prendidas hasta que llega el estado).
+export const featureOn = (id) => store.status?.features?.[id] !== false;
+export const LOCALE = /^es/i.test(navigator.language || '') ? navigator.language : 'es';
+
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fmtTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 1 : 2)} M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)} K` : String(n || 0));
 export const fmtMs = (ms) => (!ms ? '—' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
@@ -37,7 +42,7 @@ export const store = reactive({
   pushSupported: typeof window !== 'undefined' && 'Notification' in window,
   chatPrefill: '',
   dictatingToChat: false, // texto, o { text, newThread, send } para abrir el chat con contexto
-  hubSub: '', // 'academico' | 'archivos' | 'cloud': abre el Hub en esa pestaña
+  hubSub: '', // 'correo' | 'archivos' | 'cloud': abre el Hub en esa pestaña
   recording: false, // nota de voz grabándose en el navegador
   tasksVersion: 0, // sube cuando cambian los pendientes fuera de la tarjeta (nota de voz, APK)
   activity: null, // foto en vivo: { items, running, queued, maxParallel }

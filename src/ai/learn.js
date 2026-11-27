@@ -37,7 +37,6 @@ const HEADER_CODE = [
   'Correcciones generales que Corvy aplica siempre. Lo específico de un proyecto, tecnología o diseño va en su skill.',
   '',
   '## Correcciones del Usuario (Reglas de Oro)',
-  '- En proyectos existentes con código real (ej. ArriendoMiAuto, BioMap), no inventar rediseños completos de pantallas en HTML ficticio de Forja salvo que el usuario lo pida explícitamente; auditar con learn.audit y aplicar las reglas aprendidas directamente sobre los componentes reales que lo necesiten (buscadores, tablas, gráficos, calendarios, formularios).',
   ''
 ].join('\n');
 
@@ -561,7 +560,8 @@ if (require.main === module) {
   const searchRules = rulesForComponent('search');
   assert.ok(Array.isArray(searchRules));
   const summary = summaryForPrompt();
-  assert.ok(summary.includes('Playwright') && summary.length < 3000, 'solo las Reglas de Oro llegan al prompt');
+  assert.ok(summary.length < 3000, 'solo las Reglas de Oro llegan al prompt');
+  const os = require('os');
   const slug = `zz-test-${process.pid}`;
   assert.strictEqual(saveRule({ category: 'code', title: 'X', rules: ['Regla de prueba uno'] }).ok, false, 'código sin skill se rechaza');
   assert.strictEqual(saveToSkill({ skill: slug, rules: ['Regla de prueba uno'] }).ok, false, 'skill nueva exige description');
@@ -571,6 +571,12 @@ if (require.main === module) {
   assert.ok(body.startsWith('---\nname: ' + slug) && body.includes('- Regla de prueba dos'));
   fs.rmSync(path.dirname(skillFileOf(slug)), { recursive: true, force: true });
   for (const f of fs.readdirSync(SKILL_HISTORY_DIR)) if (f.startsWith(slug)) fs.rmSync(path.join(SKILL_HISTORY_DIR, f));
-  assert.strictEqual(projectSkillFor(path.join(ROOT, 'src', 'ai')), 'proyecto-corvy', 'subcarpeta usa la skill del proyecto padre');
+  // Una subcarpeta usa la skill de su proyecto padre (sin depender de cómo se llame la carpeta donde se clonó Corvy).
+  const proj = `proyecto-${slug}`;
+  saveToSkill({ skill: proj, description: 'Prueba', title: 'Tema', rules: ['Regla de prueba uno'] });
+  assert.strictEqual(projectSkillFor(path.join(os.tmpdir(), slug, 'apps', 'api')), proj, 'subcarpeta usa la skill del proyecto padre');
+  assert.strictEqual(projectSkillFor(path.join(os.tmpdir(), 'otra-app')), 'proyecto-otra-app');
+  fs.rmSync(path.dirname(skillFileOf(proj)), { recursive: true, force: true });
+  for (const f of fs.readdirSync(SKILL_HISTORY_DIR)) if (f.startsWith(proj)) fs.rmSync(path.join(SKILL_HISTORY_DIR, f));
   console.log(`OK learn.js — ${parseTaggedRules().length} reglas indexadas por componente`);
 }

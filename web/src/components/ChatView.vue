@@ -138,13 +138,17 @@
             <div class="text-sm font-semibold">Estado del PC</div>
             <div class="text-xs text-muted-foreground">CPU, RAM, GPU y pendientes</div>
           </button>
-          <button type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Revisa mis pendientes próximos en Inacap')">
-            <div class="text-sm font-semibold">Pendientes Inacap</div>
-            <div class="text-xs text-muted-foreground">Entregas y evaluaciones próximas</div>
+          <button type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Revisa mi agenda y pendientes de esta semana')">
+            <div class="text-sm font-semibold">Mi semana</div>
+            <div class="text-xs text-muted-foreground">Agenda y pendientes próximos</div>
           </button>
-          <button type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Revisa mis correos nuevos en Gmail')">
+          <button v-if="featureOn('correo')" type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Revisa mis correos nuevos en Gmail')">
             <div class="text-sm font-semibold">Correos en Gmail</div>
             <div class="text-xs text-muted-foreground">Resumen rápido de no leídos</div>
+          </button>
+          <button v-for="q in (store.status?.ui?.quickActions || [])" :key="q.label" type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick(q.prompt)">
+            <div class="text-sm font-semibold">{{ q.label }}</div>
+            <div class="text-xs text-muted-foreground truncate">{{ q.prompt }}</div>
           </button>
           <button type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Usa Claude para revisar mis proyectos activos')">
             <div class="text-sm font-semibold">Revisar proyectos</div>
@@ -488,7 +492,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { ArrowDown, ChevronLeft, ChevronRight, Copy, Download, FileText, Info, ListPlus, Menu, Mic, Paperclip, Pencil, SendHorizontal, Share2, Square, SquarePen, ThumbsDown, ThumbsUp, Volume2, VolumeX, X } from 'lucide-vue-next';
-import { api, copyToClipboard, groupFamilies, inApp, nativeSend, showOsNotification, store, toast } from '@/store';
+import { api, copyToClipboard, groupFamilies, inApp, nativeSend, showOsNotification, store, toast, LOCALE, featureOn, loadStatus } from '@/store';
 import { answersToText, parseOptions, parseQuestions } from '@/questions';
 import { FATAL_SPEECH, fixTerms, joinText, mergeResults } from '@/dictation';
 import AudioCard from '@/components/AudioCard.vue';
@@ -982,6 +986,7 @@ function onDrop(e) {
 function handleFinishedJob(j) {
   liveJobs.delete(j.id);
   refreshThreads().catch(() => {});
+  loadStatus(); // Corvy pudo cambiar la interfaz (ui.set) o las funciones: se aplica sin recargar.
   const isCurrent = j.chatId === activeId.value;
   if (isCurrent) {
     loadThread(j.chatId).then(() => scrollBottom()).catch(() => {});
@@ -998,7 +1003,7 @@ function handleFinishedJob(j) {
   if (isCurrent && ttsEnabled.value && 'speechSynthesis' in window) {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(spoken.slice(0, 420));
-    u.lang = 'es-CL';
+    u.lang = LOCALE;
     speechSynthesis.speak(u);
   }
 }
@@ -1187,7 +1192,7 @@ function startLive(SR) {
   };
   const begin = () => {
     rec = new SR();
-    rec.lang = 'es-CL';
+    rec.lang = LOCALE;
     rec.continuous = true;
     rec.interimResults = true;
     rec.onresult = (ev) => {
@@ -1207,7 +1212,7 @@ function startLive(SR) {
       if (fatal || quickEnds >= 5) {
         const heardNothing = !committed;
         finish();
-        if (heardNothing) { liveUnavailable = true; toggleRecorded(); }
+        if (heardNothing) { liveUnavailable = true; if (canChunk()) startChunkedLive(); else toggleRecorded(); }
         else toast('El dictado en vivo se detuvo; tu texto quedó guardado');
         return;
       }
@@ -1221,7 +1226,7 @@ function startLive(SR) {
       running = false;
       finish();
       liveUnavailable = true;
-      toggleRecorded();
+      if (canChunk()) startChunkedLive(); else toggleRecorded();
     }
   };
   liveStop = (discard = false) => {
@@ -1248,11 +1253,66 @@ function clearDraft() {
 }
 
 // Tocar para empezar y tocar para terminar: las pausas para pensar nunca cortan el dictado.
+// Brave trae SpeechRecognition pero sin el servicio de Google (falla con "network"): ahí va directo al dictado por tramos.
+const canChunk = () => !inApp && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined';
 async function toggleMic() {
   if (liveStop) { liveStop(); return; }
+  if (recording.value || transcribing.value || micStarting) return toggleRecorded();
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (SR && !liveUnavailable && !recording.value && !transcribing.value && !micStarting) { startLive(SR); return; }
+  if (SR && !liveUnavailable && !navigator.brave) { startLive(SR); return; }
+  if (canChunk()) { startChunkedLive(); return; }
   await toggleRecorded();
+}
+
+// Dictado en vivo por tramos (Brave, Firefox o si falla el reconocimiento del navegador): graba ~3,5 s a la vez,
+// cada tramo se transcribe en el PC mientras sigues hablando y el texto aparece en orden. Nunca se corta por silencio.
+async function startChunkedLive() {
+  micStarting = true;
+  recording.value = true;
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { recording.value = false; return toast('Sin permiso de micrófono'); }
+  finally { micStarting = false; }
+  micStream = stream;
+  let vocab = [];
+  api('/api/vocabulario').then((d) => { vocab = d.entries || []; }).catch(() => {});
+  const base = draft.value.trim();
+  let text = '';
+  let stopped = false;
+  let discarded = false;
+  let pending = 0;
+  let chain = Promise.resolve();
+  let cur = null;
+  const send = (blob) => {
+    if (blob.size < 1200) return; // tramo vacío
+    pending++;
+    const req = api('/api/voice-note?mode=dictate&name=tramo.webm', 'POST', blob).then((r) => r.text || '').catch(() => '');
+    chain = chain.then(() => req).then((t) => {
+      if (t && !discarded) { text = joinText(text, t); draft.value = joinText(base, fixTerms(text, vocab)); autoGrow(); }
+    }).finally(() => { if (--pending === 0 && stopped) transcribing.value = false; });
+  };
+  const next = () => {
+    if (stopped) { stream.getTracks().forEach((t) => t.stop()); return; }
+    const chunks = [];
+    const rec = new MediaRecorder(stream);
+    cur = rec;
+    rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+    rec.onstop = () => { send(new Blob(chunks, { type: rec.mimeType || 'audio/webm' })); next(); };
+    rec.start();
+    setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 3500);
+  };
+  liveStop = (discard = false) => {
+    stopped = true;
+    discarded = discard;
+    liveStop = null;
+    micStream = null;
+    recording.value = false;
+    try { if (cur?.state === 'recording') cur.stop(); else stream.getTracks().forEach((t) => t.stop()); } catch {}
+    // El último tramo sigue transcribiéndose: se muestra "transcribiendo" hasta que llegue.
+    if (!discard) transcribing.value = true;
+    chain.finally(() => { if (!pending) transcribing.value = false; inputEl.value?.focus(); });
+  };
+  next();
 }
 
 // Respaldo si este navegador no tiene reconocimiento en vivo: graba y transcribe al terminar.

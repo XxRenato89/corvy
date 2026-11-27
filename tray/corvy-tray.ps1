@@ -8,6 +8,10 @@ $IconPath  = Join-Path $RootDir "assets\corvy.ico"
 $PidFile   = Join-Path $RootDir "data\bot.pid"
 $TrayPid   = Join-Path $RootDir "data\tray.pid"
 $DownDir   = Join-Path $RootDir "files"
+$Api       = "http://127.0.0.1:4322"
+# Node donde lo haya instalado cada usuario (PATH, nvm, Program Files...).
+$NodeExe   = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $NodeExe) { $NodeExe = Join-Path $env:ProgramFiles "nodejs\node.exe" }
 
 if (Test-Path $TrayPid) {
   $oldTray = Get-Content $TrayPid -ErrorAction SilentlyContinue
@@ -43,7 +47,7 @@ function Start-CorvyBot {
   # Corvy tarda en escribir bot.pid al arrancar: sin esto el vigilante lo relanza cada 5 s.
   if ($script:BotProc -and -not $script:BotProc.HasExited) { return }
   $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = "C:\Program Files\nodejs\node.exe"
+  $psi.FileName = $NodeExe
   $psi.Arguments = "`"$BotScript`""
   $psi.WorkingDirectory = $RootDir
   $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
@@ -63,31 +67,83 @@ function Stop-CorvyBot {
   $script:BotProc = $null
 }
 
-$notifyIcon = New-Object System.Windows.Forms.NotifyIcon
-if (Test-Path $IconPath) {
-  $notifyIcon.Icon = New-Object System.Drawing.Icon($IconPath)
-} else {
-  $notifyIcon.Icon = [System.Drawing.SystemIcons]::Application
-}
-$notifyIcon.Text = "corvyOS - Activo"
-$notifyIcon.Visible = $true
-
-$menu = New-Object System.Windows.Forms.ContextMenuStrip
-
-$itemToggle = $menu.Items.Add("corvyOS Activo (Clic para pausar)")
-$menu.Items.Add("-") | Out-Null
-$itemQuick   = $menu.Items.Add("Comando rapido (Ctrl+Alt+K)")
-$itemPanel   = $menu.Items.Add("Abrir corvyOS")
-$itemRestart = $menu.Items.Add("Reiniciar Corvy")
-$itemFolder  = $menu.Items.Add("Abrir Carpeta Corvy")
-$itemForja   = $menu.Items.Add("Abrir Forja Studio")
-$menu.Items.Add("-") | Out-Null
-$itemExit    = $menu.Items.Add("Cerrar Corvy")
-
+# ---- Tema: mismos colores que el panel (web/src/styles/theme.css) ----
 Add-Type -TypeDefinition @"
 using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+
+public static class CorvyTheme {
+  public static readonly Color Bg      = Color.FromArgb(15, 23, 42);
+  public static readonly Color Surface = Color.FromArgb(30, 41, 59);
+  public static readonly Color Border  = Color.FromArgb(42, 56, 80);
+  public static readonly Color Ink     = Color.FromArgb(241, 245, 249);
+  public static readonly Color Sub     = Color.FromArgb(148, 163, 184);
+  public static readonly Color Accent  = Color.FromArgb(129, 140, 248);
+  public static readonly Color Ok      = Color.FromArgb(74, 222, 128);
+  public static readonly Color Off     = Color.FromArgb(100, 116, 139);
+
+  [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+
+  // corvy.ico trae sus tamaños en PNG, que GDI+ no dibuja bien con DrawIcon: se lee el PNG de 64 px directo.
+  public static Image LoadIcoPng(string path, int want) {
+    byte[] d = System.IO.File.ReadAllBytes(path);
+    int n = BitConverter.ToUInt16(d, 4), best = -1, bestW = 0;
+    for (int i = 0; i < n; i++) {
+      int w = d[6 + 16 * i]; if (w == 0) w = 256;
+      if (best < 0 || (w >= want && (bestW < want || w < bestW)) || (bestW < want && w > bestW)) { best = i; bestW = w; }
+    }
+    int size = BitConverter.ToInt32(d, 6 + 16 * best + 8), off = BitConverter.ToInt32(d, 6 + 16 * best + 12);
+    return Image.FromStream(new System.IO.MemoryStream(d, off, size));
+  }
+
+  // Icono de la bandeja con un punto de estado abajo a la derecha.
+  public static Icon WithDot(Image baseImg, Color dot) {
+    using (var bmp = new Bitmap(32, 32))
+    using (var g = Graphics.FromImage(bmp)) {
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+      g.DrawImage(baseImg, new Rectangle(0, 0, 32, 32));
+      using (var ring = new SolidBrush(Bg)) g.FillEllipse(ring, 17, 17, 15, 15);
+      using (var b = new SolidBrush(dot)) g.FillEllipse(b, 19, 19, 11, 11);
+      IntPtr h = bmp.GetHicon();
+      Icon ic = (Icon)Icon.FromHandle(h).Clone();
+      DestroyIcon(h);
+      return ic;
+    }
+  }
+}
+
+public class CorvyColors : ProfessionalColorTable {
+  public override Color ToolStripDropDownBackground { get { return CorvyTheme.Bg; } }
+  public override Color ImageMarginGradientBegin { get { return CorvyTheme.Bg; } }
+  public override Color ImageMarginGradientMiddle { get { return CorvyTheme.Bg; } }
+  public override Color ImageMarginGradientEnd { get { return CorvyTheme.Bg; } }
+  public override Color MenuBorder { get { return CorvyTheme.Border; } }
+  public override Color MenuItemBorder { get { return CorvyTheme.Surface; } }
+  public override Color MenuItemSelected { get { return CorvyTheme.Surface; } }
+  public override Color MenuItemSelectedGradientBegin { get { return CorvyTheme.Surface; } }
+  public override Color MenuItemSelectedGradientEnd { get { return CorvyTheme.Surface; } }
+  public override Color SeparatorDark { get { return CorvyTheme.Border; } }
+  public override Color SeparatorLight { get { return CorvyTheme.Bg; } }
+}
+
+public class CorvyRenderer : ToolStripProfessionalRenderer {
+  public CorvyRenderer() : base(new CorvyColors()) { RoundedEdges = false; }
+  protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
+    string tag = e.Item.Tag as string;
+    e.TextColor = tag == "sub" ? CorvyTheme.Sub : CorvyTheme.Ink;
+    base.OnRenderItemText(e);
+  }
+  protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
+    if (e.Item.Tag != null || !e.Item.Selected) return; // la cabecera no se resalta
+    var r = new Rectangle(2, 0, e.Item.Width - 4, e.Item.Height);
+    using (var b = new SolidBrush(CorvyTheme.Surface)) e.Graphics.FillRectangle(b, r);
+  }
+}
+
 public class CorvyHotkeyHost : Form {
   [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
   [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
@@ -104,7 +160,56 @@ public class CorvyHotkeyHost : Form {
   }
   public void Cleanup() { try { UnregisterHotKey(this.Handle, 9001); } catch {} }
 }
-"@ -ReferencedAssemblies System.Windows.Forms
+"@ -ReferencedAssemblies System.Windows.Forms, System.Drawing
+
+$baseIcon = if (Test-Path $IconPath) { New-Object System.Drawing.Icon($IconPath) } else { [System.Drawing.SystemIcons]::Application }
+$baseImg = if (Test-Path $IconPath) { [CorvyTheme]::LoadIcoPng($IconPath, 64) } else { $baseIcon.ToBitmap() }
+$Icons = @{
+  idle   = [CorvyTheme]::WithDot($baseImg, [CorvyTheme]::Ok)
+  busy   = [CorvyTheme]::WithDot($baseImg, [CorvyTheme]::Accent)
+  paused = [CorvyTheme]::WithDot($baseImg, [CorvyTheme]::Off)
+}
+
+$notifyIcon = New-Object System.Windows.Forms.NotifyIcon
+$notifyIcon.Icon = $Icons.idle
+$notifyIcon.Text = "Corvy"
+$notifyIcon.Visible = $true
+
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$menu.Renderer = New-Object CorvyRenderer
+$menu.ShowImageMargin = $false
+$menu.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+$menu.Padding = New-Object System.Windows.Forms.Padding(2, 6, 2, 6)
+
+function New-MenuItem([string]$text, [string]$keys = "") {
+  $it = New-Object System.Windows.Forms.ToolStripMenuItem($text)
+  if ($keys) { $it.ShortcutKeyDisplayString = $keys }
+  $it.Padding = New-Object System.Windows.Forms.Padding(6, 5, 6, 5)
+  [void]$menu.Items.Add($it)
+  return $it
+}
+
+# Cabecera: nombre y estado en vivo (no hacen nada al pulsarlas).
+$itemHead = New-MenuItem "Corvy"
+$itemHead.Tag = "head"
+$itemHead.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 10.5)
+$itemState = New-MenuItem "Iniciando..."
+$itemState.Tag = "sub"
+$itemState.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$menu.Items.Add("-") | Out-Null
+$itemPanel   = New-MenuItem "Abrir corvyOS"
+$itemPanel.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 9.5)
+$itemQuick   = New-MenuItem "Comando rápido" "Ctrl+Alt+K"
+$itemFolder  = New-MenuItem "Carpeta de archivos"
+# Forja Studio es una skill local opcional: el acceso solo aparece si está instalada.
+$ForjaStudio = Join-Path $RootDir "workspace\.agents\skills\forja\scripts\studio-server.js"
+$itemForja = $null
+if (Test-Path $ForjaStudio) { $itemForja = New-MenuItem "Forja Studio" }
+$menu.Items.Add("-") | Out-Null
+$itemToggle  = New-MenuItem "Pausar Corvy"
+$itemRestart = New-MenuItem "Reiniciar Corvy"
+$menu.Items.Add("-") | Out-Null
+$itemExit    = New-MenuItem "Salir"
 
 $script:QuickForm = $null
 function Show-QuickCommandBox {
@@ -114,14 +219,15 @@ function Show-QuickCommandBox {
     $script:QuickInput.Focus()
     return
   }
-  $bg = [System.Drawing.Color]::FromArgb(8, 18, 22)
-  $sf = [System.Drawing.Color]::FromArgb(18, 41, 48)
-  $acc = [System.Drawing.Color]::FromArgb(249, 212, 186)
-  $fg = [System.Drawing.Color]::FromArgb(244, 239, 230)
+  $bg = [CorvyTheme]::Bg
+  $sf = [CorvyTheme]::Surface
+  $acc = [CorvyTheme]::Accent
+  $fg = [CorvyTheme]::Ink
 
   $f = New-Object System.Windows.Forms.Form
-  $f.Text = "Corvy · Comando rapido"
-  $f.Size = New-Object System.Drawing.Size(520, 210)
+  $f.Text = "Corvy · Comando rápido"
+  $f.Icon = $baseIcon
+  $f.ClientSize = New-Object System.Drawing.Size(520, 190)
   $f.StartPosition = "CenterScreen"
   $f.FormBorderStyle = "FixedDialog"
   $f.MaximizeBox = $false; $f.MinimizeBox = $false
@@ -130,28 +236,30 @@ function Show-QuickCommandBox {
   $f.KeyPreview = $true
 
   $inp = New-Object System.Windows.Forms.TextBox
-  $inp.Location = New-Object System.Drawing.Point(14, 14)
-  $inp.Size = New-Object System.Drawing.Size(392, 28)
-  $inp.Font = New-Object System.Drawing.Font("Segoe UI", 10.5)
+  $inp.Location = New-Object System.Drawing.Point(16, 16)
+  $inp.Size = New-Object System.Drawing.Size(398, 30)
+  $inp.Font = New-Object System.Drawing.Font("Segoe UI", 11)
   $inp.BackColor = $sf; $inp.ForeColor = $fg
   $inp.BorderStyle = "FixedSingle"
 
   $btn = New-Object System.Windows.Forms.Button
   $btn.Text = "Enviar"
-  $btn.Location = New-Object System.Drawing.Point(414, 13)
-  $btn.Size = New-Object System.Drawing.Size(78, 28)
+  $btn.Location = New-Object System.Drawing.Point(422, 15)
+  $btn.Size = New-Object System.Drawing.Size(82, 30)
   $btn.FlatStyle = "Flat"
+  $btn.FlatAppearance.BorderSize = 0
   $btn.BackColor = $acc; $btn.ForeColor = $bg
-  $btn.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+  $btn.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 9.5)
+  $btn.Cursor = [System.Windows.Forms.Cursors]::Hand
 
   $out = New-Object System.Windows.Forms.TextBox
-  $out.Location = New-Object System.Drawing.Point(14, 52)
-  $out.Size = New-Object System.Drawing.Size(478, 108)
+  $out.Location = New-Object System.Drawing.Point(16, 58)
+  $out.Size = New-Object System.Drawing.Size(488, 116)
   $out.Multiline = $true; $out.ReadOnly = $true; $out.ScrollBars = "Vertical"
-  $out.BackColor = $sf; $out.ForeColor = $fg
-  $out.BorderStyle = "FixedSingle"
-  $out.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
-  $out.Text = "Escribe una orden (Enter para enviar, Esc para ocultar)..."
+  $out.BackColor = $bg; $out.ForeColor = [CorvyTheme]::Sub
+  $out.BorderStyle = "None"
+  $out.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+  $out.Text = "Escribe una orden. Enter envía, Esc oculta."
 
   $pollTimer = New-Object System.Windows.Forms.Timer
   $pollTimer.Interval = 450
@@ -159,16 +267,18 @@ function Show-QuickCommandBox {
   $pollTimer.Add_Tick({
     if (-not $script:QuickJobId) { $pollTimer.Stop(); return }
     try {
-      $j = Invoke-RestMethod -Uri "http://127.0.0.1:4322/api/chat/job?id=$($script:QuickJobId)" -TimeoutSec 3
+      $j = Invoke-RestMethod -Uri "$Api/api/chat/job?id=$($script:QuickJobId)" -TimeoutSec 3
       if ($j.status -eq "done") {
         $pollTimer.Stop()
         $script:QuickJobId = $null
+        $out.ForeColor = $fg
         $out.Text = [string]$j.message
         $btn.Enabled = $true
       } elseif ($j.partial) {
+        $out.ForeColor = $fg
         $out.Text = [string]$j.partial
       } elseif ($j.step) {
-        $out.Text = "Ejecutando: $($j.step)..."
+        $out.Text = "Trabajando: $($j.step)..."
       }
     } catch {
       $pollTimer.Stop()
@@ -180,16 +290,17 @@ function Show-QuickCommandBox {
     $q = $inp.Text.Trim()
     if (-not $q) { return }
     $btn.Enabled = $false
+    $out.ForeColor = [CorvyTheme]::Sub
     $out.Text = "Enviando a Corvy..."
     try {
       $payload = (@{ value = $q } | ConvertTo-Json -Compress)
       $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
-      $r = Invoke-RestMethod -Uri "http://127.0.0.1:4322/api/chat/send" -Method Post -ContentType "application/json; charset=utf-8" -Body $bytes -TimeoutSec 5
+      $r = Invoke-RestMethod -Uri "$Api/api/chat/send" -Method Post -ContentType "application/json; charset=utf-8" -Body $bytes -TimeoutSec 5
       $inp.Text = ""
       $script:QuickJobId = $r.jobId
       $pollTimer.Start()
     } catch {
-      $out.Text = "Corvy no responde en :4322. Activa el bot primero."
+      $out.Text = "Corvy no responde. Revisa que esté activo (icono de la bandeja)."
       $btn.Enabled = $true
     }
   }
@@ -218,24 +329,44 @@ $itemQuick.Add_Click({ Show-QuickCommandBox })
 $hotkeyHost = New-Object CorvyHotkeyHost
 $hotkeyHost.add_Pressed({ Show-QuickCommandBox })
 
+function Limit-Text([string]$s, [int]$max) {
+  if ($s.Length -gt $max) { return $s.Substring(0, $max - 3) + "..." }
+  return $s
+}
+
+# Estado en vivo: punto del icono, tooltip y cabecera del menú.
 function Update-TrayUI {
-  if ($script:Enabled) {
-    $itemToggle.Text = "Corvy Activo (Clic para pausar)"
-    $notifyIcon.Text = "Corvy - Activo"
+  $state = "idle"; $line = "Activo, sin tareas"
+  if (-not $script:Enabled) {
+    $state = "paused"; $line = "En pausa"
+  } elseif (-not (Get-RunningBotProcess)) {
+    $state = "paused"; $line = "Iniciando..."
   } else {
-    $itemToggle.Text = "Corvy Pausado (Clic para activar)"
-    $notifyIcon.Text = "Corvy - Pausado"
+    try {
+      $j = Invoke-RestMethod -Uri "$Api/api/chat/jobs" -TimeoutSec 2
+      $run = @($j.jobs | Where-Object { $_.status -eq "running" })
+      if ($run.Count) {
+        $state = "busy"
+        $what = if ($run[0].step) { [string]$run[0].step } elseif ($run[0].chatTitle) { [string]$run[0].chatTitle } else { "una tarea" }
+        $line = "Trabajando: $what"
+        if ($j.queued -gt 0) { $line += " (+$($j.queued) en cola)" }
+      }
+    } catch { $line = "Activo, el panel no responde" }
   }
+  $notifyIcon.Icon = $Icons[$state]
+  $notifyIcon.Text = Limit-Text "Corvy · $line" 63  # límite de Windows para el tooltip
+  $itemState.Text = Limit-Text $line 48
+  $itemToggle.Text = if ($script:Enabled) { "Pausar Corvy" } else { "Reanudar Corvy" }
 }
 
 $itemToggle.Add_Click({
   $script:Enabled = -not $script:Enabled
   if ($script:Enabled) {
     Start-CorvyBot
-    $notifyIcon.ShowBalloonTip(2000, "Corvy Activado", "Corvy esta escuchando en segundo plano.", [System.Windows.Forms.ToolTipIcon]::Info)
+    $notifyIcon.ShowBalloonTip(2000, "Corvy reanudado", "Corvy vuelve a trabajar en segundo plano.", [System.Windows.Forms.ToolTipIcon]::Info)
   } else {
     Stop-CorvyBot
-    $notifyIcon.ShowBalloonTip(2000, "Corvy Pausado", "Proceso detenido para ahorrar recursos.", [System.Windows.Forms.ToolTipIcon]::Warning)
+    $notifyIcon.ShowBalloonTip(2000, "Corvy en pausa", "Proceso detenido para ahorrar recursos.", [System.Windows.Forms.ToolTipIcon]::Info)
   }
   Update-TrayUI
 })
@@ -246,22 +377,23 @@ $itemRestart.Add_Click({
   Start-Sleep -Milliseconds 400
   Start-CorvyBot
   Update-TrayUI
-  $notifyIcon.ShowBalloonTip(2000, "Corvy Reiniciado", "Demonio reiniciado correctamente.", [System.Windows.Forms.ToolTipIcon]::Info)
+  $notifyIcon.ShowBalloonTip(2000, "Corvy reiniciado", "Listo, Corvy arrancó de nuevo.", [System.Windows.Forms.ToolTipIcon]::Info)
 })
 
-$itemPanel.Add_Click({
+$openPanel = {
   # Ventana tipo app (sin barra del navegador); si no hay Chrome se abre en el navegador por defecto.
-  try { Start-Process "chrome.exe" -ArgumentList "--app=http://127.0.0.1:4322" -ErrorAction Stop }
-  catch { Start-Process "http://127.0.0.1:4322" }
-})
+  try { Start-Process "chrome.exe" -ArgumentList "--app=$Api" -ErrorAction Stop }
+  catch { Start-Process $Api }
+}
+$itemPanel.Add_Click($openPanel)
 
 $itemFolder.Add_Click({
   Start-Process "explorer.exe" -ArgumentList "`"$DownDir`""
 })
 
-$itemForja.Add_Click({
-  Start-Process "http://localhost:4321"
-})
+if ($itemForja) {
+  $itemForja.Add_Click({ Start-Process "http://localhost:4321" })
+}
 
 $itemExit.Add_Click({
   $script:Enabled = $false
@@ -272,9 +404,11 @@ $itemExit.Add_Click({
   [System.Windows.Forms.Application]::Exit()
 })
 
-$notifyIcon.Add_DoubleClick({
-  $itemToggle.PerformClick()
+# Clic izquierdo abre corvyOS; clic derecho, el menú. (Antes el doble clic pausaba a Corvy sin querer.)
+$notifyIcon.Add_MouseClick({
+  if ($_.Button -eq [System.Windows.Forms.MouseButtons]::Left) { & $openPanel }
 })
+$menu.Add_Opening({ Update-TrayUI })
 
 $notifyIcon.ContextMenuStrip = $menu
 
@@ -287,6 +421,7 @@ $timer.Add_Tick({
       Start-CorvyBot
     }
   }
+  Update-TrayUI
 })
 $timer.Start()
 

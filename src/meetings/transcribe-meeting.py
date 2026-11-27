@@ -5,7 +5,26 @@ import json
 import time
 import numpy as np
 
-PROMPT = "Corvy, corvyOS, Inacap, BioMap, Forja, SLEP Los Puelches, Bocado Biobío, CESFAM, iCUE, Adrenalin, Neon, Hydrogen, Argon, Tailscale, GitHub, Vercel, Supabase, API, Expo, Render, Claude, WhatsApp, Gmail, Discord, commit, push."
+# Palabras que Whisper debe reconocer: base genérica + las de data/vocabulario.json (propias de cada usuario, no se versionan).
+BASE_TERMS = ["Corvy", "corvyOS", "Tailscale", "GitHub", "Vercel", "Supabase", "API", "Expo", "Claude", "Gemini", "WhatsApp", "Gmail", "Discord", "commit", "push"]
+
+
+def load_terms():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "vocabulario.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            extra = [str(e.get("term", "")).strip() for e in json.load(f) if isinstance(e, dict)]
+    except (OSError, ValueError):
+        extra = []
+    seen, out = set(), []
+    for term in BASE_TERMS + extra:
+        if term and term.lower() not in seen:
+            seen.add(term.lower())
+            out.append(term)
+    return out[:60]
+
+
+PROMPT = ", ".join(load_terms()) + "."
 
 def transcribe(audio, total_sec, cpu_threads):
     from faster_whisper import BatchedInferencePipeline, WhisperModel

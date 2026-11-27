@@ -76,6 +76,7 @@
 </template>
 
 <script setup>
+import { LOCALE } from '@/store';
 import { computed, onUnmounted, ref } from 'vue';
 import { Plus, Search, Trash2, X } from 'lucide-vue-next';
 import Button from '@/components/ui/Button.vue';
@@ -103,9 +104,9 @@ function whenLabel(value) {
   const now = new Date();
   const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((dayStart(now) - dayStart(date)) / 86400000);
-  if (days === 0) return date.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  if (days === 0) return date.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   if (days === 1) return 'Ayer';
-  return date.toLocaleDateString('es-CL', { day: 'numeric', month: 'short' });
+  return date.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' });
 }
 
 // Borrar no se puede deshacer: pide un segundo toque.

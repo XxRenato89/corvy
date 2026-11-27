@@ -70,20 +70,20 @@
         </div>
       </div>
 
-      <!-- Card 2: Resumen Hoy (Inacap, Gmail, Avisos, Cuota IA, Audífono, Celular) -->
+      <!-- Card 2: Resumen Hoy (Agenda, Gmail, Avisos, Cuota IA, Audífono, Celular) -->
       <div class="p-3.5 bg-surface text-foreground border border-border rounded-lg">
         <div class="flex items-center justify-between gap-3 mb-2.5">
           <strong class="text-sm font-semibold">Hoy</strong>
           <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">{{ todayLabel }}</span>
         </div>
         <div class="grid grid-cols-3 gap-2">
-          <button type="button" class="p-2.5 rounded-sm bg-surface-2 border border-border text-left flex flex-col gap-0.5 cursor-pointer" @click="store.tab = 'agenda'">
-            <span class="text-2xs text-muted-foreground">Inacap</span>
+          <button v-if="featureOn('agenda')" type="button" class="p-2.5 rounded-sm bg-surface-2 border border-border text-left flex flex-col gap-0.5 cursor-pointer" @click="store.tab = 'agenda'">
+            <span class="text-2xs text-muted-foreground">Agenda</span>
             <span class="text-sm font-semibold tabular-nums truncate" :class="today.evalNext?.daysLeft <= 2 ? 'text-primary' : ''">
               {{ today.evalNext ? fmtDays(today.evalNext.daysLeft, today.evalNext.dueIso) : '—' }}
             </span>
           </button>
-          <button type="button" class="p-2.5 rounded-sm bg-surface-2 border border-border text-left flex flex-col gap-0.5 cursor-pointer" @click="goHub('academico')">
+          <button v-if="featureOn('correo')" type="button" class="p-2.5 rounded-sm bg-surface-2 border border-border text-left flex flex-col gap-0.5 cursor-pointer" @click="goHub('correo')">
             <span class="text-2xs text-muted-foreground">Gmail</span>
             <span class="text-sm font-semibold tabular-nums">{{ today.mail ?? '—' }}</span>
           </button>
@@ -295,29 +295,29 @@
         </div>
       </div>
 
-      <!-- Tira de estado Hoy (Inacap, Gmail, Avisos, Cuota IA) -->
+      <!-- Tira de estado Hoy (Agenda, Gmail, Avisos, Cuota IA) -->
       <div class="grid grid-cols-2 xl:grid-cols-4 gap-3">
-        <button
+        <button v-if="featureOn('agenda')"
           type="button"
           class="p-4 bg-surface-2 text-foreground border border-border hover:border-border-strong rounded-lg text-left flex flex-col gap-1 cursor-pointer"
           @click="store.tab = 'agenda'"
         >
           <div class="flex items-center justify-between w-full">
-            <span class="text-ui font-medium text-muted-foreground">Inacap & Agenda</span>
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">SIGA</span>
+            <span class="text-ui font-medium text-muted-foreground">Agenda</span>
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">Próximo</span>
           </div>
           <div class="font-display tabular-nums text-xl font-semibold tracking-title" :class="today.evalNext?.daysLeft <= 2 ? 'text-primary' : ''">
             {{ today.evalNext ? fmtDays(today.evalNext.daysLeft, today.evalNext.dueIso) : '—' }}
           </div>
           <div class="text-xs text-muted-foreground truncate w-full">
-            {{ today.evalNext ? today.evalNext.summary : (today.inacapOn ? 'Sin evaluaciones próximas' : 'Sin conectar') }}
+            {{ today.evalNext ? today.evalNext.summary : 'Sin compromisos próximos' }}
           </div>
         </button>
 
-        <button
+        <button v-if="featureOn('correo')"
           type="button"
           class="p-4 bg-surface-2 text-foreground border border-border hover:border-border-strong rounded-lg text-left flex flex-col gap-1 cursor-pointer"
-          @click="goHub('academico')"
+          @click="goHub('correo')"
         >
           <div class="flex items-center justify-between w-full">
             <span class="text-ui font-medium text-muted-foreground">Gmail</span>
@@ -634,7 +634,7 @@
 <script setup>
 import ModelStatus from './ModelStatus.vue';
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { api, loadStatus, openClipboardModal, openInboxModal, store, takeScreenshot, toast, toggleVoiceNote } from '@/store';
+import { api, loadStatus, openClipboardModal, openInboxModal, store, takeScreenshot, toast, toggleVoiceNote, LOCALE, featureOn } from '@/store';
 import { bucketLabel, groupLabel } from '@/lib/quota';
 import MonitorButtons from '@/components/MonitorButtons.vue';
 
@@ -645,8 +645,8 @@ const greetingLabel = computed(() => {
   return 'Buenas noches';
 });
 
-const todayLabel = computed(() => new Date().toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' }));
-const shortDateLabel = computed(() => new Date().toLocaleDateString('es-CL', { day: 'numeric', month: 'short' }).replace('.', ''));
+const todayLabel = computed(() => new Date().toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' }));
+const shortDateLabel = computed(() => new Date().toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' }).replace('.', ''));
 
 const devs = reactive({ headset: null, phone: null });
 const agoMin = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? 'un momento' : m < 60 ? `${m} min` : `${Math.round(m / 60)} h`; };
@@ -669,7 +669,7 @@ async function doneTask(t) {
 }
 watch(() => store.tasksVersion, loadTasks);
 
-const today = reactive({ evalNext: null, inacapOn: false, mail: null, quota: null });
+const today = reactive({ evalNext: null, mail: null, quota: null });
 const nowTick = ref(Date.now());
 const fmtDays = (d, iso) => {
   const h = iso ? (Date.parse(iso) - nowTick.value) / 3600000 : null;
@@ -692,11 +692,15 @@ async function answerIdea(i, yes) {
 }
 function goHub(sub) { store.hubSub = sub; store.tab = 'hub'; }
 async function loadToday() {
-  const [ina, gm, q] = await Promise.allSettled([api('/api/inacap'), api('/api/gmail?limit=0'), api('/api/quota')]);
-  if (ina.status === 'fulfilled') {
-    const items = ina.value.items || [];
-    today.inacapOn = !!(ina.value.configured || ina.value.sigaConnected);
-    today.evalNext = items.reduce((a, b) => (a && a.daysLeft <= b.daysLeft ? a : b), null);
+  const [ag, gm, q] = await Promise.allSettled([
+    featureOn('agenda') ? api('/api/agenda?days=7') : Promise.reject(),
+    featureOn('correo') ? api('/api/gmail?limit=0') : Promise.reject(),
+    api('/api/quota')
+  ]);
+  if (ag.status === 'fulfilled') {
+    const n = ag.value.nextUp;
+    const day = (t) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+    today.evalNext = n ? { summary: n.title, dueIso: n.start, daysLeft: Math.round((day(n.start) - day(Date.now())) / 86400000) } : null;
   }
   if (gm.status === 'fulfilled') today.mail = gm.value.error ? null : gm.value.count;
   if (q.status === 'fulfilled') {

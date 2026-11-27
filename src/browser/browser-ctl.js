@@ -309,15 +309,18 @@ async function main() {
     const [chatName, ...textParts] = args.slice(1).filter((x) => !x.startsWith('--'));
     const text = textParts.join(' ').trim();
     if (!chatName || !text) throw new Error('Uso: wa-send "<chat>" "<texto>"');
-    let r = await call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, limit: 5 } });
-    if (r.data?.error && /no hay pestaña|no encontr/i.test(r.data.error)) {
-      await call('/api/ext/exec', 'POST', { action: 'open', params: { url: 'https://web.whatsapp.com', active: true, waitLoad: true } });
-      await new Promise((res) => setTimeout(res, 4500));
-      r = await call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, limit: 5 } });
+    // Corvy abre el chat solo: si WhatsApp no estaba abierto, seguía cargando o la extensión recién reconectó, lo abre y reintenta.
+    const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
+    const isOpen = (d) => !d.error && norm(`${d.chatTitle}\n${d.headerText}`).includes(norm(chatName));
+    const openChat = () => call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, limit: 5 } })
+      .then((x) => x.data || {}).catch((e) => ({ error: e.message }));
+    let d = await openChat();
+    for (let attempt = 0; attempt < 2 && !isOpen(d); attempt++) {
+      await call('/api/ext/exec', 'POST', { action: 'open', params: { url: 'https://web.whatsapp.com', active: true, waitLoad: true } }).catch(() => {});
+      await new Promise((res) => setTimeout(res, attempt ? 8000 : 4500));
+      d = await openChat();
     }
-    const d = r.data || {};
-    const header = `${d.chatTitle || ''}\n${d.headerText || ''}`.toLowerCase();
-    if (d.error || !header.includes(chatName.toLowerCase())) {
+    if (!isOpen(d)) {
       throw new Error(`NO_ENVIADO: no pude abrir el chat "${chatName}" (abierto: "${d.chatTitle || d.error || 'ninguno'}"). No reintentes; dile al usuario.`);
     }
     await call('/api/ext/exec', 'POST', {
@@ -334,10 +337,6 @@ async function main() {
     if (r.data?.error) throw new Error(r.data.error);
     if (!r.data?.audios?.length) console.log('No encontré notas de voz en el chat abierto.');
     for (const a of r.data?.audios || []) console.log(a.path ? `[ARCHIVO: ${a.path}]` : `Error audio ${a.index}: ${a.error}`);
-    return;
-  } else if (cmd === 'siga-sync') {
-    const r = await call('/api/inacap/sync-siga', 'POST', { tabId: parseTabArg(args[1]) });
-    console.log(r.message || 'SIGA sincronizado.');
     return;
   } else if (cmd === 'raw') {
     const action = args[1];
