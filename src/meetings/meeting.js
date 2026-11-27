@@ -11,7 +11,7 @@ const os = require('os');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
 
-const FFMPEG_BIN = 'C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe';
+const FFMPEG_BIN = require('../paths').ffmpeg();
 const CSC_BIN = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe';
 const WHISPER_PY = require('../paths').whisperPython();
 const TRANSCRIBE_SCRIPT = path.join(__dirname, 'transcribe-meeting.py');

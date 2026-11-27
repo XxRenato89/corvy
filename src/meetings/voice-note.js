@@ -9,9 +9,7 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 
-const FFMPEG = fs.existsSync('C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe')
-  ? 'C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe'
-  : 'ffmpeg';
+const FFMPEG = require('../paths').ffmpeg();
 const WHISPER_PY = require('../paths').whisperPython();
 const SCRIPT = path.join(__dirname, 'transcribe-meeting.py');
 const GOOGLE_SPEECH_URL = `http://www.google.com/speech-api/v2/recognize?client=chromium&lang=${LOCALE}&key=AIzaSyBOti4mM-6x9WDnZIjIeyEU21OpBXqWBgw&pFilter=0`;

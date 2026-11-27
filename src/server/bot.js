@@ -52,7 +52,7 @@ const browserBridge = createBrowserBridge();
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 const PID_PATH = path.join(DATA_DIR, 'bot.pid');
-const FFMPEG_BIN = 'C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe';
+const FFMPEG_BIN = require('../paths').ffmpeg();
 const PROYECTOS_DIR = require('../paths').projectsDir();
 // Carpeta de trabajo de Corvy: aquí viven sus skills (workspace/.agents/skills) sin tocar las de tus proyectos.
 const WORK_DIR = path.join(__dirname, '..', '..', 'workspace');

@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 
-const FFMPEG_BIN = 'C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe';
+const FFMPEG_BIN = require('../paths').ffmpeg();
 
 // Conversiones locales (sin IA, sin internet): formato de salida -> argumentos de ffmpeg.
 const FORMATS = {
@@ -91,6 +91,8 @@ if (require.main === module) {
   assert.strictEqual(captionTool('audio', 'es del ramo de redes'), null);
   const src = path.join(os.tmpdir(), `corvy-test-${process.pid}.ogg`);
   execFile(FFMPEG_BIN, ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'libopus', src], { windowsHide: true }, async (err) => {
+    // Sin ffmpeg instalado (por ejemplo en CI) se prueba solo lo que no lo necesita.
+    if (err && /ENOENT/.test(err.message)) { console.log('OK media.js (sin ffmpeg: se omite la conversión)'); return; }
     try {
       assert.ifError(err);
       const out = await convert(src, 'mp3');

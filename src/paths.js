@@ -3,6 +3,7 @@
  * funcione al clonarlo: data/config.json manda, luego variables de entorno y al final un valor por defecto.
  *   projectsDir    carpeta de proyectos (config.projectsDir, CORVY_PROJECTS_DIR, ~/Desktop/Proyectos o ~/Proyectos)
  *   backupDir      destino de respaldos (config.backupDir, o ~/Respaldos Corvy)
+ *   ffmpeg         ffmpeg para audio y video (config.ffmpeg, CORVY_FFMPEG, el de Chocolatey o el del PATH)
  *   whisperPython  Python con faster-whisper para transcribir (config.whisperPython, CORVY_WHISPER_PY o "python")
  */
 const fs = require('fs');
@@ -27,4 +28,7 @@ const backupDir = () => config().backupDir || firstExisting(['D:\\Respaldos Corv
 const whisperPython = () => config().whisperPython || process.env.CORVY_WHISPER_PY
   || firstExisting([path.join(os.homedir(), '.graphify-venv', 'Scripts', 'python.exe')]) || 'python';
 
-module.exports = { ROOT, DATA_DIR, projectsDir, backupDir, whisperPython };
+const ffmpeg = () => config().ffmpeg || process.env.CORVY_FFMPEG
+  || firstExisting([path.join(process.env.ProgramData || 'C:\\ProgramData', 'chocolatey', 'bin', 'ffmpeg.exe'), path.join(ROOT, 'tools', 'ffmpeg.exe')]) || 'ffmpeg';
+
+module.exports = { ROOT, DATA_DIR, projectsDir, backupDir, whisperPython, ffmpeg };

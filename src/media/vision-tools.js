@@ -10,9 +10,7 @@ const path = require('path');
 const os = require('os');
 const { execFile } = require('child_process');
 
-const FFMPEG_BIN = fs.existsSync('C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe')
-  ? 'C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe'
-  : 'ffmpeg';
+const FFMPEG_BIN = require('../paths').ffmpeg();
 const ROOT_DIR = path.join(__dirname, '..', '..');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const YTDLP_BIN = path.join(ROOT_DIR, 'tools', 'yt-dlp.exe');
@@ -380,15 +378,18 @@ if (require.main === module) {
   const img2 = path.join(tmp, 'b.png');
   const out = path.join(tmp, 'sheet.jpg');
   (async () => {
-    await runFfmpeg(['-y', '-f', 'lavfi', '-i', 'color=c=red:s=320x240:d=1', '-frames:v', '1', img1]);
-    await runFfmpeg(['-y', '-f', 'lavfi', '-i', 'color=c=blue:s=320x240:d=1', '-frames:v', '1', img2]);
-    const res = await stitchContactSheet([img1, img2], out, { cols: 2, labels: ['#0', '#1'] });
-    assert.strictEqual(res.count, 2);
-    assert.ok(fs.existsSync(out) && fs.statSync(out).size > 1000);
+    // Sin ffmpeg instalado (por ejemplo en CI) se prueba solo lo que no lo necesita.
+    const hasFfmpeg = await runFfmpeg(['-y', '-f', 'lavfi', '-i', 'color=c=red:s=320x240:d=1', '-frames:v', '1', img1]).then(() => true, (e) => { if (/ENOENT/.test(e.message)) return false; throw e; });
+    if (hasFfmpeg) {
+      await runFfmpeg(['-y', '-f', 'lavfi', '-i', 'color=c=blue:s=320x240:d=1', '-frames:v', '1', img2]);
+      const res = await stitchContactSheet([img1, img2], out, { cols: 2, labels: ['#0', '#1'] });
+      assert.strictEqual(res.count, 2);
+      assert.ok(fs.existsSync(out) && fs.statSync(out).size > 1000);
+    }
     const [okAudio, badAudio] = saveWaAudios([{ base64: Buffer.from('OggS').toString('base64') }, { error: 'sin src' }], path.join(tmp, 'wa'));
     assert.strictEqual(fs.readFileSync(okAudio.path, 'utf8'), 'OggS');
     assert.deepStrictEqual(badAudio, { index: 2, error: 'sin src' });
     fs.rmSync(tmp, { recursive: true, force: true });
-    console.log('OK vision-tools.js');
+    console.log(hasFfmpeg ? 'OK vision-tools.js' : 'OK vision-tools.js (sin ffmpeg: se omite la hoja de contactos)');
   })().catch((e) => { console.error(e); process.exit(1); });
 }
