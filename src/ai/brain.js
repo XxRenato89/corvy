@@ -1,0 +1,649 @@
+/**
+ * Corvy — Memoria, historial y rutinas: lo que le permite recordar, aprender del usuario y anticiparse.
+ *   data/memory.md       datos y preferencias duraderas (lo escribe la propia IA)
+ *   data/history.jsonl   cada petición con su respuesta (contexto de conversación y materia prima para detectar hábitos)
+ *   data/routines.json   tareas programadas (las edita la IA o el usuario)
+ *   data/events.jsonl    botones que toca en el panel (bloquear, carpetas, energía…): hábitos sin pasar por el chat
+ *   data/shortcuts.json  atajos: "cuando diga X haz Y" y pedidos fijados como botón
+ * Aprende sin IA (0 tokens): "recuerda que…", "olvida que…", "cuando diga X haz Y", y detecta pedidos repetidos
+ * para ofrecer atajos o rutinas (ideas()) y lo que suele hacer a esta hora (forNow()).
+ * Autotest: node src/brain.js
+ */
+const fs = require('fs');
+const path = require('path');
+
+const DATA_DIR = path.join(__dirname, '..', '..', 'data');
+const CHATS_DIR = path.join(DATA_DIR, 'chats');
+const RECENT_FILES_PATH = path.join(DATA_DIR, 'recent-files.json');
+const MEMORY_PATH = path.join(DATA_DIR, 'memory.md');
+const HISTORY_PATH = path.join(DATA_DIR, 'history.jsonl');
+const ROUTINES_PATH = path.join(DATA_DIR, 'routines.json');
+const STATE_PATH = path.join(DATA_DIR, 'routines-state.json');
+const EVENTS_PATH = path.join(DATA_DIR, 'events.jsonl');
+const SHORTCUTS_PATH = path.join(DATA_DIR, 'shortcuts.json');
+const HISTORY_MAX = 2000;
+const EVENTS_MAX = 3000;
+const MEMORY_PROMPT_MAX = 24000;
+const MEMORY_BACKUPS_DIR = path.join(DATA_DIR, 'memory-backups');
+// RUT, correo, celular chileno y folios: se leen de su fuente o se piden, nunca quedan guardados.
+const PERSONAL_RE = [
+  /(?<![\d.])\d{1,2}\.?\d{3}\.?\d{3}-[\dkK](?!\w)/g,
+  /[\w.+-]+@[\w-]+\.[\w.-]+/g,
+  /(?<![\d.])(?:\+?56[\s-]?)?9[\s-]?\d{4}[\s-]?\d{4}(?!\d)/g,
+  /\bfolio\b[^,.;\n]*?\d{5,}/gi
+];
+const scrubPersonal = (s) => PERSONAL_RE.reduce((t, re) => t.replace(re, '[pedir al usuario]'), String(s ?? ''));
+
+const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
+const safeChatId = (id) => (typeof id === 'string' && /^[a-zA-Z0-9_-]{4,64}$/.test(id) ? id : null);
+const chatPath = (id) => { const s = safeChatId(id); return s ? path.join(CHATS_DIR, `${s}.json`) : null; };
+
+function init() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(CHATS_DIR, { recursive: true });
+  if (!fs.existsSync(MEMORY_PATH)) fs.writeFileSync(MEMORY_PATH, '', 'utf8');
+  if (!fs.existsSync(ROUTINES_PATH)) fs.writeFileSync(ROUTINES_PATH, '[]', 'utf8');
+  const lines = readLines();
+  if (lines.length > HISTORY_MAX) fs.writeFileSync(HISTORY_PATH, lines.slice(-HISTORY_MAX).join('\n') + '\n', 'utf8');
+  const ev = readLines(EVENTS_PATH);
+  if (ev.length > EVENTS_MAX) fs.writeFileSync(EVENTS_PATH, ev.slice(-EVENTS_MAX).join('\n') + '\n', 'utf8');
+  // Si aún no hay hilos separados pero sí historial previo, migra los últimos turnos a un hilo inicial.
+  if (lines.length && !fs.readdirSync(CHATS_DIR).some((f) => f.endsWith('.json'))) {
+    const legacy = lines.slice(-15).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    if (legacy.length) {
+      const now = legacy[legacy.length - 1].t || new Date().toISOString();
+      const chat = {
+        id: 'legacy-inicial',
+        title: 'Conversación anterior',
+        createdAt: legacy[0].t || now,
+        updatedAt: now,
+        turns: legacy.map((x, i) => ({
+          seq: i + 1, t: x.t || now, q: String(x.q || ''), a: String(x.a || ''),
+          attachments: [], engine: '', task: '', actions: [], files: extractFiles(x.a)
+        }))
+      };
+      saveChat(chat);
+    }
+  }
+}
+
+function extractFiles(text) {
+  const out = [];
+  const seen = new Set();
+  // [AUDIO: ruta | frase] también entrega un archivo (la tarjeta de audio del chat).
+  String(text || '').replace(/\[(?:ARCHIVO|AUDIO):\s*([^\]|]+)/gi, (_, p) => {
+    const clean = p.trim();
+    if (clean && !seen.has(clean)) { seen.add(clean); out.push(clean); }
+    return '';
+  });
+  return out;
+}
+
+function getRecentFiles(limit = 12) {
+  const list = readJson(RECENT_FILES_PATH, []);
+  return Array.isArray(list) ? list.slice(-limit).reverse() : [];
+}
+
+function recordRecentFile(filePath, action = 'tocado') {
+  const clean = String(filePath || '').trim();
+  if (!clean) return;
+  const list = readJson(RECENT_FILES_PATH, []);
+  const next = (Array.isArray(list) ? list : []).filter((x) => x && x.path !== clean);
+  next.push({ path: clean, name: path.basename(clean), action: String(action || 'tocado'), at: new Date().toISOString() });
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(RECENT_FILES_PATH, JSON.stringify(next.slice(-25), null, 2), 'utf8');
+}
+
+function saveChat(chat) {
+  const p = chatPath(chat?.id);
+  if (!p) return null;
+  fs.mkdirSync(CHATS_DIR, { recursive: true });
+  fs.writeFileSync(p, JSON.stringify(chat, null, 2), 'utf8');
+  return chat;
+}
+
+function getChat(id) {
+  const p = chatPath(id);
+  if (!p || !fs.existsSync(p)) return null;
+  const c = readJson(p, null);
+  return c && Array.isArray(c.turns) ? c : null;
+}
+
+function createChat(title = 'Nuevo chat') {
+  const now = new Date().toISOString();
+  const id = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const cleanTitle = String(title || 'Nuevo chat').trim().slice(0, 60) || 'Nuevo chat';
+  return saveChat({ id, title: cleanTitle, createdAt: now, updatedAt: now, turns: [] });
+}
+
+function ensureChat(id) {
+  return getChat(id) || createChat('Nuevo chat');
+}
+
+function listChats() {
+  fs.mkdirSync(CHATS_DIR, { recursive: true });
+  return fs.readdirSync(CHATS_DIR)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => readJson(path.join(CHATS_DIR, f), null))
+    .filter((c) => c && Array.isArray(c.turns))
+    .map((c) => {
+      const last = c.turns[c.turns.length - 1];
+      return {
+        id: c.id,
+        title: c.title || 'Chat',
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt || c.createdAt,
+        count: c.turns.length,
+        preview: last ? String(last.q || last.a || '').slice(0, 80) : ''
+      };
+    })
+    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+}
+
+function renameChat(id, title) {
+  const chat = getChat(id);
+  if (!chat) return null;
+  chat.title = String(title || '').trim().slice(0, 60) || chat.title;
+  chat.updatedAt = new Date().toISOString();
+  return saveChat(chat);
+}
+
+function deleteChat(id) {
+  const p = chatPath(id);
+  if (!p || !fs.existsSync(p)) return false;
+  fs.unlinkSync(p);
+  return true;
+}
+
+function clearChat(id) {
+  const chat = getChat(id);
+  if (!chat) return null;
+  chat.turns = [];
+  chat.updatedAt = new Date().toISOString();
+  return saveChat(chat);
+}
+
+const FEEDBACK_PATH = path.join(DATA_DIR, 'feedback.jsonl');
+
+// 👍/👎 del panel: queda en el turno (para mostrarlo) y en feedback.jsonl (para medir qué falla y con qué modelo).
+function rateTurn(chatId, seq, rating, note = '') {
+  const chat = getChat(chatId);
+  const turn = chat?.turns.find((t) => t.seq === seq);
+  if (!turn || !['up', 'down', null].includes(rating ?? null)) return null;
+  const cleanNote = rating === 'down' ? String(note || '').replace(/\s+/g, ' ').trim().slice(0, 500) : '';
+  if (rating) turn.rating = rating; else delete turn.rating;
+  if (cleanNote) turn.ratingNote = cleanNote; else delete turn.ratingNote;
+  saveChat(chat);
+  if (rating) fs.appendFileSync(FEEDBACK_PATH, `${JSON.stringify({ t: new Date().toISOString(), chatId, seq, rating, note: cleanNote, engine: turn.engine, task: turn.task, q: turn.q.slice(0, 300) })}\n`, 'utf8');
+  return { rating: turn.rating || null, note: cleanNote, q: turn.q };
+}
+
+function appendChatTurn(chatId,{ q = '', a = '', attachments = [], engine = '', task = '', actions = [], files = [] } = {}) {
+  const chat = ensureChat(chatId);
+  const seq = (chat.turns[chat.turns.length - 1]?.seq || 0) + 1;
+  const now = new Date().toISOString();
+  const mergedFiles = [...new Set([...(Array.isArray(files) ? files : []), ...extractFiles(a)])].slice(0, 25);
+  const cleanActions = [...new Set((Array.isArray(actions) ? actions : []).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 14);
+  const turn = {
+    seq,
+    t: now,
+    q: String(q || '').slice(0, 4000),
+    a: String(a || '').slice(0, 8000),
+    attachments: (Array.isArray(attachments) ? attachments : []).slice(0, 12),
+    engine: String(engine || ''),
+    task: String(task || ''),
+    actions: cleanActions,
+    files: mergedFiles
+  };
+  chat.turns.push(turn);
+  if (chat.turns.length > 120) chat.turns = chat.turns.slice(-120);
+  if ((chat.title === 'Nuevo chat' || !chat.title) && turn.q) {
+    const base = turn.q.replace(/\s+/g, ' ').trim();
+    chat.title = base.length > 44 ? `${base.slice(0, 44)}…` : base;
+  }
+  chat.updatedAt = now;
+  saveChat(chat);
+  for (const f of mergedFiles) recordRecentFile(f, 'entregado');
+  for (const f of turn.attachments) recordRecentFile(f, 'adjunto');
+  logTurn(turn.q, turn.a, { task: turn.task, engine: turn.engine });
+  return { chat, turn };
+}
+
+function formatTurnsForPrompt(turns) {
+  return turns.map((t) => {
+    const parts = [];
+    const att = t.attachments?.length ? ` [Adjuntos: ${t.attachments.map((p) => path.basename(p)).join(', ')}]` : '';
+    parts.push(`Usuario: ${scrubPersonal(t.q)}${att}`);
+    if (t.actions?.length || t.files?.length) {
+      const act = t.actions?.length ? `Acciones: ${t.actions.join(' | ')}` : '';
+      const fls = t.files?.length ? `Archivos: ${t.files.join(', ')}` : '';
+      parts.push(`[Contexto de acción: ${[act, fls].filter(Boolean).join(' ; ')}]`);
+    }
+    parts.push(`Corvy: ${scrubPersonal(String(t.a || '').slice(0, 1800))}`);
+    return parts.join('\n');
+  });
+}
+
+function readLines(file = HISTORY_PATH) {
+  try { return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean); } catch { return []; }
+}
+const readJsonl = (file) => readLines(file).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+
+// task y engine permiten ver después qué pedidos fueron a la IA y cuáles se resolvieron solos.
+function logTurn(question, answer, { task = '', engine = '' } = {}) {
+  const entry = { t: new Date().toISOString(), q: scrubPersonal(String(question).slice(0, 1000)), a: scrubPersonal(String(answer).slice(0, 600)) };
+  if (task) entry.task = task;
+  if (engine) entry.engine = engine;
+  fs.appendFileSync(HISTORY_PATH, JSON.stringify(entry) + '\n', 'utf8');
+}
+
+// Botones del panel ("lock", "open_folder"+"proyectos"…): sirven para sugerir lo que suele hacer a esta hora.
+function logEvent(type, value = '') {
+  const entry = { t: new Date().toISOString(), type: String(type).slice(0, 40) };
+  if (value !== '' && value != null) entry.value = String(value).slice(0, 80);
+  try { fs.appendFileSync(EVENTS_PATH, JSON.stringify(entry) + '\n', 'utf8'); } catch {}
+}
+
+function recentTurns(n = 6) {
+  return readLines().slice(-n).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+}
+
+const historyCount = () => readLines().length;
+
+function memoryHeader() {
+  let memory = '';
+  // Hasta 24000 caracteres (~3500-4000 palabras); si supera el límite, corta en salto de línea limpio.
+  try {
+    const stored = fs.readFileSync(MEMORY_PATH, 'utf8');
+    const clean = scrubPersonal(stored);
+    // La IA edita este archivo directamente: si coló un dato personal, se quita antes de enviarlo.
+    if (clean !== stored) fs.writeFileSync(MEMORY_PATH, clean, 'utf8');
+    const raw = clean.trim();
+    if (raw.length <= MEMORY_PROMPT_MAX) {
+      memory = raw;
+    } else {
+      const sliced = raw.slice(-MEMORY_PROMPT_MAX);
+      const nl = sliced.indexOf('\n');
+      memory = nl >= 0 ? sliced.slice(nl + 1) : sliced;
+    }
+  } catch {}
+  const recents = getRecentFiles(8);
+  const recentBlock = recents.length
+    ? `Últimos archivos tocados/descargados/convertidos (más reciente primero):\n${recents.map((f, i) => `• [${i + 1}] ${f.name} (${f.action}) -> "${f.path}"`).join('\n')}`
+    : '';
+  return [
+    `Lo que ya sabes del usuario (archivo "${MEMORY_PATH}"):`,
+    memory || '(todavía nada)',
+    recentBlock,
+    `Si este mensaje revela un dato o preferencia duradera (cómo le gusta que hagas algo, nombres de ramos, personas, rutas, horarios), agrega una línea corta a ese archivo. No guardes cosas de una sola vez, contraseñas, claves ni datos personales (RUT, teléfonos, correos, direcciones, folios o cuentas, tuyos o de otras personas): si una tarea los necesita, léelos de su documento o pídelos.`,
+    `Rutinas programadas: archivo "${ROUTINES_PATH}", una lista JSON de {"time":"HH:MM","days":[1,2,3,4,5],"prompt":"qué hacer"} (days: 0=domingo; null = todos los días). Si pide algo recurrente o acepta una sugerencia de rutina, edita ese archivo y confírmale el horario.`,
+    `Atajos del usuario: "${SHORTCUTS_PATH}" (lista JSON {"trigger","prompt","pinned"}). Si te enseña una forma más rápida de pedir algo, agrégalo ahí.`
+  ].filter(Boolean);
+}
+
+// Bloque que se antepone a cada petición: memoria + cómo aprender + rutinas + últimos mensajes.
+function context() {
+  const turns = recentTurns(6);
+  return [
+    ...memoryHeader(),
+    turns.length ? 'Conversación reciente (de más antigua a más nueva):' : '',
+    ...turns.map(t => `Usuario: ${scrubPersonal(t.q)}\nCorvy: ${scrubPersonal(t.a)}`)
+  ].filter(Boolean).join('\n');
+}
+
+function chatContext(chatId, { limit = 10 } = {}) {
+  const chat = getChat(chatId);
+  if (!chat) return context();
+  const turns = chat.turns.slice(-limit);
+  return [
+    ...memoryHeader(),
+    turns.length ? `Conversación actual "${chat.title}" (de más antigua a más nueva):` : '',
+    ...formatTurnsForPrompt(turns)
+  ].filter(Boolean).join('\n');
+}
+
+function deltaChatContext(chatId, sinceSeq = 0, limit = 8) {
+  const chat = getChat(chatId);
+  if (!chat || !sinceSeq) return '';
+  const missed = chat.turns.filter((t) => t.seq > sinceSeq).slice(-limit);
+  if (!missed.length) return '';
+  return [
+    'Turnos recientes en esta conversación ocurridos fuera de esta sesión (tenlos en cuenta como contexto inmediato):',
+    ...formatTurnsForPrompt(missed)
+  ].join('\n');
+}
+
+const pad = (n) => String(n).padStart(2, '0');
+const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const routineKey = (r) => `${r.time}|${r.prompt}`;
+
+// Una rutina vence si hoy le toca, ya pasó su hora y no se ejecutó hoy. Si el PC estaba apagado a su hora, corre al encender.
+function dueRoutines(routines, state, now = new Date()) {
+  const hhmm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const today = dayKey(now);
+  return (Array.isArray(routines) ? routines : []).filter(r =>
+    r && typeof r.prompt === 'string' && r.prompt.trim() && /^([01]\d|2[0-3]):[0-5]\d$/.test(r.time) &&
+    (!Array.isArray(r.days) || r.days.includes(now.getDay())) &&
+    hhmm >= r.time && state[routineKey(r)] !== today
+  );
+}
+
+const loadRoutines = () => readJson(ROUTINES_PATH, []);
+const loadState = () => readJson(STATE_PATH, {});
+
+// El estado va en un archivo aparte: así el bot nunca reescribe routines.json mientras la IA lo edita.
+function setState(key, value) {
+  const state = loadState();
+  state[key] = value;
+  fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2), 'utf8');
+}
+const markDone = (key, now = new Date()) => setState(key, dayKey(now));
+
+// ============================================================================
+// APRENDER SIN IA: enseñanzas, atajos y hábitos
+// ============================================================================
+const normReq = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .replace(/[^a-z0-9ñ ]+/g, ' ').replace(/\s+/g, ' ').trim();
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// Dos pedidos son "el mismo" si comparten al menos 70 % de sus palabras (Jaccard), sin tildes ni signos.
+function similarRequest(a, b) {
+  const wa = new Set(normReq(a).split(' ').filter((w) => w.length > 2));
+  const wb = new Set(normReq(b).split(' ').filter((w) => w.length > 2));
+  if (!wa.size || !wb.size) return normReq(a) === normReq(b) && !!normReq(a);
+  const inter = [...wa].filter((w) => wb.has(w)).length;
+  return inter / (wa.size + wb.size - inter) >= 0.7;
+}
+
+/** Turno de IA del mismo hilo, de los últimos 15 min, con un pedido parecido: la respuesta no le sirvió. */
+function findRetry(chatId, text, isAiEngine, now = Date.now()) {
+  const chat = getChat(chatId);
+  if (!chat) return null;
+  for (let i = chat.turns.length - 1; i >= 0; i--) {
+    const t = chat.turns[i];
+    if (now - Date.parse(t.t) > 15 * 60000) break;
+    if (isAiEngine(t.engine) && similarRequest(t.q, text)) return t;
+  }
+  return null;
+}
+
+/** "recuerda que…", "olvida que…", "cuando diga X haz Y", "qué sabes de mí", "mis atajos", "borra el atajo X". */
+function matchTeach(text) {
+  const t = String(text || '').trim().replace(/^corvy[,:]?\s+/i, '');
+  let m;
+  if ((m = t.match(/^(?:recuerda|aprende|anota|ten en cuenta|no olvides)\s+que\s+([\s\S]{3,300})$/i))) return { type: 'remember', fact: m[1].trim().replace(/[.\s]+$/, '') };
+  if ((m = t.match(/^olvida\s+(?:que|lo de|lo que sabes de)\s+(.{3,200})$/i))) return { type: 'forget', what: m[1].trim() };
+  if ((m = t.match(/^cuando\s+(?:te\s+)?(?:diga|escriba|ponga)\s+["«“']?(.{2,60}?)["»”']?\s*[,:]?\s+(?:haz|has|tienes que|debes|quiero que)\s+([\s\S]{3,400})$/i))) {
+    return { type: 'shortcut', trigger: m[1].trim(), prompt: m[2].trim().replace(/[.\s]+$/, '') };
+  }
+  const n = normReq(t);
+  if (/^(que sabes|que recuerdas|que has aprendido) (de|sobre) mi$/.test(n)) return { type: 'recall' };
+  if (/^(mis atajos|que atajos tengo|ver atajos)$/.test(n)) return { type: 'list_shortcuts' };
+  if ((m = n.match(/^(?:borra|elimina|quita) el atajo (.+)$/))) return { type: 'delete_shortcut', trigger: m[1] };
+  return null;
+}
+
+const readMemoryLines = () => { try { return fs.readFileSync(MEMORY_PATH, 'utf8').split('\n'); } catch { return []; } };
+
+// La revisión nocturna reescribe la memoria con IA: guarda antes una copia por día (las últimas 7).
+function backupMemory(now = new Date()) {
+  fs.mkdirSync(MEMORY_BACKUPS_DIR, { recursive: true });
+  fs.writeFileSync(path.join(MEMORY_BACKUPS_DIR, `memory-${dayKey(now)}.md`), scrubPersonal(fs.readFileSync(MEMORY_PATH, 'utf8')), 'utf8');
+  for (const f of fs.readdirSync(MEMORY_BACKUPS_DIR).sort().reverse().slice(7)) fs.unlinkSync(path.join(MEMORY_BACKUPS_DIR, f));
+}
+
+function remember(fact) {
+  const lines = readMemoryLines();
+  const key = normReq(fact);
+  if (lines.some((l) => normReq(l).includes(key))) return false;
+  const body = lines.join('\n').replace(/\s+$/, '');
+  fs.writeFileSync(MEMORY_PATH, `${body}${body ? '\n' : ''}- ${cap(fact)}\n`, 'utf8');
+  return true;
+}
+
+// Borra las líneas que contienen todas las palabras importantes de lo pedido.
+function forget(what) {
+  const words = normReq(what).split(' ').filter((w) => w.length > 3);
+  if (!words.length) return [];
+  const lines = readMemoryLines();
+  const gone = lines.filter((l) => l.trim() && words.every((w) => normReq(l).includes(w)));
+  if (gone.length) fs.writeFileSync(MEMORY_PATH, lines.filter((l) => !gone.includes(l)).join('\n'), 'utf8');
+  return gone.map((l) => l.replace(/^[-•*]\s*/, '').trim());
+}
+
+const loadShortcuts = () => { const l = readJson(SHORTCUTS_PATH, []); return Array.isArray(l) ? l : []; };
+const saveShortcuts = (list) => fs.writeFileSync(SHORTCUTS_PATH, JSON.stringify(list, null, 2), 'utf8');
+
+function addShortcut(trigger, prompt, { pinned = false } = {}) {
+  const key = normReq(trigger);
+  const list = loadShortcuts().filter((s) => normReq(s.trigger) !== key);
+  list.push({ trigger: String(trigger).trim().slice(0, 60), prompt: String(prompt).trim().slice(0, 400), pinned, uses: 0, createdAt: new Date().toISOString() });
+  saveShortcuts(list);
+}
+
+function deleteShortcut(trigger) {
+  const key = normReq(trigger);
+  const list = loadShortcuts();
+  const next = list.filter((s) => normReq(s.trigger) !== key);
+  if (next.length !== list.length) saveShortcuts(next);
+  return next.length !== list.length;
+}
+
+/** Si el mensaje es exactamente un atajo, devuelve lo que hay que pedir en su lugar (y cuenta el uso). */
+function expandShortcut(text) {
+  const key = normReq(text);
+  if (!key) return null;
+  const list = loadShortcuts();
+  const hit = list.find((s) => normReq(s.trigger) === key);
+  if (!hit) return null;
+  hit.uses = (hit.uses || 0) + 1;
+  saveShortcuts(list);
+  return hit.prompt;
+}
+
+/** Ejecuta una enseñanza y devuelve la respuesta para el chat. */
+function applyTeach(intent) {
+  if (intent.type === 'remember') {
+    if (scrubPersonal(intent.fact) !== intent.fact) return 'Eso trae datos personales, así que no lo guardo. Cuando lo necesite, lo leo de su documento o te lo pido.';
+    return remember(intent.fact) ? `Anotado: ${intent.fact}.` : 'Eso ya lo tenía anotado.';
+  }
+  if (intent.type === 'forget') {
+    const gone = forget(intent.what);
+    return gone.length ? `Listo, olvidé:\n${gone.map((g) => `• ${g}`).join('\n')}` : 'No tenía nada anotado sobre eso.';
+  }
+  if (intent.type === 'shortcut') {
+    addShortcut(intent.trigger, intent.prompt);
+    return `Atajo guardado: cuando escribas "${intent.trigger}" haré: ${intent.prompt}.`;
+  }
+  if (intent.type === 'recall') {
+    const facts = readMemoryLines().map((l) => l.trim()).filter(Boolean);
+    return facts.length ? `Esto es lo que sé de ti:\n${facts.slice(-40).map((l) => (l.startsWith('-') || l.startsWith('•') ? `• ${l.slice(1).trim()}` : l)).join('\n')}` : 'Todavía no tengo nada anotado. Dime "recuerda que…" y lo guardo.';
+  }
+  if (intent.type === 'list_shortcuts') {
+    const list = loadShortcuts();
+    return list.length ? `Tus atajos:\n${list.map((s) => `• "${s.trigger}" → ${s.prompt}${s.pinned ? ' (botón fijo)' : ''}`).join('\n')}` : 'No tienes atajos. Prueba: cuando diga "buenas noches" haz bloquear el PC y apagar la pantalla.';
+  }
+  if (intent.type === 'delete_shortcut') return deleteShortcut(intent.trigger) ? `Borré el atajo "${intent.trigger}".` : `No tengo un atajo "${intent.trigger}".`;
+  return null;
+}
+
+const minuteOfDay = (d) => d.getHours() * 60 + d.getMinutes();
+const median = (arr) => { const s = [...arr].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+const toHHMM = (min) => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
+// Pedidos que no son hábitos: los que Corvy escribió solo, confirmaciones y charla corta.
+const IGNORE_REQ = /^(si|no|ok|dale|gracias|listo|hola|chao|vale|bueno|perfecto|ya)$/;
+
+function recentRequests(days, now) {
+  const since = now.getTime() - days * 86400000;
+  return readJsonl(HISTORY_PATH)
+    .filter((e) => e.q && !String(e.q).startsWith('(') && Date.parse(e.t) >= since)
+    .map((e) => ({ ...e, key: normReq(e.q), d: new Date(e.t) }))
+    .filter((e) => e.key.length >= 4 && e.key.length <= 90 && !IGNORE_REQ.test(e.key));
+}
+
+/**
+ * Ideas a partir de lo que pide seguido (últimos 30 días, sin IA):
+ *   rutina -> lo pidió en 3+ días distintos a una hora parecida (±60 min)
+ *   atajo  -> lo pidió 3+ veces, a cualquier hora
+ * Nunca repite lo que ya es rutina, atajo o fue descartado.
+ */
+function ideas(now = new Date(), { history = null } = {}) {
+  const reqs = history || recentRequests(30, now);
+  const state = loadState();
+  const dismissed = state.ideasDismissed || {};
+  const taken = new Set([...loadRoutines().map((r) => normReq(r?.prompt)), ...loadShortcuts().flatMap((s) => [normReq(s.trigger), normReq(s.prompt)])]);
+  const groups = new Map();
+  for (const e of reqs) { if (!groups.has(e.key)) groups.set(e.key, []); groups.get(e.key).push(e); }
+  const out = [];
+  for (const [key, list] of groups) {
+    if (list.length < 3 || taken.has(key)) continue;
+    const text = list[list.length - 1].q.trim();
+    const mid = median(list.map((e) => minuteOfDay(e.d)));
+    const near = list.filter((e) => Math.abs(minuteOfDay(e.d) - mid) <= 60);
+    const nearDays = new Set(near.map((e) => dayKey(e.d))).size;
+    const idea = nearDays >= 3
+      ? { id: `routine:${key}`, type: 'routine', prompt: text, time: toHHMM(Math.floor(mid / 5) * 5), count: list.length, text: `Pides "${text}" casi todos los días cerca de las ${toHHMM(Math.floor(mid / 5) * 5)}. ¿Lo hago solo a esa hora?` }
+      : { id: `shortcut:${key}`, type: 'shortcut', prompt: text, count: list.length, text: `Has pedido "${text}" ${list.length} veces. ¿Lo dejo como botón de un toque?` };
+    if (!dismissed[idea.id]) out.push(idea);
+  }
+  return out.sort((a, b) => b.count - a.count).slice(0, 3);
+}
+
+function acceptIdea(id, now = new Date()) {
+  const idea = ideas(now).find((i) => i.id === id);
+  if (!idea) return null;
+  if (idea.type === 'routine') {
+    const list = loadRoutines();
+    list.push({ time: idea.time, days: null, prompt: idea.prompt });
+    fs.writeFileSync(ROUTINES_PATH, JSON.stringify(list, null, 2), 'utf8');
+    return `Programado todos los días a las ${idea.time}: ${idea.prompt}`;
+  }
+  addShortcut(idea.prompt, idea.prompt, { pinned: true });
+  return `Listo, "${idea.prompt}" quedó como botón.`;
+}
+
+function dismissIdea(id) {
+  const d = loadState().ideasDismissed || {};
+  d[String(id).slice(0, 140)] = new Date().toISOString();
+  setState('ideasDismissed', d);
+}
+
+const EVENT_LABELS = { lock: 'Bloquear PC', screenoff: 'Apagar pantalla', away: 'Modo ausente', back: 'Volver del modo ausente', open_folder: 'Abrir carpeta', screenshot: 'Captura de pantalla', clipboard: 'Portapapeles del PC' };
+
+/**
+ * Lo que suele hacer a esta hora (±45 min) en 2+ días distintos de las últimas 3 semanas, más los botones fijados.
+ * Devuelve [{ label, kind: 'ask' | 'action', value }] para mostrar como botones.
+ */
+function forNow(now = new Date(), { history = null, events = null } = {}) {
+  const since = now.getTime() - 21 * 86400000;
+  const nowMin = minuteOfDay(now);
+  const close = (d) => Math.abs(minuteOfDay(d) - nowMin) <= 45 && d.getTime() >= since && dayKey(d) !== dayKey(now);
+  const score = new Map();
+  const bump = (key, item, d) => {
+    const s = score.get(key) || { ...item, days: new Set() };
+    s.days.add(dayKey(d));
+    score.set(key, s);
+  };
+  for (const e of history || recentRequests(21, now)) if (close(e.d)) bump(`ask:${e.key}`, { label: e.q.trim().slice(0, 48), kind: 'ask', value: e.q.trim() }, e.d);
+  for (const e of events || readJsonl(EVENTS_PATH)) {
+    const d = new Date(e.t);
+    if (!EVENT_LABELS[e.type] || !close(d)) continue;
+    bump(`act:${e.type}:${e.value || ''}`, { label: e.value && e.type === 'open_folder' ? `Abrir ${e.value}` : EVENT_LABELS[e.type], kind: 'action', value: { type: e.type, value: e.value } }, d);
+  }
+  const habitual = [...score.values()].filter((s) => s.days.size >= 2).sort((a, b) => b.days.size - a.days.size)
+    .map(({ days, ...s }) => s);
+  const pinned = loadShortcuts().filter((s) => s.pinned).map((s) => ({ label: s.trigger.slice(0, 48), kind: 'ask', value: s.trigger }));
+  const seen = new Set();
+  return [...habitual, ...pinned].filter((s) => { const k = `${s.kind}:${normReq(s.label)}`; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
+}
+
+module.exports = {
+  MEMORY_PATH, HISTORY_PATH, ROUTINES_PATH, CHATS_DIR, RECENT_FILES_PATH, SHORTCUTS_PATH,
+  init, scrubPersonal, backupMemory, logTurn, logEvent, recentTurns, historyCount, context, chatContext, deltaChatContext,
+  similarRequest, findRetry, matchTeach, applyTeach, expandShortcut, loadShortcuts, addShortcut, deleteShortcut, ideas, acceptIdea, dismissIdea, forNow,
+  getRecentFiles, recordRecentFile,
+  listChats, getChat, createChat, ensureChat, renameChat, deleteChat, clearChat, appendChatTurn, rateTurn,
+  dueRoutines, routineKey, loadRoutines, loadState, setState, markDone, dayKey
+};
+
+if (require.main === module) {
+  const assert = require('assert');
+  const routines = [
+    { time: '09:00', days: null, prompt: 'gmail' },
+    { time: '18:30', days: [1, 2, 3, 4, 5], prompt: 'resumen' },
+    { time: '9:00', prompt: 'hora mal escrita' },
+    { time: '08:00', prompt: '   ' },
+    'basura'
+  ];
+  const wed10 = new Date(2026, 10, 11, 10, 0); // miércoles
+  assert.deepStrictEqual(dueRoutines(routines, {}, wed10).map(r => r.prompt), ['gmail']);
+  assert.deepStrictEqual(dueRoutines(routines, {}, new Date(2026, 10, 11, 19, 0)).map(r => r.prompt), ['gmail', 'resumen']);
+  assert.deepStrictEqual(dueRoutines(routines, {}, new Date(2026, 10, 14, 19, 0)).map(r => r.prompt), ['gmail']); // sábado
+  assert.deepStrictEqual(dueRoutines(routines, {}, new Date(2026, 10, 11, 8, 59)), []);
+  assert.deepStrictEqual(dueRoutines(routines, { '09:00|gmail': dayKey(wed10) }, wed10), []);
+  assert.deepStrictEqual(dueRoutines('no es lista', {}, wed10), []);
+
+  // Test de hilos y delta context sin ensuciar history.jsonl real
+  const os = require('os');
+  const tmpChat = createChat('Test hilo');
+  try {
+    tmpChat.turns.push({ seq: 1, t: 'x', q: 'convierte audios ogg', a: 'Listo [ARCHIVO: C:\\tmp\\a1.mp3]', attachments: [], engine: 'flash', task: 'files', actions: ['run_command: ffmpeg'], files: ['C:\\tmp\\a1.mp3'] });
+    tmpChat.turns.push({ seq: 2, t: 'y', q: 'ram?', a: '10 GB libres', attachments: [], engine: 'PC', task: 'pc', actions: [], files: [] });
+    saveChat(tmpChat);
+    const full = chatContext(tmpChat.id);
+    assert.ok(full.includes('Acciones: run_command: ffmpeg') && full.includes('C:\\tmp\\a1.mp3'));
+    const delta = deltaChatContext(tmpChat.id, 1);
+    assert.ok(!delta.includes('convierte audios ogg') && delta.includes('ram?'), 'delta solo incluye turnos posteriores a seq=1');
+    assert.strictEqual(deltaChatContext(tmpChat.id, 2), '');
+    assert.strictEqual(safeChatId('../evil'), null);
+    assert.strictEqual(rateTurn(tmpChat.id, 2, 'meh'), null, 'calificación inválida');
+    assert.strictEqual(rateTurn(tmpChat.id, 99, null), null, 'turno inexistente');
+    assert.deepStrictEqual(rateTurn(tmpChat.id, 2, null, 'nota'), { rating: null, note: '', q: 'ram?' }, 'quitar calificación no guarda nota');
+  } finally {
+    deleteChat(tmpChat.id);
+  }
+
+  // Pedido repetido
+  assert.ok(similarRequest('Necesito que revises los documentos del proyecto de titulo, informes eva 1 y 2', 'necesito que revises los documentos del proyecto de título informes eva 1 y 2!'));
+  assert.ok(!similarRequest('pasame el apk de corvyos', 'resume mi pc'));
+  const rc = createChat('Test reintento');
+  try {
+    rc.turns.push({ seq: 1, t: new Date().toISOString(), q: 'pasame el apk de corvyos', a: 'no lo encontré', engine: 'gemini-x', actions: [], files: [], attachments: [] });
+    saveChat(rc);
+    assert.ok(findRetry(rc.id, 'Pásame el APK de corvyOS', (e) => e.startsWith('gemini')));
+    assert.strictEqual(findRetry(rc.id, 'Pásame el APK de corvyOS', () => false), null, 'respuestas sin IA no cuentan');
+    assert.strictEqual(findRetry(rc.id, 'pasame el apk', (e) => true, Date.now() + 16 * 60000), null, 'pasados 15 min ya no');
+  } finally { deleteChat(rc.id); }
+
+  // Datos personales: se quitan, sin romper datos técnicos parecidos
+  const P = '[pedir al usuario]';
+  assert.strictEqual(scrubPersonal('RUT 12.345.678-5 y 9.876.543-k'), `RUT ${P} y ${P}`);
+  assert.strictEqual(scrubPersonal('correo ana.perez@ejemplo.cl, cel +56912345678'), `correo ${P}, cel ${P}`);
+  assert.strictEqual(scrubPersonal('Folio INACAP 13677961, listo'), `${P}, listo`);
+  const tech = 'PC 192.168.0.10, Tailscale 100.64.0.1, 1080p@144Hz, `@estudio.design`, GPU 8 GB, 2026-11-22';
+  assert.strictEqual(scrubPersonal(tech), tech);
+  assert.ok(/no lo guardo/.test(applyTeach({ type: 'remember', fact: 'mi rut es 12.345.678-5' })));
+
+  // Enseñanzas
+  assert.deepStrictEqual(matchTeach('Recuerda que me gusta el café sin azúcar.'), { type: 'remember', fact: 'me gusta el café sin azúcar' });
+  assert.deepStrictEqual(matchTeach('olvida lo de el café'), { type: 'forget', what: 'el café' });
+  assert.deepStrictEqual(matchTeach('Cuando diga "buenas noches", haz bloquear el PC y apagar la pantalla'), { type: 'shortcut', trigger: 'buenas noches', prompt: 'bloquear el PC y apagar la pantalla' });
+  assert.deepStrictEqual(matchTeach('¿Qué sabes de mí?'), { type: 'recall' });
+  assert.strictEqual(matchTeach('recuérdame mañana pagar la luz'), null);
+
+  // Hábitos (historial inyectado, no toca archivos)
+  const at = (day, h, m, q) => { const d = new Date(2026, 10, day, h, m); return { q, t: d.toISOString(), d, key: normReq(q) }; };
+  const hist = [
+    at(10, 8, 5, 'Zeta revisa mis correos'), at(11, 8, 20, 'zeta revisa mis correos'), at(12, 7, 55, 'Zeta revisa mis correos!'),
+    at(10, 14, 0, 'Zeta pon lofi'), at(11, 22, 0, 'zeta pon lofi'), at(13, 3, 0, 'zeta pon lofi'),
+    at(12, 9, 0, 'zeta una sola vez')
+  ];
+  const got = ideas(new Date(2026, 10, 14, 12), { history: hist });
+  assert.deepStrictEqual(got.map((i) => [i.type, i.time || '']), [['routine', '08:05'], ['shortcut', '']]);
+  const now = new Date(2026, 10, 14, 8, 10);
+  const fn = forNow(now, { history: hist, events: [{ t: new Date(2026, 10, 11, 8, 30).toISOString(), type: 'lock' }, { t: new Date(2026, 10, 12, 8, 0).toISOString(), type: 'lock' }] });
+  assert.ok(fn.some((x) => x.kind === 'ask' && /revisa mis correos/i.test(x.value)));
+  assert.ok(fn.some((x) => x.kind === 'action' && x.value.type === 'lock'));
+  assert.ok(!fn.some((x) => /lofi/.test(x.label)), 'lofi no es de esta hora');
+  console.log('OK brain.js');
+}

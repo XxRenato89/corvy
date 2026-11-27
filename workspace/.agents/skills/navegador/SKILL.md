@@ -1,0 +1,55 @@
+---
+name: navegador
+description: Controlar el navegador del usuario (pestañas, leer WhatsApp Web / páginas, buscar, hacer clic, escribir, descargar archivos, revisar configuraciones de cuentas) mediante la extensión conectada a corvyOS.
+---
+
+# Navegador (extensión de Chrome/Edge/Brave)
+
+- Comando único (`0` tokens extra):
+  `node "$env:CORVY_DIR\src\browser\browser-ctl.js" <acción> [args]`
+- Regla de oro (cero pasos extra y respeto al foco):
+  - Si el usuario SOLO pidió abrir una URL/pestaña o poner un video, ejecuta `open <url>` (y `play` si es video) y DETENTE ahí. NO hagas `snapshot`, `video`, `screenshot` ni `tabs` extra si no pidió leer ni analizar nada.
+  - Si está jugando (ej. League of Legends), en pantalla completa (`[PANTALLA COMPLETA]` en `[Contexto actual de pantalla]`), viendo un video de fondo o pide abrirlo "silenciosamente" / "de fondo" / "sin sacarme", usa `open <url> --bg` para abrir la pestaña sin robar foco ni quitar lo que está mirando.
+  - Haz `snapshot` / `video` / `images` únicamente cuando el usuario pida leer, resumir, analizar, buscar un botón, rellenar o descargar algo dentro de la página.
+- Rapidez y pestañas:
+  - `open <url>` REUTILIZA la pestaña del mismo sitio si ya existe (imprime `REUTILIZADA` o `NUEVA`). Usa `--new` solo si piden explícitamente una pestaña nueva. No hagas `tabs` antes de un `open`.
+  - Combina en un solo turno lo que no depende de lo anterior; cada comando extra son segundos de espera para el usuario.
+- Pantalla completa: `fullscreen [tabId]` (o `--exit`). Imprime `FULLSCREEN=si|no` verificado en la página. Si dice `no`, dilo tal cual; nunca digas que quedó en pantalla completa sin ver `FULLSCREEN=si`.
+- Elegir videos de YouTube:
+  - `yt-videos [N] [--query texto]` -> usa la pestaña de YouTube que ya existe (o abre una) y devuelve líneas `[OPCION] título | url | miniatura | canal · duración`.
+  - Copia esas líneas tal cual en tu respuesta: el panel las muestra como tarjetas con miniatura y el usuario reproduce con un toque (sin pasar por ti).
+  - "Uno al azar" o "elige tú": marca el elegido como `[OPCION*]`, muéstralo junto a los demás y NO lo reproduzcas hasta que el usuario confirme o lo toque.
+  - Para reproducir uno ya elegido: `open <url del video>` (reutiliza la pestaña) y, si lo pidió, `fullscreen`.
+- Flujo completo cuando sí hay que analizar o interactuar:
+  1. `tabs` -> lista pestañas abiertas (`[id] título — url`). Si ya está abierta (ej. WhatsApp Web, Gmail, Firebase), usa su `tabId` con `focus <tabId>` o `snapshot <tabId>`.
+  2. `snapshot [tabId]` -> lee texto visible, URL y elementos `[c0]`, `[c1]`, ...
+  3. Actúa con referencias `[cN]`:
+     - `click c12 [tabId]` (o `click "Texto del botón" [tabId]`)
+     - `type c5 "texto a escribir" --enter` (soporta inputs y `contenteditable` como WhatsApp Web)
+     - `scroll down 600 [tabId]` / `scroll up 600 [tabId]`
+     - `select c4 "valor"` / `key Enter c5`
+     - `download c9 [tabId]` (o `download https://...`)
+     - `open https://... [--wait]` -> abre URL al frente en la ventana normal (`--wait` solo si luego harás `snapshot`).
+     - `play [tabId]` -> trae la pestaña al frente y reproduce el video (`<video>` / YouTube).
+     - `video [tabId] [--frames]` -> extrae título, duración y transcripción (0 tokens de visión). Si no hay subtítulos o necesitas ver escenas, genera `HOJA_FRAMES` (1 sola imagen grilla) para revisarla con `view_file`.
+     - `images ["búsqueda" | tabId]` -> busca imágenes (o toma las de la pestaña actual) y arma 1 sola `HOJA_IMAGENES` numerada (`#0`, `#1`...). Ábrela con `view_file`, evalúa con criterio cuáles sirven y por qué, y luego descarga SOLO las elegidas con `save-image 0,2 [prefijo]`.
+     - `screenshot [tabId]` -> guarda captura PNG para inspeccionarla con `view_file` si el DOM no basta.
+- WhatsApp Web / INACAP (comandos rápidos en 1 llamada, 0 pasos extra):
+  - `wa-unread` -> lista chats con mensajes no leídos y recientes directo del panel lateral (sin cambiar foco ni hacer `snapshot`).
+  - `wa-chat "Nombre"` (o `wa-chat` para el abierto) -> abre el chat indicado si hace falta y devuelve los últimos mensajes y `[descarga:wN]`. Para bajar un archivo/audio indicado con `[descarga:w0]`, usa `click w0 <tabId>`; luego revisa `Downloads` si el usuario pidió convertirlo o resumirlo.
+  - `siga-sync` -> extrae ramos, notas, evaluaciones y horario desde la pestaña abierta de `siga.inacap.cl` y los guarda en `data/inacap-siga.json`.
+  - Contenidos de ramos INACAP (`https://aai.inacap.cl/my/`): si el usuario pide apuntes, guías, contenidos o tareas de un ramo, usa `tabs` -> `snapshot` / `click` / `download` en la pestaña de `aai.inacap.cl`.
+- Confirmación obligatoria:
+  - Si vas a **enviar** un mensaje/correo, **publicar**, **cambiar contraseña/2FA**, **borrar cuenta/datos** o tocar un sitio de **pagos/banca**, resume exactamente qué vas a hacer y pide confirmación primero, salvo que el usuario lo haya ordenado de forma explícita en este mismo mensaje (en sitios bancarios/pago marcados como sensibles usa `--confirm` solo tras aprobación).
+
+## WhatsApp: enviar bien (2026-11-26) — Sesión con Claude 2026-11-26
+- Enviar en WhatsApp es UNA sola vez: escribe con type (sin --enter), verifica con snapshot que el borrador aparece 1 vez, luego clic en Enviar. Si al leer el chat no aparece, espera 3 s y vuelve a leer; nunca reescribas ni reenvíes.
+- Los refs de WhatsApp cambian a cada rato: toma el snapshot y usa el ref en el mismo paso; pasa siempre el tabId de WhatsApp a type/click, si no apunta a la pestaña activa.
+- Antes de escribir confirma que el cuadro dice "Escribir un mensaje para <chat correcto>". wa-chat prefiere el nombre exacto; con un nombre corto o ambiguo revisa el encabezado antes de escribir.
+- Textos de varias líneas: type los pega con sus saltos de línea (desde 2026-11-26). No mandes línea por línea.
+- wa-chat corta cada mensaje a 600 caracteres: para un mensaje largo, clic en Leer más y lee el TEXTO VISIBLE del snapshot.
+- Los clics por script no abren chats de la lista de WhatsApp; para abrir un chat usa wa-chat "Nombre".
+- Chat propio del usuario para pruebas: el grupo A (solo él). Probar ahí antes de enviar algo nuevo a otras personas.
+
+## WhatsApp: chats largos (2026-11-26) — Sesión con Claude 2026-11-26
+- El TEXTO VISIBLE del snapshot se corta a 7000 caracteres: en un chat largo el borrador puede no aparecer ahí. Para confirmar que hay borrador mira que exista el botón Enviar en el cuadro del chat correcto, y después de enviar verifica con wa-chat que el mensaje salió 1 vez y completo.

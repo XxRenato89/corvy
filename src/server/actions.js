@@ -1,0 +1,279 @@
+/**
+ * Corvy — Tool Gateway & Micro-CLI de acciones atómicas rápidas.
+ * Uso CLI: node src/server/actions.js <accion> [jsonParams]
+ * Autotest: node src/server/actions.js test
+ */
+const calendar = require('../agenda/calendar');
+const agenda = require('../agenda/agenda');
+const tasks = require('../agenda/tasks');
+const gui = require('../pc/gui');
+const hardware = require('../pc/hardware');
+const monitors = require('../pc/monitors');
+const toolbox = require('../pc/toolbox');
+const learn = require('../ai/learn');
+const { findBrowserExe } = require('../browser/browser-bridge');
+const { spawn } = require('child_process');
+const notify = require('../notifications/notify');
+
+const CATALOG = [
+  'calendar.list', 'calendar.add', 'agenda.summary',
+  'gmail.unread', 'gmail.search', 'gmail.read',
+  'learn.save', 'learn.list', 'learn.feedback', 'learn.compact', 'learn.audit', 'learn.repo', 'learn.skill',
+  'tasks.add', 'tasks.done',
+  'pc.windows', 'pc.focus', 'pc.close', 'pc.media', 'pc.clipboard.get', 'pc.clipboard.set', 'pc.lock', 'pc.screenoff', 'pc.monitor',
+  'pc.browser', 'pc.stealth', 'pc.wake',
+  'gpu.status', 'gpu.default', 'gpu.profile',
+  'rgb.status', 'rgb.off', 'rgb.on',
+  'phone.ring', 'phone.open_url', 'phone.clipboard',
+  'notify.push'
+];
+
+async function runAction(name, params = {}, deps = {}) {
+  const { doPowerAction, queuePhoneAction, config = {} } = deps;
+  switch (name) {
+    case 'calendar.list':
+      return calendar.listEvents({ max: params.max || 15, date: params.date || null });
+    case 'calendar.add':
+      return calendar.createEvent(params);
+    case 'agenda.summary': {
+      const a = await agenda.getUnifiedAgenda({ days: params.days || 7, config });
+      const lines = [];
+      if (a.nextUp) lines.push(`Próximo: ${a.nextUp.title} (${a.nextUp.start || ''})`);
+      for (const e of (a.google?.events || []).slice(0, 5)) lines.push(`• [Calendar] ${e.title} (${e.start || ''})`);
+      for (const i of (a.inacap?.items || []).slice(0, 5)) lines.push(`• [Inacap] ${i.title} (${i.start || ''})`);
+      for (const t of (a.tasks || []).slice(0, 5)) lines.push(`• [Tarea] ${t.title}${t.whenFormatted ? ` (${t.whenFormatted})` : ''}`);
+      return { ok: true, message: lines.length ? lines.join('\n') : 'No tienes compromisos próximos en tu agenda.', data: a };
+    }
+    case 'tasks.add': {
+      const text = String(params.text || '').trim();
+      if (!text) return { ok: false, message: 'Falta el texto del pendiente.' };
+      const r = tasks.add(text);
+      return { ok: true, message: r.message || `Anotado: ${text}`, task: r.task };
+    }
+    case 'tasks.done': {
+      const r = tasks.done(params.id);
+      return { ok: !!r.ok, message: r.message || 'Pendiente completado.' };
+    }
+    case 'pc.windows':
+      return gui.listWindows();
+    case 'pc.focus':
+      return gui.focusWindow({ id: params.id, title: params.title });
+    case 'pc.close':
+      return gui.closeWindow({ id: params.id, title: params.title });
+    case 'pc.media':
+      return gui.sendMediaKey(params.key || 'play_pause');
+    case 'pc.clipboard.get':
+      return gui.getClipboard();
+    case 'pc.clipboard.set':
+      return gui.setClipboard(params.text || '', params.source || 'action');
+    case 'pc.lock':
+      return { ok: true, message: doPowerAction ? await doPowerAction('lock') : 'Bloqueo solicitado.' };
+    case 'pc.screenoff':
+      return { ok: true, message: doPowerAction ? await doPowerAction('screenoff') : 'Pantalla apagada.' };
+    case 'pc.monitor':
+      return monitors.set(params.id, params.on === true);
+    case 'pc.browser': {
+      const exe = findBrowserExe();
+      if (!exe) return { ok: false, message: 'No encontré Brave ni Chrome instalado.' };
+      const url = String(params.url || '').trim();
+      const child = spawn(exe, url ? [url] : [], { detached: true, stdio: 'ignore', windowsHide: false });
+      child.unref();
+      return { ok: true, message: `Navegador abierto${url ? ` en ${url}` : ''}.` };
+    }
+    case 'gmail.unread':
+    case 'gmail.search': {
+      const q = name === 'gmail.unread' ? 'label:INBOX category:primary is:unread' : (params.q || params.query || 'label:INBOX');
+      const g = await toolbox.getGmailSummary(params.max || 6, q, { humanOnly: name === 'gmail.unread' });
+      if (g.error) return { ok: false, message: `Error consultando Gmail: ${g.error}` };
+      if (!g.items.length) return { ok: true, message: 'No hay correos que coincidan.', data: g };
+      const lines = g.items.map((it) => `• [${it.id}] ${it.subject} — ${it.from}\n  ${it.snippet}`);
+      return { ok: true, message: lines.join('\n'), data: g };
+    }
+    case 'gmail.read': {
+      if (!params.id) return { ok: false, message: 'Falta id del correo.' };
+      try {
+        const msg = await toolbox.readGmailMessage(params.id);
+        return { ok: true, message: `De: ${msg.from}\nAsunto: ${msg.subject}\nFecha: ${msg.date}\n\n${msg.body}`, data: msg };
+      } catch (e) {
+        return { ok: false, message: e.message };
+      }
+    }
+    case 'learn.save':
+      return learn.saveRule(params);
+    case 'learn.feedback':
+      return learn.saveFeedback(params);
+    case 'learn.compact':
+      return learn.compactRules(params.category || 'all');
+    case 'learn.audit':
+      return learn.auditProject({ projectPath: params.path || params.projectPath, component: params.component || 'all', diffOnly: !!params.diff });
+    case 'learn.repo':
+      return learn.learnRepo({ projectPath: params.path || params.projectPath, save: params.save !== false });
+    case 'learn.skill':
+      return learn.saveSkill(params);
+    case 'learn.list': {
+      const txt = params.component ? learn.rulesForComponent(params.component).map((r) => `- [${r.tags.join(',')}] ${r.text}`).join('\n') : learn.listRules(params.category || 'all');
+      return { ok: true, message: txt || 'Aún no hay reglas aprendidas guardadas.' };
+    }
+    case 'pc.stealth':
+      return { ok: true, message: doPowerAction ? await doPowerAction('away') : 'Modo ausente solicitado.' };
+    case 'pc.wake':
+      return { ok: true, message: doPowerAction ? await doPowerAction('back') : 'Modo normal solicitado.' };
+    case 'gpu.status': {
+      const g = await hardware.gpuStatus();
+      if (!g.ok) return { ok: false, message: g.error || 'No pude leer el estado de la GPU.', data: g };
+      const mode = g.isDefault ? 'Default (fábrica / Zero RPM)' : 'Perfil personalizado (undervolt / curva activa)';
+      return { ok: true, message: `${g.name}: ${mode} · ventilador ${g.fan?.curSpeed ?? 0} RPM · Zero RPM ${g.zeroRpm?.current ? 'ON' : 'OFF'}.`, data: g };
+    }
+    case 'gpu.default':
+      return hardware.gpuSetDefault();
+    case 'gpu.profile':
+      return hardware.gpuApplyXml(params.file || params.name || hardware.DEFAULT_XML);
+    case 'rgb.status': {
+      const r = await hardware.rgbStatus();
+      const devs = (r.devices || []).map((d) => d.model || d).join(', ');
+      return { ok: !!r.ok, message: r.ok ? `iCUE RGB: ${r.off ? 'apagadas' : 'encendidas'}${devs ? ` (${devs})` : ''}.` : (r.error || 'No pude conectar con iCUE.'), data: r };
+    }
+    case 'rgb.off':
+      return hardware.rgbOff();
+    case 'rgb.on':
+      return hardware.rgbOn();
+    case 'phone.ring':
+      return queuePhoneAction ? queuePhoneAction('ring', {}) : { ok: false, message: 'Canal móvil no disponible.' };
+    case 'phone.open_url':
+      return queuePhoneAction ? queuePhoneAction('open_url', { url: params.url }) : { ok: false, message: 'Canal móvil no disponible.' };
+    case 'phone.clipboard':
+      return queuePhoneAction ? queuePhoneAction('clipboard', { text: params.text }) : { ok: false, message: 'Canal móvil no disponible.' };
+    case 'notify.push': {
+      const item = notify.add(params.kind || 'system', params.title || 'Corvy', params.body || '');
+      return { ok: true, message: 'Aviso enviado.', item };
+    }
+    default:
+      return { ok: false, message: `Acción desconocida: ${name}` };
+  }
+}
+
+/**
+ * Clasificador instantáneo (0 tokens) para órdenes directas que no maneja web-intents.js.
+ */
+function matchQuickAction(rawText) {
+  const t = String(rawText || '').trim();
+  if (!t || t.length > 140) return null;
+  const low = t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  if (/\b(haz\s+sonar|busca(r)?|suena)\b.*\b(telefono|celular|celu|movil)\b/.test(low)) {
+    return { action: 'phone.ring', params: {} };
+  }
+  if (/^(pausa|pause|reanuda|reproduce|play|pon\s+pausa)(\s+(la\s+)?(musica|reproduccion|cancion))?[.!]?$/.test(low)) {
+    return { action: 'pc.media', params: { key: 'play_pause' } };
+  }
+  if (/^(siguiente|proxima|pasa\s+la)\s*(cancion|pista|tema)?[.!]?$/.test(low)) {
+    return { action: 'pc.media', params: { key: 'next' } };
+  }
+  if (/^(anterior|vuelve\s+a\s+la\s+anterior)\s*(cancion|pista|tema)?[.!]?$/.test(low)) {
+    return { action: 'pc.media', params: { key: 'prev' } };
+  }
+  if (/^(sube|aumenta)\s+(el\s+)?volumen[.!]?$/.test(low)) {
+    return { action: 'pc.media', params: { key: 'volume_up' } };
+  }
+  if (/^(baja|disminuye)\s+(el\s+)?volumen[.!]?$/.test(low)) {
+    return { action: 'pc.media', params: { key: 'volume_down' } };
+  }
+  if (/^(silencia|mutea|mute)\s*(el\s+)?(pc|audio|sonido|volumen)?[.!]?$/.test(low)) {
+    return { action: 'pc.media', params: { key: 'volume_mute' } };
+  }
+  const focusM = t.match(/^(?:enfoca|trae al frente|abre ventana|cambia a)\s+(.{2,40})$/i);
+  if (focusM) return { action: 'pc.focus', params: { title: focusM[1].trim() } };
+
+  const closeM = t.match(/^(?:cierra la ventana|cierra app|mata)\s+(.{2,40})$/i);
+  if (closeM) return { action: 'pc.close', params: { title: closeM[1].trim() } };
+
+  if (/^(abre|abrir|lanza|inicia)\s+(el\s+)?(navegador|brave|chrome)[.!]?$/i.test(low)) {
+    return { action: 'pc.browser', params: {} };
+  }
+  if (/^(que tengo hoy|mi agenda|que hay hoy|proximos eventos|agenda de hoy)[?.\s]*$/i.test(low)) {
+    return { action: 'agenda.summary', params: { days: 7 } };
+  }
+  if (/\b(gpu|grafica|tarjeta)\b.*\b(default|fabrica|stock|normal|restablece|resetea)\b|\b(restablece|resetea)\b.*\b(gpu|grafica)\b/.test(low)) {
+    return { action: 'gpu.default', params: {} };
+  }
+  if (/\b(aplica|pon|carga|restaura)\b.*\b(perfil|xml)\b.*\b(gpu|grafica)\b|\b(gpu|grafica)\b.*\b(xml|undervolt|perfil)\b/.test(low)) {
+    const opt = /\boptimizad/.test(low) ? 'gpu_settings_optimizado.xml' : 'gpu_settings.xml';
+    return { action: 'gpu.profile', params: { file: opt } };
+  }
+  if (/\b(apaga(r)?|quita(r)?)\b.*\b(luces|rgb|teclado|icue)\b/.test(low)) {
+    return { action: 'rgb.off', params: {} };
+  }
+  if (/\b(prende(r)?|enciende(r)?|restaura(r)?|activa(r)?)\b.*\b(luces|rgb|icue)\b/.test(low)) {
+    return { action: 'rgb.on', params: {} };
+  }
+  if (/\b(simula(r)? apagado|modo apagado|modo sigilo|modo reposo|apagado simulado)\b/.test(low)) {
+    return { action: 'pc.stealth', params: {} };
+  }
+  if (/\b(sal(ir)? (del )?modo (apagado|sigilo|reposo)|despierta el pc)\b/.test(low)) {
+    return { action: 'pc.wake', params: {} };
+  }
+  return null;
+}
+
+/**
+ * Clasificador ligero 1-turno JSON para pedidos ambiguos cortos (solo si regex no calzó).
+ * Devuelve { action, params } o null si requiere conversación/código normal.
+ */
+async function classifyActionWithAI(text, liveContext, runJsonClassifier) {
+  if (!runJsonClassifier || !text || text.length > 180) return null;
+  const prompt = [
+    `Clasifica si este pedido del usuario corresponde a UNA acción atómica exacta de este catálogo:`,
+    CATALOG.join(', '),
+    `Contexto actual:\n${liveContext || '(sin contexto)'}`,
+    `Pedido: "${text}"`,
+    `Si calza claramente con una acción, responde SOLO JSON válido: {"action":"nombre","params":{...}}.`,
+    `Si es una pregunta, charla, tarea de código o requiere redactar algo largo, responde SOLO: {"action":null}.`
+  ].join('\n');
+  try {
+    const raw = await runJsonClassifier(prompt);
+    const m = String(raw || '').match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    const parsed = JSON.parse(m[0]);
+    if (parsed && parsed.action && CATALOG.includes(parsed.action)) {
+      return { action: parsed.action, params: parsed.params || {} };
+    }
+  } catch {}
+  return null;
+}
+
+module.exports = { CATALOG, runAction, matchQuickAction, classifyActionWithAI };
+
+if (require.main === module) {
+  const arg = process.argv[2];
+  if (!arg || arg === 'test') {
+    const assert = require('assert');
+    assert.deepStrictEqual(matchQuickAction('haz sonar mi celular'), { action: 'phone.ring', params: {} });
+    assert.deepStrictEqual(matchQuickAction('pausa la música'), { action: 'pc.media', params: { key: 'play_pause' } });
+    assert.deepStrictEqual(matchQuickAction('enfoca Discord'), { action: 'pc.focus', params: { title: 'Discord' } });
+    assert.deepStrictEqual(matchQuickAction('qué tengo hoy en mi agenda?'), null);
+    assert.deepStrictEqual(matchQuickAction('qué tengo hoy'), { action: 'agenda.summary', params: { days: 7 } });
+    assert.strictEqual(matchQuickAction('explícame cómo funciona OSPF en redes'), null);
+    assert.deepStrictEqual(matchQuickAction('pon la gpu en default'), { action: 'gpu.default', params: {} });
+    assert.deepStrictEqual(matchQuickAction('apaga las luces de icue'), { action: 'rgb.off', params: {} });
+    assert.deepStrictEqual(matchQuickAction('prende las luces rgb'), { action: 'rgb.on', params: {} });
+    assert.deepStrictEqual(matchQuickAction('activa modo apagado simulado'), { action: 'pc.stealth', params: {} });
+    console.log('OK actions.js');
+    process.exit(0);
+  }
+  const params = process.argv[3] ? JSON.parse(process.argv[3]) : {};
+  const DAEMON_MAP = { 'rgb.off': 'rgb_off', 'rgb.on': 'rgb_on', 'pc.stealth': 'stealth_on', 'pc.wake': 'stealth_off' };
+  const exec = DAEMON_MAP[arg]
+    ? fetch('http://127.0.0.1:4322/api/hardware', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: DAEMON_MAP[arg], ...params })
+      }).then((res) => res.json())
+    : runAction(arg, params);
+  exec.then((r) => {
+    console.log(JSON.stringify(r, null, 2));
+    process.exit(r.ok === false ? 1 : 0);
+  }).catch((e) => {
+    console.error(e.message);
+    process.exit(1);
+  });
+}

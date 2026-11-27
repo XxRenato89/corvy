@@ -1,0 +1,158 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/*
+ * Paleta "Developer" (2026-11-26, de Pinterest: "Dark Mode Developer Palette", hecha para consolas y
+ * paneles de monitoreo): pizarra azulada, acento índigo, verde éxito y cian como secundario.
+ */
+:root {
+  --bg: #0f172a;
+  /* 2026-11-26 (diseño Figma "Corvy — Panel rediseño"): fondo oscuro y tarjetas más claras encima; la barra lateral va aparte. */
+  --surface: #172036;
+  --surface-2: #1e293b;
+  --sidebar: #0b1120;
+  --col-1: #1e293b;
+  --col-2: #818cf8;
+  --col-3: #123444;
+  --col-1-ink: #f1f5f9;
+  --col-1-sub: #94a3b8;
+  --col-2-ink: #0f172a;
+  --col-2-sub: #1e293b;
+  --col-3-ink: #f1f5f9;
+  --col-3-sub: #a5e9f5;
+  --bg-ink: #f1f5f9;
+  --bg-sub: #94a3b8;
+  --border-subtle: #2a3850;
+  --border-strong: #475569;
+
+  --font: 'Host Grotesk', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --display: 'Host Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --mono: 'Atkinson Hyperlegible Mono', ui-monospace, 'Cascadia Code', monospace;
+  --ok: #4ade80;
+  --cool: #67e8f9;
+  --bad: #f87171;
+  --color-accent-soft: #272d5e;
+  --color-cool-soft: #123444;
+  --accent: var(--col-2);
+
+  /* Tokens semánticos Console (Developer: pizarra + índigo + cian) */
+  --background: var(--bg);
+  --foreground: var(--bg-ink);
+  --card: var(--surface);
+  --card-foreground: var(--bg-ink);
+  --popover: var(--surface);
+  --popover-foreground: var(--bg-ink);
+  --primary: var(--col-2);
+  --primary-foreground: var(--col-2-ink);
+  --secondary: var(--col-1);
+  --secondary-foreground: var(--col-1-ink);
+  --muted: #172033;
+  --muted-foreground: var(--bg-sub);
+  --accent-bg: var(--col-3);
+  --accent-foreground: var(--col-3-ink);
+  --destructive: #b91c1c;
+  --destructive-foreground: #fef2f2;
+  --border: var(--border-subtle);
+  --input: #334155;
+  --ring: var(--col-2);
+  --radius: 14px;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-sidebar: var(--sidebar);
+  --color-soft: var(--color-accent-soft);
+  --color-ok: var(--ok);
+  --color-cool: var(--cool);
+  --color-bad: var(--bad);
+  --color-border-strong: var(--border-strong);
+  --color-tertiary: var(--col-3);
+  --color-tertiary-foreground: var(--col-3-ink);
+  --color-soft-cool: var(--color-cool-soft);
+  --color-subtle: #cbd5e1;
+  --color-meter-ok: #4ade80;
+  --color-meter-warn: #fbbf24;
+  --color-meter-bad: #f87171;
+  --color-alert: #7f1d1d;
+  --color-alert-foreground: #fecaca;
+  --color-ink-light: #f1f5f9;
+  --color-option: var(--surface-2);
+  --text-3xs: 10px;
+  --text-2xs: 11px;
+  --text-ui: 13px;
+  --text-md: 15px;
+  --text-h3: 22px;
+  --text-h2: 26px;
+  --text-h1: 28px;
+  --text-hero: 32px;
+  /* Mismo interlineado en toda la escala para que el diseño no salte entre tamaños */
+  --text-xs--line-height: 1.5;
+  --text-sm--line-height: 1.5;
+  --text-lg--line-height: 1.5;
+  --text-xl--line-height: 1.5;
+  --text-2xl--line-height: 1.5;
+  --leading-heading: 1.1;
+  --tracking-heading: -0.03em;
+  --tracking-title: -0.02em;
+  --radius-xs: 4px;
+  --font-sans: var(--font);
+  --font-display: var(--display);
+  --font-mono: var(--mono);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 8px);
+}
+
+@layer base {
+  html, body, #app {
+    height: 100%;
+    overflow: hidden;
+    background: radial-gradient(1200px 500px at 70% -10%, rgba(129, 140, 248, 0.08), transparent 60%), var(--bg);
+    color: var(--bg-ink);
+    font-family: var(--font);
+    -webkit-font-smoothing: antialiased;
+  }
+  button { cursor: pointer; }
+}
+
+*::-webkit-scrollbar { width: 5px; height: 5px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 99px; }
+
+input[type="range"].fader {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 8px;
+  border-radius: 99px; outline: none; background: rgba(0, 0, 0, 0.38); cursor: pointer;
+}
+input[type="range"].fader::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--col-2); border: 2.5px solid var(--col-1);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.muted { color: var(--bg-sub); }
+.card-c1 .muted { color: var(--col-1-sub); }
+.card-c2 .muted { color: var(--col-2-sub); }
+.card-c3 .muted { color: var(--col-3-sub); }
+
+.caret::after { content: '▍'; animation: blink 1s steps(2) infinite; opacity: .7; }
+.caret-md > :last-child::after { content: '▍'; animation: blink 1s steps(2) infinite; opacity: .7; }
+@keyframes blink { 50% { opacity: 0; } }

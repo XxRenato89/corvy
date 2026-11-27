@@ -1,0 +1,104 @@
+# Node
+node_modules/
+npm-debug.log*
+
+# Runtime / PID files
+data/*.pid
+data/inbox.json
+
+# Memoria, historial y rutinas personales
+data/memory.md
+data/pcs.json
+data/history.jsonl
+data/chats/
+data/routines.json
+data/routines-state.json
+data/instructions.md
+data/events.jsonl
+data/shortcuts.json
+data/tasks.json
+data/activity.json
+data/audio-index.json
+data/backup-state.json
+data/bitacora.jsonl
+data/clipboard-history.json
+data/memory-backups/
+
+# Generados en ejecución (modelos de agy, latencias, túnel con token)
+data/models.json
+data/usage.jsonl
+data/tunnel.json
+
+# Logs & temp
+*.log
+staging/
+
+# Archivos y documentos generados por Corvy (escaneos, capturas, transcripciones, diseños, builds)
+files/
+.designs/
+web/dist/
+.expo/
+mobile/.expo/
+
+# Binarios y datos temporales generados en ejecución
+tools/
+data/*.exe
+data/last-images.json
+
+# Carpeta de trabajo de Corvy: solo se versionan sus skills
+workspace/*
+!workspace/.agents/
+
+# Caché de documentos convertidos y buzón
+data/doccache/
+data/notifications.jsonl
+
+# Secretos y datos personales: nunca a git (data/config.example.json es la plantilla sin secretos)
+data/config.json
+data/firebase-service-account.json
+data/fcm-tokens.json
+data/google-services.json
+data/inacap-siga.json
+data/recent-files.json
+mobile/google-services.json
+*service-account*.json
+*.keystore
+*.jks
+.env
+.env.*
+!.env.example
+# Generados por Corvy al arrancar con el token del panel
+extension/local-config.js
+mobile/.env
+
+# Ajustes personales de modelos y aprendizajes de este PC
+data/model-ladder.json
+data/llm-providers.json
+data/learned-patterns.md
+data/project-blueprints.json
+data/vocabulario.json
+data/skill-history/
+data/feedback.jsonl
+data/notifications.jsonl
+data/last-before.json
+
+# Skills personales (proyectos de clientes, Inacap) y Forja (incluye Hallmark, de terceros y sin licencia para redistribuir): solo en este PC
+workspace/.agents/skills/dhbr-kits/
+workspace/.agents/skills/emulador/
+workspace/.agents/skills/emuladores-flujos/
+workspace/.agents/skills/entregas/
+workspace/.agents/skills/proyecto-biomap/
+workspace/.agents/skills/proyecto-chamba-evelyn/
+workspace/.agents/skills/proyecto-colegio-maria-inmaculada/
+workspace/.agents/skills/proyecto-k18armitiendanube/
+workspace/.agents/skills/proyecto-rentacar/
+workspace/.agents/skills/resenas-humanas/
+workspace/.agents/skills/forja/
+
+# Respaldos locales
+*.bak
+
+# Locales / generados
+data/opencode-health.json
+**/.claude/settings.local.json
+mobile/.claude/

@@ -1,0 +1,359 @@
+#!/usr/bin/env node
+/**
+ * Corvy — CLI rápido para que la IA controle la extensión de navegador conectada a corvyOS.
+ * Uso: node src/browser-ctl.js <acción> [args...]
+ *   status | tabs | open <url> | focus <tabId> | close <tabId>
+ *   snapshot [tabId] | click <refOrText> [tabId] | type <ref> <texto> [--enter] [--keep]
+ *   select <ref> <valor> | scroll <down|up|top|bottom> [px] [tabId] | key <Enter|Escape|...> [ref]
+ *   download <refOrUrl> [tabId] | screenshot [tabId] | back | forward | reload
+ *   open <url> [--new] (reutiliza la pestaña del sitio) | fullscreen [tabId] [--exit] | yt-videos [n] [--query texto]
+ *   wa-unread [n] | wa-chat <nombre> | wa-send <chat> <texto> (abre, verifica y envía en un paso) | wa-audios <n> [tabId] (baja las últimas n notas de voz del chat abierto)
+ */
+const fs = require('fs');
+const path = require('path');
+
+const BASE = 'http://127.0.0.1:4322';
+const TOKEN = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'data', 'config.json'), 'utf8')).panelToken || ''; } catch { return ''; }
+})();
+
+async function call(endpoint, method = 'GET', body = null) {
+  const opts = { method, headers: { 'x-corvy-token': TOKEN } };
+  if (body !== null) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch(`${BASE}${endpoint}`, opts);
+  const d = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
+  if (!r.ok || d.ok === false) throw new Error(d.message || d.error || `HTTP ${r.status}`);
+  return d;
+}
+
+function parseTabArg(raw) {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const cmd = (args[0] || 'status').toLowerCase();
+
+  if (cmd === 'status') {
+    const s = await call('/api/ext/status');
+    console.log(JSON.stringify(s, null, 2));
+    return;
+  }
+
+  if (cmd === 'launch') {
+    const url = args[1] || 'https://www.google.com';
+    const r = await call('/api/ext/exec', 'POST', { action: 'open', params: { url, active: true, waitLoad: true } });
+    const d = r.data || {};
+    console.log(`NAVEGADOR_ABIERTO [${d.id || ''}] ${d.title || ''} — ${d.url || url}`);
+    return;
+  }
+
+  let params = {};
+  if (cmd === 'tabs') {
+    const r = await call('/api/ext/exec', 'POST', { action: 'tabs', params: {} });
+    for (const t of r.data || []) console.log(`${t.active ? '*' : ' '} [${t.id}]${t.browser ? ` (${t.browser})` : ''} ${t.title} — ${t.url}`);
+    return;
+  }
+  if (cmd === 'open') {
+    const bg = args.includes('--bg') || args.includes('--silent');
+    params = {
+      url: args[1],
+      active: !bg,
+      silent: bg || args.includes('--nofocus'),
+      forceFocus: args.includes('--focus'),
+      waitLoad: args.includes('--wait'),
+      newTab: args.includes('--new') // por defecto reutiliza la pestaña del mismo sitio
+    };
+    const r = await call('/api/ext/exec', 'POST', { action: 'open', params });
+    const d = r.data || {};
+    console.log(`${d.reused ? 'REUTILIZADA' : 'NUEVA'} [${d.id}] ${d.title || ''} — ${d.url || params.url}`);
+    return;
+  } else if (cmd === 'focus' || cmd === 'close' || cmd === 'back' || cmd === 'forward' || cmd === 'reload') {
+    params = { tabId: parseTabArg(args[1]) };
+  } else if (cmd === 'snapshot') {
+    params = { tabId: parseTabArg(args[1]) };
+    const r = await call('/api/ext/exec', 'POST', { action: 'snapshot', params });
+    const d = r.data || {};
+    console.log(`URL: ${d.url}\nTITULO: ${d.title}`);
+    if (d.selection) console.log(`SELECCION: ${d.selection}`);
+    if (d.sensitive) console.log(`AVISO: Sitio sensible (${d.sensitive}). Pide confirmación antes de enviar formularios, cambiar claves o pagar.`);
+    console.log('\n--- TEXTO VISIBLE ---\n' + (d.text || '').slice(0, 7000));
+    console.log('\n--- ELEMENTOS INTERACTIVOS ---');
+    for (const el of d.interactive || []) {
+      console.log(`[${el.ref}] <${el.tag}${el.type ? ` type=${el.type}` : ''}${el.role ? ` role=${el.role}` : ''}> ${el.label}`);
+    }
+    return;
+  } else if (cmd === 'eval') {
+    params = { code: args[1], tabId: parseTabArg(args[2]) };
+    const r = await call('/api/ext/exec', 'POST', { action: 'eval', params });
+    console.log(typeof r.data === 'string' ? r.data : JSON.stringify(r.data, null, 2));
+    return;
+  } else if (cmd === 'click') {
+    const target = args[1] || '';
+    const tabId = parseTabArg(args[2]);
+    params = /^c\d+$/.test(target) ? { ref: target, tabId } : { text: target, tabId };
+    if (args.includes('--confirm')) params.confirmed = true;
+  } else if (cmd === 'type') {
+    const flags = new Set(args.slice(1).filter((x) => x.startsWith('--')));
+    let nonFlags = args.slice(1).filter((x) => !x.startsWith('--'));
+    let tabId = undefined;
+    // Los modelos suelen poner el tabId primero (type <tabId> <ref> <texto>), como en snapshot: se acepta igual.
+    if (nonFlags.length > 2 && parseTabArg(nonFlags[0]) && /^[cw]\d+$/.test(nonFlags[1])) tabId = parseTabArg(nonFlags.shift());
+    const ref = nonFlags.shift() || '';
+    if (!tabId && nonFlags.length > 1 && parseTabArg(nonFlags[nonFlags.length - 1])) {
+      tabId = parseTabArg(nonFlags.pop());
+    }
+    params = { ref, text: nonFlags.join(' '), tabId, pressEnter: flags.has('--enter'), clear: !flags.has('--keep'), confirmed: flags.has('--confirm') };
+  } else if (cmd === 'select') {
+    params = { ref: args[1], value: args[2], tabId: parseTabArg(args[3]) };
+  } else if (cmd === 'scroll') {
+    params = { direction: args[1] || 'down', amount: Number(args[2]) || 600, tabId: parseTabArg(args[3]) };
+  } else if (cmd === 'key') {
+    params = { key: args[1] || 'Enter', ref: args[2] && /^c\d+$/.test(args[2]) ? args[2] : undefined, tabId: parseTabArg(args[2]) || parseTabArg(args[3]) };
+  } else if (cmd === 'download') {
+    const target = args[1] || '';
+    params = /^https?:/i.test(target) ? { url: target } : { ref: target, tabId: parseTabArg(args[2]) };
+  } else if (cmd === 'before') {
+    const rawTarget = args.slice(1).find((a) => !a.startsWith('--'));
+    const isUrl = rawTarget && /^https?:/i.test(rawTarget);
+    params = { url: isUrl ? rawTarget : undefined, tabId: !isUrl ? parseTabArg(rawTarget) : undefined };
+    const r = await call('/api/ext/exec', 'POST', { action: 'compare_before', params });
+    const d = r.data || {};
+    console.log(`ANTES_GUARDADO [tab:${d.tabId}] ${d.title || ''} — ${d.beforePath}`);
+    console.log(`METRICAS_ANTES: ${JSON.stringify(d.metrics || {})}`);
+    return;
+  } else if (cmd === 'after') {
+    const rawTarget = args.slice(1).find((a) => !a.startsWith('--'));
+    params = { tabId: parseTabArg(rawTarget), reload: !args.includes('--no-reload') };
+    const r = await call('/api/ext/exec', 'POST', { action: 'compare_after', params });
+    const d = r.data || {};
+    console.log(`COMPARACION: ${d.comparePath}\n[ARCHIVO: ${d.comparePath}]`);
+    console.log(`ESTADO_COMPARACION: ${d.status}`);
+    console.log(`METRICAS_ANTES: ${JSON.stringify(d.beforeMetrics || {})}`);
+    console.log(`METRICAS_DESPUES: ${JSON.stringify(d.afterMetrics || {})}`);
+    if (d.issues?.length) {
+      console.log('FALLOS_A_CORREGIR_AHORA:');
+      for (const it of d.issues) console.log(`- ${it}`);
+      console.log('Corrige estos fallos en el código y vuelve a ejecutar "after" hasta que ESTADO_COMPARACION sea OK.');
+    }
+    return;
+  } else if (cmd === 'screenshot') {
+    params = { tabId: parseTabArg(args[1]) };
+    const r = await call('/api/ext/exec', 'POST', { action: 'screenshot', params });
+    if (r.data?.path) console.log(`[ARCHIVO: ${r.data.path}]`);
+    console.log(JSON.stringify(r.data, null, 2));
+    return;
+  } else if (cmd === 'play') {
+    params = { tabId: parseTabArg(args[1]) };
+    const r = await call('/api/ext/exec', 'POST', { action: 'play_video', params });
+    console.log(JSON.stringify(r.data, null, 2));
+    return;
+  } else if (cmd === 'fullscreen') {
+    params = { tabId: parseTabArg(args[1]), exit: args.includes('--exit') };
+    const r = await call('/api/ext/exec', 'POST', { action: 'fullscreen', params });
+    const d = r.data || {};
+    // Resultado verificado en la página: solo decir "listo" si FULLSCREEN=si.
+    if (params.exit) console.log(`SALIO_DE_PANTALLA_COMPLETA=${d.exited ? 'si' : 'no'} [tab:${d.tabId}]`);
+    else console.log(`FULLSCREEN=${d.fullscreen ? 'si' : 'no'}${d.windowFullscreen ? ' (solo la ventana del navegador quedó en pantalla completa)' : ''} [tab:${d.tabId}] ${d.title || ''}`);
+    return;
+  } else if (cmd === 'yt-videos') {
+    const n = args.find((a) => /^\d+$/.test(a));
+    const qi = args.indexOf('--query');
+    params = { limit: n ? Number(n) : 8, query: qi > 0 ? args.slice(qi + 1).join(' ') : undefined, active: !args.includes('--bg') };
+    const r = await call('/api/ext/exec', 'POST', { action: 'yt_videos', params });
+    const d = r.data || {};
+    console.log(`TAB: ${d.tabId}\nVIDEOS (${(d.items || []).length}) — para mostrarlos en el chat usa estas líneas tal cual:`);
+    for (const v of d.items || []) {
+      console.log(`[OPCION] ${v.title.replace(/\|/g, '/')} | ${v.url} | ${v.thumb} | ${[v.channel, v.duration].filter(Boolean).join(' · ').replace(/\|/g, '/')}`);
+    }
+    return;
+  } else if (cmd === 'video-list' || cmd === 'reels') {
+    const urlArg = args.slice(1).find((a) => /^https?:/i.test(a));
+    const tabArg = args.slice(1).map(parseTabArg).find(Boolean);
+    const limIdx = args.indexOf('--limit');
+    const scrIdx = args.indexOf('--scrolls');
+    params = {
+      url: urlArg,
+      tabId: tabArg,
+      limit: limIdx > 0 ? Number(args[limIdx + 1]) || 12 : 12,
+      scrolls: scrIdx > 0 ? Number(args[scrIdx + 1]) : 2
+    };
+    const r = await call('/api/ext/exec', 'POST', { action: 'video_list', params });
+    const d = r.data || {};
+    console.log(`PAGINA: ${d.title || ''} (${d.url || ''})\nVIDEOS_ENCONTRADOS: ${(d.items || []).length}`);
+    (d.items || []).forEach((it, idx) => {
+      console.log(`[${idx + 1}] ${it.url}${it.title ? ` — ${it.title}` : ''}`);
+    });
+    return;
+  } else if (cmd === 'video-batch') {
+    const profIdx = args.indexOf('--profile');
+    const limIdx = args.indexOf('--limit');
+    const limit = limIdx > 0 ? Number(args[limIdx + 1]) || 8 : 8;
+    let urls = args.slice(1).filter((a) => /^https?:/i.test(a) && (profIdx < 0 || a !== args[profIdx + 1]));
+    if (profIdx > 0 && args[profIdx + 1]) {
+      const listRes = await call('/api/ext/exec', 'POST', {
+        action: 'video_list',
+        params: { url: args[profIdx + 1], limit, scrolls: Math.ceil(limit / 6) }
+      });
+      urls = (listRes.data?.items || []).map((it) => it.url).slice(0, limit);
+    }
+    if (!urls.length) throw new Error('Indica URLs de videos o --profile <url_perfil>');
+    console.log(`PROCESANDO_LOTE: ${urls.length} video(s) en segundo plano...`);
+    for (let i = 0; i < urls.length; i++) {
+      console.log(`\n==================== VIDEO ${i + 1}/${urls.length} ====================`);
+      try {
+        const r = await call('/api/ext/exec', 'POST', { action: 'video', params: { url: urls[i], frames: true } });
+        const d = r.data || {};
+        console.log(`TITULO: ${d.title || ''}\nURL: ${d.url || urls[i]}\nDURACION: ${d.duration || 0}s`);
+        if (d.caption) console.log(`DESCRIPCION_POST: ${d.caption}`);
+        if (d.framesSheet) console.log(`HOJA_FRAMES: ${d.framesSheet}`);
+        if (d.ocrText) console.log(`SUBTITULOS_OCR:\n${d.ocrText}`);
+        if (d.audioTranscript) console.log(`AUDIO_TRANSCRITO:\n${d.audioTranscript}`);
+        if (d.transcript) console.log(`SUBTITULOS_NATIVOS:\n${d.transcript}`);
+      } catch (e) {
+        console.log(`ERROR (${urls[i]}): ${e.message}`);
+      }
+    }
+    return;
+  } else if (cmd === 'video') {
+    const rawTarget = args.slice(1).find((a) => !a.startsWith('--'));
+    const isUrl = rawTarget && /^https?:/i.test(rawTarget);
+    params = {
+      url: isUrl ? rawTarget : undefined,
+      tabId: !isUrl ? parseTabArg(rawTarget) : undefined,
+      frames: !args.includes('--no-frames')
+    };
+    const r = await call('/api/ext/exec', 'POST', { action: 'video', params });
+    const d = r.data || {};
+    console.log(`TITULO: ${d.title || ''}\nURL: ${d.url || ''}\nDURACION: ${d.duration || 0}s`);
+    if (d.caption) console.log(`DESCRIPCION_POST: ${d.caption}`);
+    if (d.framesSheet) console.log(`HOJA_FRAMES: ${d.framesSheet}\n[ARCHIVO: ${d.framesSheet}]`);
+    if (d.ocrText) console.log('\n--- SUBTITULOS Y TEXTO EN PANTALLA (OCR) ---\n' + d.ocrText);
+    if (d.audioTranscript) console.log('\n--- AUDIO TRANSCRITO (VOZ) ---\n' + d.audioTranscript);
+    if (d.transcript) console.log('\n--- SUBTITULOS NATIVOS ---\n' + d.transcript);
+    if (!d.ocrText && !d.audioTranscript && !d.transcript) {
+      console.log('\n(Usa read_file sobre HOJA_FRAMES para inspeccionar visualmente los fotogramas)');
+    }
+    return;
+  } else if (cmd === 'images') {
+    const arg1 = args.slice(1).filter((a) => !a.startsWith('--')).join(' ').trim();
+    const tabArg = parseTabArg(arg1);
+    if (!tabArg && arg1) {
+      const opened = await call('/api/ext/exec', 'POST', { action: 'open', params: { url: `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(arg1)}`, active: true, waitLoad: true } });
+      await new Promise((r) => setTimeout(r, 1200));
+      params = { tabId: opened.data?.id };
+    } else {
+      params = { tabId: tabArg };
+    }
+    const r = await call('/api/ext/exec', 'POST', { action: 'images', params });
+    const d = r.data || {};
+    console.log(`HOJA_IMAGENES: ${d.sheetPath}\nURL: ${d.url}`);
+    for (const it of d.items || []) {
+      console.log(`[#${it.idx}] ${it.width}x${it.height} · ${it.alt || '(sin texto)'} — ${it.url}`);
+    }
+    return;
+  } else if (cmd === 'save-image') {
+    const indices = String(args[1] || '').split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0);
+    if (!indices.length) throw new Error('Indica los índices a descargar, ej: save-image 0,2');
+    const r = await call('/api/ext/exec', 'POST', { action: 'save_image', params: { indices, prefix: args[2] || 'img' } });
+    for (const item of r.data || []) {
+      if (item.path) console.log(`[ARCHIVO: ${item.path}]`);
+      else if (item.browserDownloadId) console.log(`Descargado por navegador (#${item.idx}): ${item.url}`);
+      else console.log(`Error #${item.idx}: ${item.error}`);
+    }
+    return;
+  } else if (cmd === 'wa-unread') {
+    const tabArg = parseTabArg(args[1]);
+    const limit = (!tabArg && args[1] && /^\d+$/.test(args[1])) ? Number(args[1]) : 12;
+    let r = await call('/api/ext/exec', 'POST', { action: 'wa_unread', params: { tabId: tabArg, limit } });
+    let d = r.data || {};
+    if (d.error && /no hay pestaña|no encontr/i.test(d.error)) {
+      await call('/api/ext/exec', 'POST', { action: 'open', params: { url: 'https://web.whatsapp.com', active: true, waitLoad: true } });
+      await new Promise((res) => setTimeout(res, 4500));
+      r = await call('/api/ext/exec', 'POST', { action: 'wa_unread', params: { tabId: tabArg, limit } });
+      d = r.data || {};
+    }
+    if (d.error) console.log(d.error);
+    console.log(`WHATSAPP_NO_LEIDOS (${d.unreadCount || 0}) [tab:${d.tabId}]`);
+    for (const c of d.chats || []) {
+      console.log(`- ${c.unread > 0 ? `[${c.unread} NUEVOS] ` : ''}${c.name}${c.time ? ` (${c.time})` : ''}: ${c.preview || '(sin vista previa)'}`);
+    }
+    return;
+  } else if (cmd === 'wa-chat') {
+    const rest = args.slice(1);
+    const tabArg = parseTabArg(rest[rest.length - 1]);
+    const nameParts = tabArg ? rest.slice(0, -1) : rest;
+    const chatName = nameParts.join(' ').trim();
+    let r = await call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, tabId: tabArg } });
+    let d = r.data || {};
+    if (d.error && /no hay pestaña|no encontr/i.test(d.error)) {
+      await call('/api/ext/exec', 'POST', { action: 'open', params: { url: 'https://web.whatsapp.com', active: true, waitLoad: true } });
+      await new Promise((res) => setTimeout(res, 4500));
+      r = await call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, tabId: tabArg } });
+      d = r.data || {};
+    }
+    if (d.error) console.log(d.error);
+    else {
+      console.log(`CHAT: ${d.chatTitle} [tab:${d.tabId}]`);
+      for (const m of d.messages || []) {
+        console.log(`${m.meta || `[${m.from}]`} ${m.text}${m.downloadRef ? ` [descarga:${m.downloadRef}]` : ''}`);
+      }
+    }
+    return;
+  } else if (cmd === 'wa-send') {
+    // Un solo paso: abre el chat, comprueba que sea el pedido y envía. Sin snapshot ni refs que caduquen.
+    const [chatName, ...textParts] = args.slice(1).filter((x) => !x.startsWith('--'));
+    const text = textParts.join(' ').trim();
+    if (!chatName || !text) throw new Error('Uso: wa-send "<chat>" "<texto>"');
+    let r = await call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, limit: 5 } });
+    if (r.data?.error && /no hay pestaña|no encontr/i.test(r.data.error)) {
+      await call('/api/ext/exec', 'POST', { action: 'open', params: { url: 'https://web.whatsapp.com', active: true, waitLoad: true } });
+      await new Promise((res) => setTimeout(res, 4500));
+      r = await call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, limit: 5 } });
+    }
+    const d = r.data || {};
+    const header = `${d.chatTitle || ''}\n${d.headerText || ''}`.toLowerCase();
+    if (d.error || !header.includes(chatName.toLowerCase())) {
+      throw new Error(`NO_ENVIADO: no pude abrir el chat "${chatName}" (abierto: "${d.chatTitle || d.error || 'ninguno'}"). No reintentes; dile al usuario.`);
+    }
+    await call('/api/ext/exec', 'POST', {
+      action: 'type',
+      params: { selector: '#main footer [contenteditable="true"]', text, tabId: d.tabId, pressEnter: true, clear: true }
+    });
+    console.log(`ENVIADO a "${chatName}" (verificado: el cuadro de texto quedó vacío). No lo envíes otra vez.`);
+    return;
+  } else if (cmd === 'wa-audios') {
+    const count = Number(args[1]);
+    // Sin default: cada audio bajado queda marcado como escuchado en WhatsApp.
+    if (!Number.isInteger(count) || count < 1) throw new Error('Indica cuántos audios bajar, ej: wa-audios 3');
+    const r = await call('/api/ext/exec', 'POST', { action: 'wa_get_audios', params: { count, tabId: parseTabArg(args[2]) } });
+    if (r.data?.error) throw new Error(r.data.error);
+    if (!r.data?.audios?.length) console.log('No encontré notas de voz en el chat abierto.');
+    for (const a of r.data?.audios || []) console.log(a.path ? `[ARCHIVO: ${a.path}]` : `Error audio ${a.index}: ${a.error}`);
+    return;
+  } else if (cmd === 'siga-sync') {
+    const r = await call('/api/inacap/sync-siga', 'POST', { tabId: parseTabArg(args[1]) });
+    console.log(r.message || 'SIGA sincronizado.');
+    return;
+  } else if (cmd === 'raw') {
+    const action = args[1];
+    params = args[2] ? JSON.parse(args[2]) : {};
+    const r = await call('/api/ext/exec', 'POST', { action, params });
+    console.log(JSON.stringify(r.data, null, 2));
+    return;
+  } else {
+    throw new Error(`Comando desconocido: ${cmd}`);
+  }
+
+  const r = await call('/api/ext/exec', 'POST', { action: cmd, params });
+  console.log(JSON.stringify(r.data, null, 2));
+}
+
+main().catch((e) => {
+  console.error('Error:', e.message);
+  process.exit(1);
+});

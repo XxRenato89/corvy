@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Corvy Side Panel</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: #0f172a; color: #f1f5f9; font-family: system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    button { cursor: pointer; border: none; background: none; }
+    .head { padding: 10px 12px; background: #1e293b; border-bottom: 1px solid rgba(255,255,255,0.09); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+    .head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 14px; }
+    .brand img { width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid #818cf8; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; display: inline-block; }
+    .dot.on { background: #4ade80; }
+    select { width: 100%; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 6px 8px; font-size: 12px; outline: none; }
+    select option { background: #1e293b; color: #f1f5f9; }
+    .btn-mini { padding: 5px 10px; border-radius: 9px; font-size: 11.5px; font-weight: 700; background: #818cf8; color: #0f172a; flex-shrink: 0; }
+    .log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { max-width: 92%; padding: 10px 12px; border-radius: 14px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+    .msg.u { align-self: flex-end; background: #272d5e; border-bottom-right-radius: 4px; }
+    .msg.b { align-self: flex-start; background: #1e293b; border: 1px solid rgba(255,255,255,0.09); border-bottom-left-radius: 4px; }
+    .meta { font-size: 10px; opacity: 0.6; margin-top: 5px; font-family: monospace; }
+    .step { font-size: 11px; color: #67e8f9; margin-top: 5px; font-family: monospace; }
+    .dl-wrap { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .dl { padding: 5px 10px; border-radius: 99px; background: #818cf8; color: #0f172a; font-size: 11px; font-weight: 700; text-decoration: none; }
+    .foot { padding: 8px 10px 12px; background: #1e293b; border-top: 1px solid rgba(255,255,255,0.09); display: flex; flex-direction: column; gap: 7px; flex-shrink: 0; }
+    .chips { display: flex; gap: 5px; flex-wrap: wrap; }
+    .chip { padding: 4px 9px; border-radius: 99px; font-size: 11px; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.09); }
+    .chip:hover { border-color: #818cf8; }
+    .ctx-toggle { display: flex; align-items: center; gap: 6px; font-size: 11.5px; opacity: 0.85; cursor: pointer; }
+    .composer { display: flex; gap: 7px; align-items: flex-end; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 7px 9px; }
+    .composer:focus-within { border-color: #818cf8; }
+    textarea { flex: 1; background: transparent; border: none; outline: none; resize: none; font-size: 13px; min-height: 22px; max-height: 100px; }
+  </style>
+</head>
+<body>
+  <header class="head">
+    <div class="head-row">
+      <div class="brand"><img src="icons/icon48.png" alt="Corvy"><span>Corvy</span><span class="dot" id="extDot" title="Estado puente navegador"></span></div>
+      <button class="btn-mini" id="btnNew">+ Nuevo</button>
+    </div>
+    <select id="threadSelect" aria-label="Conversación"></select>
+  </header>
+
+  <main class="log" id="log"></main>
+
+  <footer class="foot">
+    <label class="ctx-toggle">
+      <input type="checkbox" id="chkTab" checked>
+      <span id="tabHint">Incluir pestaña activa</span>
+    </label>
+    <div class="chips">
+      <button class="chip" data-q="Analiza esta pestaña y resúmeme lo más importante.">Resumir pestaña</button>
+      <button class="chip" data-q="Revisa mi WhatsApp Web y resúmeme los mensajes recientes.">WhatsApp</button>
+      <button class="chip" data-q="Revisa la configuración actual de esta cuenta y dime qué mejorar en seguridad y privacidad.">Seguridad cuenta</button>
+    </div>
+    <form class="composer" id="formSend">
+      <textarea id="input" rows="1" placeholder="Pídele algo a Corvy sobre el navegador…"></textarea>
+      <button type="submit" class="btn-mini" id="btnSend">Enviar</button>
+    </form>
+  </footer>
+  <script src="local-config.js"></script>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

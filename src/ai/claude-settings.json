@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(**/data/config.json)", "Edit(**/data/config.json)",
+      "Read(**/data/firebase-service-account.json)", "Edit(**/data/firebase-service-account.json)",
+      "Read(**/data/fcm-tokens.json)", "Edit(**/data/fcm-tokens.json)",
+      "Read(**/data/tunnel.json)", "Edit(**/data/tunnel.json)",
+      "Read(**/extension/local-config.js)", "Edit(**/extension/local-config.js)",
+      "Read(**/.env)", "Edit(**/.env)",
+      "Read(**/.env.*)", "Edit(**/.env.*)",
+      "Read(**/src/ai/guard.js)", "Edit(**/src/ai/guard.js)",
+      "Edit(**/src/ai/claude.js)", "Edit(**/src/ai/claude-settings.json)",
+      "Read(**/.agents/hooks.json)", "Edit(**/.agents/**)",
+      "Edit(**/.claude/**)"
+    ]
+  }
+}

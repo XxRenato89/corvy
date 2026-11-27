@@ -1,0 +1,30 @@
+/**
+ * Corvy — Rutas de este PC. Todo lo que cambia de un computador a otro sale de aquí, para que el proyecto
+ * funcione al clonarlo: data/config.json manda, luego variables de entorno y al final un valor por defecto.
+ *   projectsDir    carpeta de proyectos (config.projectsDir, CORVY_PROJECTS_DIR, ~/Desktop/Proyectos o ~/Proyectos)
+ *   backupDir      destino de respaldos (config.backupDir, o ~/Respaldos Corvy)
+ *   whisperPython  Python con faster-whisper para transcribir (config.whisperPython, CORVY_WHISPER_PY o "python")
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const DATA_DIR = path.join(ROOT, 'data');
+// Las skills llaman a los scripts con $env:CORVY_DIR: lo heredan agy, opencode y Claude al lanzarse desde Corvy.
+process.env.CORVY_DIR = process.env.CORVY_DIR || ROOT;
+const config = () => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'config.json'), 'utf8')); } catch { return {}; } };
+
+function projectsDir() {
+  const c = config().projectsDir || process.env.CORVY_PROJECTS_DIR;
+  if (c) return c;
+  const desk = path.join(os.homedir(), 'Desktop', 'Proyectos');
+  return fs.existsSync(desk) ? desk : path.join(os.homedir(), 'Proyectos');
+}
+const firstExisting = (list) => list.find((p) => p && fs.existsSync(p));
+// Disco secundario si existe (los respaldos no deben quedar en el mismo disco), si no la carpeta personal.
+const backupDir = () => config().backupDir || firstExisting(['D:\\Respaldos Corvy\\Proyectos']) || path.join(os.homedir(), 'Respaldos Corvy');
+const whisperPython = () => config().whisperPython || process.env.CORVY_WHISPER_PY
+  || firstExisting([path.join(os.homedir(), '.graphify-venv', 'Scripts', 'python.exe')]) || 'python';
+
+module.exports = { ROOT, DATA_DIR, projectsDir, backupDir, whisperPython };

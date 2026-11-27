@@ -1,0 +1,12 @@
+{
+  "corvy-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "node ..\\..\\src\\ai\\guard.js", "timeout": 5 }
+        ]
+      }
+    ]
+  }
+}

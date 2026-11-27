@@ -1,0 +1,18 @@
+{
+  "ownerName": "",
+  "downloadDir": "",
+  "defaultModel": "auto",
+  "ollamaModel": "",
+  "openRouterModel": "",
+  "openRouterKey": "",
+  "autoEcoMinutes": 15,
+  "gpuAlertC": 0,
+  "quotaAlertPct": 15,
+  "morningTime": "auto",
+  "weatherCity": "",
+  "headsetBatteryByte": 6,
+  "backupDir": "",
+  "practicaLugar": "",
+  "projectsDir": "",
+  "whisperPython": ""
+}

@@ -1,0 +1,93 @@
+{
+  "expo": {
+    "name": "corvyOS",
+    "slug": "corvyos",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0f172a",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0f172a"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.corvy.os"
+    },
+    "android": {
+      "package": "com.corvy.os",
+      "googleServicesFile": "./google-services.json",
+      "usesCleartextTraffic": true,
+      "softwareKeyboardLayoutMode": "resize",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundColor": "#0f172a"
+      },
+      "permissions": [
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "RECORD_AUDIO",
+        "MODIFY_AUDIO_SETTINGS",
+        "VIBRATE",
+        "POST_NOTIFICATIONS"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#818cf8",
+          "defaultChannel": "corvy-alerts"
+        }
+      ],
+      [
+        "expo-share-intent",
+        {
+          "androidIntentFilters": [
+            "text/*",
+            "*/*"
+          ],
+          "androidMultiIntentFilters": [
+            "*/*"
+          ],
+          "disableIOS": true
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "corvyOS usa el micrófono para tus notas de voz."
+        }
+      ],
+      "expo-sharing",
+      [
+        "expo-location",
+        {
+          "isAndroidBackgroundLocationEnabled": true,
+          "locationAlwaysAndWhenInUsePermission": "corvyOS usa tu ubicación solo para saber si saliste o llegaste a casa."
+        }
+      ],
+      "react-native-document-scanner-plugin"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "42ed6ec7-43fd-44e9-ad38-b040f51726fa"
+      }
+    },
+    "owner": "cariocaaaaaa",
+    "scheme": "corvyos"
+  }
+}

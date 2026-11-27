@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Corvy Browser",
+  "version": "1.0.0",
+  "description": "Conecta tu navegador con Corvy para analizar pestañas, leer WhatsApp/webs, ajustar configuraciones y automatizar tareas locales.",
+  "permissions": [
+    "tabs",
+    "activeTab",
+    "scripting",
+    "storage",
+    "sidePanel",
+    "alarms",
+    "downloads",
+    "debugger"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Corvy Browser",
+    "default_icon": {
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "icons": {
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

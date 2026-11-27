@@ -1,0 +1,16 @@
+---
+name: pc
+description: Estado y ajustes del PC Windows - CPU, RAM, disco, GPU (uso, temperatura, ventilador), procesos, energía, volumen, red y programas.
+---
+
+# PC
+
+- Estado en una línea (usa esto antes de armar comandos propios):
+  `node "$env:CORVY_DIR\src\pc\pc.js" [sys|gpu|top]`
+  - `gpu`: uso, VRAM, temperatura, ventilador, reloj, consumo y qué programas la usan.
+  - `top`: procesos con más RAM.
+- Cerrar un programa: `Stop-Process -Name <nombre>` solo si el usuario lo pidió; nunca procesos del sistema (svchost, csrss, winlogon, dwm, explorer) ni node/powershell de Corvy.
+- Volumen, energía, bloquear o apagar pantalla: el panel ya tiene botones; si lo pide por chat, hazlo con PowerShell y confirma en una línea.
+- Apagar o reiniciar el PC: pide confirmación siempre.
+- Instalar programas: `winget install --id <Id> -e --silent` tras confirmar el nombre exacto con `winget search`.
+- Temperatura de GPU sobre 85 °C: avisa y nombra el programa que más la usa.

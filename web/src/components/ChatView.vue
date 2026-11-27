@@ -1,0 +1,1390 @@
+<template>
+  <div
+    class="flex gap-3 flex-1 min-h-0 min-w-0 relative"
+    @paste="onPaste"
+    @dragenter.prevent="onDragEnter"
+    @dragover.prevent="onDragOver"
+    @dragleave.prevent="onDragLeave"
+    @drop.prevent="onDrop"
+  >
+    <div
+      v-if="draggingFiles"
+      class="absolute inset-0 z-30 rounded-lg border-2 border-dashed border-primary bg-background/85 backdrop-blur-xs flex flex-col items-center justify-center gap-2 pointer-events-none"
+    >
+      <Paperclip class="size-7 text-primary" aria-hidden="true" />
+      <div class="text-sm font-semibold text-foreground text-center px-4">Suelta archivos, imágenes o documentos aquí</div>
+    </div>
+    <!-- Backdrop para cajones (Conversaciones / Contexto) -->
+    <div
+      v-if="sideOpen || inspectorOpen"
+      class="fixed inset-0 bg-black/60 z-40"
+      @click="sideOpen = false; inspectorOpen = false"
+    ></div>
+
+    <!-- Conversaciones: columna fija en pantallas grandes y cajón en las chicas -->
+    <aside class="hidden lg:flex w-68 shrink-0 min-h-0 flex-col bg-surface-2 border border-border rounded-lg overflow-hidden" aria-label="Conversaciones">
+      <ConversationList :threads="threads" :active-id="activeId" :counts="threadCounts" @create="newThread()" @select="selectThread" @delete="deleteThread" />
+    </aside>
+    <aside
+      v-if="sideOpen"
+      class="lg:hidden w-[min(19rem,88vw)] bg-surface-2 border-r border-border flex flex-col z-50 fixed inset-y-0 left-0"
+      aria-label="Conversaciones"
+    >
+      <ConversationList :threads="threads" :active-id="activeId" :counts="threadCounts" @create="newThread()" @select="selectThread" @delete="deleteThread" />
+    </aside>
+
+    <!-- CAJÓN INSPECTOR DE CONTEXTO -->
+    <aside
+      v-if="inspectorOpen"
+      class="w-[min(18rem,85vw)] bg-surface-2 border-l border-border p-4 flex flex-col gap-3 z-50 fixed inset-y-0 right-0 overflow-y-auto"
+    >
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-semibold">Contexto del hilo</span>
+        <Button variant="ghost" size="iconSm" type="button" aria-label="Cerrar contexto" title="Cerrar" @click="inspectorOpen = false">
+          <X class="size-4" aria-hidden="true" />
+        </Button>
+      </div>
+      <div class="p-3 rounded-md bg-background border border-border">
+        <div class="text-xs font-semibold text-primary mb-1">Motor</div>
+        <div class="font-mono tabular-nums text-2xs text-muted-foreground break-words">{{ defaultEngineLabel }}</div>
+      </div>
+      <div class="p-3 rounded-md bg-background border border-border">
+        <div class="text-xs font-semibold text-primary mb-1.5">Memoria de acción ({{ threadActions.length }})</div>
+        <div v-if="threadActions.length" class="flex flex-col gap-1 font-mono tabular-nums text-2xs text-muted-foreground break-words">
+          <div v-for="(a, i) in threadActions" :key="i">• {{ a }}</div>
+        </div>
+        <div v-else class="font-mono tabular-nums text-2xs text-muted-foreground">Sin herramientas ejecutadas todavía.</div>
+      </div>
+      <div class="p-3 rounded-md bg-background border border-border">
+        <div class="text-xs font-semibold text-primary mb-1.5">Archivos vinculados ({{ threadFiles.length }})</div>
+        <div v-if="threadFiles.length" class="flex flex-col gap-1.5">
+          <a v-for="f in threadFiles" :key="f" :href="downloadHref(f)" :download="baseName(f)" class="font-mono tabular-nums text-2xs text-primary underline break-all">{{ baseName(f) }}</a>
+        </div>
+        <div v-else class="font-mono tabular-nums text-2xs text-muted-foreground">Ningún archivo vinculado aún.</div>
+      </div>
+      <button
+        v-if="activeId"
+        type="button"
+        class="min-h-9 px-3 rounded-sm border text-xs font-medium cursor-pointer"
+        :class="clearConfirm ? 'border-bad bg-bad text-background font-semibold' : 'border-bad/40 bg-transparent text-bad'"
+        @click="askClearThread"
+      >{{ clearConfirm ? 'Toca de nuevo para vaciar' : 'Vaciar historial de este hilo' }}</button>
+    </aside>
+
+    <section class="flex flex-col gap-2 md:gap-3 flex-1 min-h-0 min-w-0">
+    <!-- Cabecera compacta: una sola fila; el motor pasa a Contexto en pantallas chicas -->
+    <header class="flex items-center gap-0.5 shrink-0 min-w-0">
+      <Button variant="ghost" size="iconSm" class="lg:hidden" type="button" :aria-label="`Conversaciones (${threads.length})`" title="Conversaciones" @click="sideOpen = true">
+        <Menu class="size-4.5" aria-hidden="true" />
+      </Button>
+      <input
+        v-if="renaming"
+        ref="titleInput"
+        v-model="titleDraft"
+        maxlength="60"
+        aria-label="Nombre de la conversación"
+        class="flex-1 min-w-0 min-h-9 px-2 rounded-sm border border-primary bg-background text-foreground text-sm outline-none"
+        @keydown.enter.prevent="saveTitle"
+        @keydown.esc.stop="renaming = false"
+        @blur="saveTitle"
+      >
+      <button
+        v-else
+        type="button"
+        class="flex-1 min-w-0 text-left px-1.5 py-1 rounded-sm hover:bg-surface bg-transparent border-0 text-foreground cursor-pointer"
+        @click="renameThread"
+        title="Toca para renombrar"
+      >
+        <h2 class="m-0 font-display text-base md:text-lg font-medium tracking-tight leading-tight truncate">
+          {{ activeTitle }}
+        </h2>
+      </button>
+      <span class="hidden lg:block max-w-44 truncate font-mono tabular-nums text-xs text-cool px-1.5">{{ defaultEngineLabel }}</span>
+      <Button
+        variant="ghost"
+        size="iconSm"
+        type="button"
+        :class="ttsEnabled ? 'bg-soft text-primary' : 'text-muted-foreground'"
+        :aria-pressed="ttsEnabled"
+        aria-label="Leer respuestas en voz"
+        title="Leer respuestas en voz"
+        @click="toggleTts"
+      >
+        <component :is="ttsEnabled ? Volume2 : VolumeX" class="size-4.5" aria-hidden="true" />
+      </Button>
+      <Button variant="ghost" size="iconSm" type="button" class="text-muted-foreground" :aria-label="`Contexto del hilo (${threadActions.length} acciones)`" title="Contexto del hilo" @click="inspectorOpen = true">
+        <Info class="size-4.5" aria-hidden="true" />
+      </Button>
+      <Button variant="ghost" size="iconSm" type="button" aria-label="Nuevo chat" title="Nuevo chat" @click="newThread()">
+        <SquarePen class="size-4.5" aria-hidden="true" />
+      </Button>
+    </header>
+
+    <!-- Feed de mensajes: el único bloque que hace scroll -->
+    <div class="relative flex-1 min-h-0 min-w-0 flex">
+    <div
+      ref="logEl"
+      class="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-2.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg"
+      @scroll.passive="onLogScroll"
+    >
+    <div class="w-full max-w-4xl min-h-full mx-auto flex flex-col gap-3.5 md:gap-5">
+      <div v-if="!displayedMessages.length" class="m-auto max-w-lg w-full text-center py-4 flex flex-col items-center gap-3">
+        <div class="font-display text-lg font-semibold">¿En qué trabajamos?</div>
+        <p class="m-0 text-sm text-muted-foreground">
+          Cada conversación guarda su historial, archivos y acciones ejecutadas de forma local.
+        </p>
+        <div class="grid grid-cols-2 gap-2 w-full mt-1 text-left [&>button>div:last-child]:hidden sm:[&>button>div:last-child]:block">
+          <button type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Resume mi PC: CPU, RAM y si hay algo urgente hoy')">
+            <div class="text-sm font-semibold">Estado del PC</div>
+            <div class="text-xs text-muted-foreground">CPU, RAM, GPU y pendientes</div>
+          </button>
+          <button type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Revisa mis pendientes próximos en Inacap')">
+            <div class="text-sm font-semibold">Pendientes Inacap</div>
+            <div class="text-xs text-muted-foreground">Entregas y evaluaciones próximas</div>
+          </button>
+          <button type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Revisa mis correos nuevos en Gmail')">
+            <div class="text-sm font-semibold">Correos en Gmail</div>
+            <div class="text-xs text-muted-foreground">Resumen rápido de no leídos</div>
+          </button>
+          <button type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Usa Claude para revisar mis proyectos activos')">
+            <div class="text-sm font-semibold">Revisar proyectos</div>
+            <div class="text-xs text-muted-foreground">Análisis de repositorios locales</div>
+          </button>
+        </div>
+      </div>
+
+      <div
+        v-for="(m, idx) in displayedMessages"
+        :key="msgKey(m, idx)"
+        class="group shrink-0 min-w-0 rounded-lg text-sm leading-relaxed [overflow-wrap:anywhere]"
+        :class="m.role === 'user'
+          ? 'self-end max-w-[92%] md:max-w-[78%] px-3.5 py-2.5 bg-soft/60 border border-primary/30 text-foreground'
+          : 'self-start w-full px-1 py-0.5 text-foreground'"
+      >
+        <ChatMarkdown v-if="m.role === 'bot'" :text="m.displayText" :streaming="m.streaming" />
+        <template v-else-if="m.displayText">
+          <div
+            class="whitespace-pre-wrap"
+            :class="isLong(m) && !expanded.has(msgKey(m, idx)) && 'max-h-44 overflow-hidden [mask-image:linear-gradient(to_bottom,black_65%,transparent)]'"
+          >{{ m.displayText }}</div>
+          <button
+            v-if="isLong(m)"
+            type="button"
+            class="mt-1 min-h-7 px-0 bg-transparent border-0 text-xs font-semibold text-primary cursor-pointer"
+            :aria-expanded="expanded.has(msgKey(m, idx))"
+            @click="toggleExpanded(msgKey(m, idx))"
+          >{{ expanded.has(msgKey(m, idx)) ? 'Ver menos' : 'Ver más' }}</button>
+        </template>
+
+        <!-- Una sola línea: los comandos largos no deben estirar la burbuja mientras corre -->
+        <div v-if="m.step" class="mt-2 flex w-fit max-w-full items-center gap-2 px-2.5 py-1 rounded-sm text-xs font-mono tabular-nums bg-soft border border-primary text-primary" :title="m.step">
+          <span v-if="m.streaming" class="w-3 h-3 shrink-0 rounded-full border-2 border-current border-t-transparent animate-spin" aria-hidden="true"></span>
+          <span class="min-w-0 truncate">{{ m.step }}</span>
+          <button
+            v-if="m.jobId && m.jobStatus === 'queued'"
+            type="button"
+            class="shrink-0 ml-1 px-2 py-0.5 rounded-sm bg-background text-bad text-2xs font-semibold border-0 cursor-pointer"
+            @click="cancelJob(m.jobId)"
+          >Cancelar</button>
+          <button
+            v-if="m.jobId && m.jobStatus === 'running'"
+            type="button"
+            class="shrink-0 ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-2xs font-semibold border-0 cursor-pointer disabled:opacity-60"
+            :class="stopConfirm === m.jobId ? 'bg-bad text-background' : 'bg-background text-bad'"
+            :disabled="stoppingId === m.jobId"
+            @click="stopJob(m.jobId)"
+          >
+            <Square class="size-2.5 fill-current" aria-hidden="true" />
+            {{ stoppingId === m.jobId ? 'Deteniendo…' : stopConfirm === m.jobId ? '¿Detener?' : 'Detener' }}
+          </button>
+        </div>
+
+        <div v-if="imagesOf(m).length" class="mt-2.5 grid gap-2 whitespace-normal" :class="imagesOf(m).length > 1 ? 'grid-cols-2' : 'grid-cols-1 max-w-105'">
+          <a v-for="f in imagesOf(m)" :key="f" :href="imageHref(f)" target="_blank" class="block rounded-md overflow-hidden border border-border bg-background" :aria-label="`Ver imagen ${baseName(f)}`" @click.prevent="openViewer(f)">
+            <img :src="imageHref(f)" :alt="baseName(f)" loading="lazy" class="w-full max-h-[45dvh] object-contain">
+          </a>
+        </div>
+
+        <AudioCard v-for="a in (m.streaming ? [] : m.audios || [])" :key="a.path" :path="a.path" :quote="a.quote" />
+
+        <div v-if="chipFiles(m).length" class="flex flex-wrap gap-1.5 mt-2.5">
+          <a
+            v-for="f in chipFiles(m)"
+            :key="f"
+            :href="downloadHref(f)"
+            :download="baseName(f)"
+            class="inline-flex max-w-full min-w-0 items-center gap-1.5 px-2.5 py-1.5 rounded-sm border border-border-strong bg-surface-2 text-xs text-foreground no-underline"
+            :aria-label="`Descargar ${baseName(f)}`"
+            :title="`Descargar ${baseName(f)}`"
+          >
+            <Download class="size-3.5 shrink-0" aria-hidden="true" />
+            <span class="truncate">{{ baseName(f) }}</span>
+          </a>
+          <button
+            v-for="f in (inApp ? chipFiles(m) : [])"
+            :key="`s-${f}`"
+            type="button"
+            class="inline-flex max-w-full min-w-0 items-center gap-1.5 px-2.5 py-1.5 rounded-sm border border-border bg-surface text-xs text-foreground cursor-pointer"
+            :aria-label="`Compartir ${baseName(f)}`"
+            @click="shareToPhone(f)"
+          >
+            <Share2 class="size-3.5 shrink-0" aria-hidden="true" />
+            <span class="truncate">{{ baseName(f) }}</span>
+          </button>
+        </div>
+
+        <div v-if="m.options?.length && !m.streaming" class="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2 whitespace-normal">
+          <button
+            v-for="o in m.options"
+            :key="o.url"
+            type="button"
+            class="text-left rounded-md overflow-hidden border bg-surface cursor-pointer"
+            :class="o.chosen ? 'col-span-2 sm:col-span-3 border-primary' : 'border-border'"
+            :disabled="o.opening"
+            @click="playOption(o)"
+          >
+            <span class="relative block aspect-video bg-black/40">
+              <img v-if="o.thumb" :src="o.thumb" alt="" loading="lazy" class="w-full h-full object-cover">
+            </span>
+            <span class="block p-2">
+              <span class="block text-xs font-semibold line-clamp-2">{{ o.title }}</span>
+              <span v-if="o.detail" class="block text-2xs text-muted-foreground truncate mt-0.5">{{ o.detail }}</span>
+            </span>
+          </button>
+        </div>
+
+        <div v-if="m.role === 'user' && m.links?.length" class="flex flex-wrap gap-2 mt-2">
+          <a v-for="u in m.links" :key="u" :href="u" target="_blank" class="text-primary underline text-xs break-all">{{ u }}</a>
+        </div>
+
+        <!-- Grill-me: preguntas con opciones -->
+        <div
+          v-if="m.questions?.length && !m.streaming"
+          class="mt-3 flex flex-col gap-3 p-3 rounded-md border border-border bg-surface whitespace-normal"
+        >
+          <div v-for="(qq, qi) in m.questions" :key="qi" class="flex flex-col gap-2">
+            <div class="text-sm font-semibold">{{ qq.q }}</div>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="o in qq.options"
+                :key="o.label"
+                type="button"
+                class="min-h-9 px-3 rounded-sm text-sm font-medium border cursor-pointer"
+                :class="m.answers[qi].picked.includes(o.label)
+                  ? 'bg-primary text-primary-foreground border-primary font-semibold'
+                  : 'bg-surface-2 border-border text-foreground'"
+                :disabled="qLocked(m, idx)"
+                @click="pickOption(m, idx, qi, o.label)"
+              >{{ o.label }}</button>
+            </div>
+            <input
+              v-if="!qLocked(m, idx)"
+              v-model="m.answers[qi].other"
+              type="text"
+              class="min-h-9 px-3 rounded-sm border border-border bg-background text-foreground text-sm"
+              :placeholder="qq.multi ? 'Otra cosa (opcional)…' : 'Otra respuesta…'"
+              @input="!qq.multi && m.answers[qi].other && (m.answers[qi].picked = [])"
+              @keydown.enter.prevent="answerQuestions(m, idx)"
+            >
+          </div>
+          <div v-if="!qLocked(m, idx)" class="flex justify-end">
+            <button
+              type="button"
+              :disabled="!canAnswer(m)"
+              class="min-h-9 px-4 rounded-sm border border-primary bg-primary text-primary-foreground text-sm font-semibold cursor-pointer disabled:opacity-50"
+              @click="answerQuestions(m, idx)"
+            >Responder</button>
+          </div>
+        </div>
+
+        <details v-if="m.actions?.length" class="mt-2 font-mono tabular-nums text-2xs bg-surface border border-border rounded-sm px-2.5 py-1.5">
+          <summary class="cursor-pointer font-semibold text-primary">{{ m.actions.length }} acción{{ m.actions.length > 1 ? 'es' : '' }} ejecutadas</summary>
+          <ul class="mt-1 pl-4 max-h-40 overflow-y-auto list-disc whitespace-normal space-y-0.5 text-muted-foreground">
+            <li v-for="(a, i) in m.actions" :key="i">{{ a }}</li>
+          </ul>
+        </details>
+
+        <div class="mt-1.5 font-mono tabular-nums text-2xs text-muted-foreground flex items-center justify-between gap-3">
+          <span class="min-w-0 truncate">{{ m.meta }}</span>
+          <span v-if="!m.streaming" class="shrink-0 inline-flex items-center gap-0.5 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+            <button
+              v-if="m.role === 'user' && m.displayText"
+              type="button"
+              class="size-8 inline-flex items-center justify-center rounded-sm bg-transparent border-0 text-muted-foreground hover:text-foreground cursor-pointer"
+              aria-label="Editar y volver a enviar"
+              title="Editar y volver a enviar"
+              @click="reuseMessage(m)"
+            >
+              <Pencil class="size-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              class="size-8 inline-flex items-center justify-center rounded-sm bg-transparent border-0 text-muted-foreground hover:text-foreground cursor-pointer"
+              :aria-label="m.role === 'bot' ? 'Copiar respuesta' : 'Copiar mensaje'"
+              title="Copiar"
+              @click="copyText(m.role === 'bot' ? m.raw : m.displayText)"
+            >
+              <Copy class="size-3.5" aria-hidden="true" />
+            </button>
+            <template v-if="m.role === 'bot' && m.seq">
+              <button
+                v-for="r in ['up', 'down']"
+                :key="r"
+                type="button"
+                class="size-8 inline-flex items-center justify-center rounded-sm bg-transparent border-0 hover:text-foreground cursor-pointer"
+                :class="m.rating === r ? (r === 'up' ? 'text-primary' : 'text-bad') : 'text-muted-foreground'"
+                :aria-label="r === 'up' ? 'Buena respuesta' : 'Mala respuesta'"
+                :title="r === 'up' ? 'Buena respuesta' : 'Mala respuesta'"
+                :aria-pressed="m.rating === r"
+                @click="rate(m, m.rating === r ? null : r)"
+              >
+                <component :is="r === 'up' ? ThumbsUp : ThumbsDown" class="size-3.5" aria-hidden="true" />
+              </button>
+            </template>
+          </span>
+        </div>
+        <form v-if="m.noteOpen" class="mt-1.5 flex items-center gap-1.5" @submit.prevent="rate(m, 'down', m.note)">
+          <input
+            v-model="m.note"
+            type="text"
+            maxlength="500"
+            class="flex-1 min-w-0 min-h-9 px-2.5 rounded-sm border border-border bg-surface text-foreground text-ui"
+            placeholder="¿Qué falló? (opcional, Corvy lo aprende)"
+            aria-label="Qué falló en esta respuesta"
+          >
+          <button type="submit" class="min-h-9 px-3 rounded-sm border border-primary bg-primary text-primary-foreground text-xs font-semibold cursor-pointer">Guardar</button>
+          <button type="button" class="size-9 inline-flex items-center justify-center rounded-sm bg-transparent border-0 text-muted-foreground cursor-pointer" aria-label="Cerrar" title="Cerrar" @click="m.noteOpen = false">
+            <X class="size-3.5" aria-hidden="true" />
+          </button>
+        </form>
+      </div>
+    </div>
+    </div>
+    <button
+      v-if="!atBottom"
+      type="button"
+      class="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 min-h-9 px-3 rounded-full border border-border-strong bg-surface text-foreground text-xs font-semibold shadow-lg cursor-pointer"
+      aria-label="Ir al último mensaje"
+      @click="scrollBottom(true)"
+    >
+      <ArrowDown class="size-3.5" aria-hidden="true" />
+      {{ activeThreadJobs.length ? 'Ver avance' : 'Ir al final' }}
+    </button>
+    </div>
+
+    <!-- Archivos adjuntos pendientes -->
+    <input ref="fileInput" type="file" multiple hidden @change="onFilesSelected">
+    <div v-if="pendingFiles.length || uploading" class="w-full max-w-4xl mx-auto flex flex-wrap gap-1.5 shrink-0 max-h-24 overflow-y-auto">
+      <span v-if="uploading" class="px-2.5 py-1 rounded-sm text-xs font-medium bg-surface border border-border text-muted-foreground inline-flex items-center gap-1.5" role="status">
+        <span class="w-3 h-3 shrink-0 rounded-full border-2 border-current border-t-transparent animate-spin" aria-hidden="true"></span>
+        Subiendo…
+      </span>
+      <span v-for="(f, i) in pendingFiles" :key="f.path" class="max-w-full min-w-0 pl-1.5 pr-1 py-1 rounded-sm text-xs font-medium bg-soft border border-primary text-foreground inline-flex items-center gap-1.5">
+        <img v-if="IMG_RE.test(f.path)" :src="imageHref(f.path)" :alt="f.name" class="size-6 rounded-xs object-cover shrink-0 border border-border bg-background">
+        <FileText v-else class="size-3.5 shrink-0 text-primary ml-1" aria-hidden="true" />
+        <span class="truncate">{{ f.name }}</span>
+        <button type="button" class="size-6 shrink-0 inline-flex items-center justify-center bg-transparent border-0 text-foreground cursor-pointer" :aria-label="`Quitar ${f.name}`" @click="pendingFiles.splice(i, 1)">
+          <X class="size-3.5" aria-hidden="true" />
+        </button>
+      </span>
+    </div>
+
+    <!-- Compositor: clip, micrófono, texto multilínea y enviar -->
+    <div class="w-full max-w-4xl mx-auto shrink-0 flex flex-col gap-1">
+    <form class="flex items-end gap-0.5 min-w-0 p-1.5 rounded-lg border border-border-strong bg-background focus-within:border-primary" @submit.prevent="send">
+      <Button variant="ghost" size="icon" type="button" :disabled="uploading" aria-label="Adjuntar archivo" title="Adjuntar archivo" @click="fileInput?.click()">
+        <Paperclip class="size-5" aria-hidden="true" />
+      </Button>
+      <Button
+        :variant="recording ? 'destructive' : 'ghost'"
+        size="icon"
+        type="button"
+        :class="recording && 'animate-pulse'"
+        :disabled="transcribing"
+        :aria-pressed="recording"
+        :aria-label="recording ? 'Terminar dictado' : 'Dictar por voz'"
+        :title="recording ? 'Terminar dictado' : 'Dictar por voz'"
+        @click="toggleMic"
+      >
+        <Mic class="size-5" aria-hidden="true" />
+      </Button>
+      <textarea
+        ref="inputEl"
+        v-model="draft"
+        rows="1"
+        class="flex-1 min-w-0 min-h-11 max-h-[40dvh] px-1.5 py-2.5 border-0 bg-transparent text-foreground text-base md:text-sm leading-normal outline-none resize-none overflow-y-auto"
+        :placeholder="recording ? 'Escuchando… toca el micrófono al terminar' : transcribing ? 'Transcribiendo…' : 'Escribe a Corvy…'"
+        aria-label="Mensaje para Corvy"
+        @input="autoGrow"
+        @keydown.enter="onEnterKey"
+      ></textarea>
+      <Button v-if="draft" variant="ghost" size="iconSm" type="button" class="text-muted-foreground mb-0.5" aria-label="Borrar texto" title="Borrar" @click="clearDraft">
+        <X class="size-4" aria-hidden="true" />
+      </Button>
+      <Button
+        size="icon"
+        type="submit"
+        :disabled="uploading || (!draft.trim() && !pendingFiles.length)"
+        :aria-label="activeThreadJobs.length ? 'Agregar a la cola' : 'Enviar'"
+        :title="activeThreadJobs.length ? 'Agregar a la cola' : 'Enviar'"
+      >
+        <component :is="activeThreadJobs.length ? ListPlus : SendHorizontal" class="size-5" aria-hidden="true" />
+      </Button>
+    </form>
+    <p class="hidden md:block m-0 text-center text-3xs text-muted-foreground">Enter envía · Shift+Enter hace un salto de línea · Pega o arrastra archivos</p>
+    </div>
+    </section>
+
+    <Teleport to="body">
+      <div
+        v-if="viewer.open"
+        class="fixed inset-0 z-[100] flex flex-col bg-black/95 select-none"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="`Imagen ${viewer.index + 1} de ${viewer.list.length}`"
+        @touchstart.passive="onViewerTouchStart"
+        @touchend="onViewerTouchEnd"
+      >
+        <div class="flex items-center gap-2 px-2 py-2 text-white">
+          <button type="button" class="size-11 inline-flex items-center justify-center rounded-full bg-white/10 border-0 text-white cursor-pointer" aria-label="Cerrar imagen" @click="closeViewer()">
+            <X class="size-5" aria-hidden="true" />
+          </button>
+          <span class="flex-1 text-center text-sm tabular-nums">{{ viewer.index + 1 }} / {{ viewer.list.length }}</span>
+          <button v-if="inApp" type="button" class="size-11 inline-flex items-center justify-center rounded-full bg-white/10 border-0 text-white cursor-pointer" aria-label="Guardar o compartir imagen" @click="shareToPhone(viewerSrc)">
+            <Share2 class="size-5" aria-hidden="true" />
+          </button>
+          <a v-else :href="downloadHref(viewerSrc)" :download="baseName(viewerSrc)" class="size-11 inline-flex items-center justify-center rounded-full bg-white/10 text-white" aria-label="Descargar imagen">
+            <Download class="size-5" aria-hidden="true" />
+          </a>
+        </div>
+        <div class="relative flex-1 min-h-0 flex items-center justify-center" @click.self="closeViewer()">
+          <img :src="imageHref(viewerSrc)" :alt="baseName(viewerSrc)" class="max-w-full max-h-full object-contain">
+          <button v-if="viewer.index > 0" type="button" class="absolute left-2 top-1/2 -translate-y-1/2 size-11 inline-flex items-center justify-center rounded-full bg-white/10 border-0 text-white cursor-pointer" aria-label="Imagen anterior" @click="stepViewer(-1)">
+            <ChevronLeft class="size-6" aria-hidden="true" />
+          </button>
+          <button v-if="viewer.index < viewer.list.length - 1" type="button" class="absolute right-2 top-1/2 -translate-y-1/2 size-11 inline-flex items-center justify-center rounded-full bg-white/10 border-0 text-white cursor-pointer" aria-label="Imagen siguiente" @click="stepViewer(1)">
+            <ChevronRight class="size-6" aria-hidden="true" />
+          </button>
+        </div>
+        <div v-if="viewer.list.length > 1" class="flex gap-2 overflow-x-auto px-2 py-2">
+          <button
+            v-for="(f, i) in viewer.list"
+            :key="f"
+            type="button"
+            class="shrink-0 size-14 rounded-md overflow-hidden border-2 bg-transparent p-0 cursor-pointer"
+            :class="i === viewer.index ? 'border-white' : 'border-transparent opacity-60'"
+            :aria-label="`Ver imagen ${i + 1}`"
+            :aria-current="i === viewer.index"
+            @click="viewer.index = i"
+          >
+            <img :src="imageHref(f)" alt="" loading="lazy" class="w-full h-full object-cover">
+          </button>
+        </div>
+      </div>
+    </Teleport>
+  </div>
+</template>
+
+<script setup>
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { ArrowDown, ChevronLeft, ChevronRight, Copy, Download, FileText, Info, ListPlus, Menu, Mic, Paperclip, Pencil, SendHorizontal, Share2, Square, SquarePen, ThumbsDown, ThumbsUp, Volume2, VolumeX, X } from 'lucide-vue-next';
+import { api, copyToClipboard, groupFamilies, inApp, nativeSend, showOsNotification, store, toast } from '@/store';
+import { answersToText, parseOptions, parseQuestions } from '@/questions';
+import { FATAL_SPEECH, fixTerms, joinText, mergeResults } from '@/dictation';
+import AudioCard from '@/components/AudioCard.vue';
+import ChatMarkdown from '@/components/ChatMarkdown.vue';
+import ConversationList from '@/components/ConversationList.vue';
+import Button from '@/components/ui/Button.vue';
+import Input from '@/components/ui/Input.vue';
+import Select from '@/components/ui/Select.vue';
+
+const threads = ref([]);
+const activeId = ref(localStorage.getItem('corvy_active_chat') || '');
+const activeTitle = ref('Corvy');
+const persistedMessages = ref([]);
+const liveJobs = reactive(new Map()); // jobId -> { id, chatId, chatTitle, text, shownText, attachments, engine, task, status, queuePos, partial, step, stepDetail, createdAt, pendingPost }
+const nowTick = ref(Date.now());
+const selectedEngine = ref('');
+const draft = ref('');
+const pendingFiles = ref([]);
+const uploading = ref(false);
+const dragDepth = ref(0);
+const draggingFiles = computed(() => dragDepth.value > 0);
+const ttsEnabled = ref(false);
+const recording = ref(false);
+const transcribing = ref(false);
+const sideOpen = ref(false);
+const inspectorOpen = ref(false);
+const atBottom = ref(true);
+const expanded = reactive(new Set());
+const renaming = ref(false);
+const titleDraft = ref('');
+const titleInput = ref(null);
+const stopConfirm = ref('');
+const stoppingId = ref('');
+const clearConfirm = ref(false);
+let stopTimer = null;
+let clearTimer = null;
+
+const logEl = ref(null);
+const inputEl = ref(null);
+const fileInput = ref(null);
+let micRec = null;
+let tempJobSeq = 1;
+let creatingChatPromise = null;
+let pollTimer = null;
+let pollingNow = false;
+
+const STEP_NAMES = { run_command: 'Ejecutando comando', read_file: 'Leyendo archivo', write_file: 'Escribiendo archivo', edit_file: 'Editando archivo', search: 'Buscando', list_dir: 'Revisando carpetas', browser: 'Usando navegador' };
+const clock = (secs) => (secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`);
+const stepLabel = (s) => STEP_NAMES[s] || Object.entries(STEP_NAMES).find(([k]) => String(s).includes(k.split('_')[0]))?.[1] || 'Trabajando';
+
+const availableFamilies = computed(() => groupFamilies((store.models?.agy || []).filter(m => m.available)));
+const defaultEngineLabel = computed(() => {
+  const cur = store.models?.current || 'auto';
+  if (cur === 'auto') return 'Auto (orquestador)';
+  const found = [...(store.models?.agy || []), ...(store.models?.extras || [])].find(m => m.id === cur);
+  return found?.label || cur;
+});
+
+const activeThreadJobs = computed(() =>
+  [...liveJobs.values()]
+    .filter(j => j.chatId === activeId.value && (j.status === 'queued' || j.status === 'running'))
+    .sort((a, b) => a.createdAt - b.createdAt)
+);
+
+function threadCounts(chatId) {
+  let running = 0;
+  let queued = 0;
+  for (const j of liveJobs.values()) {
+    if (j.chatId !== chatId) continue;
+    if (j.status === 'running') running++;
+    else if (j.status === 'queued') queued++;
+  }
+  if (running || queued) return { running, queued };
+  const t = threads.value.find(x => x.id === chatId);
+  return { running: t?.running || 0, queued: t?.queued || 0 };
+}
+
+const displayedMessages = computed(() => {
+  const list = [...persistedMessages.value];
+  for (const j of activeThreadJobs.value) {
+    const u = makeMsg('user', j.shownText || j.text || '', j.status === 'queued' ? 'En cola' : 'Ahora', [], j.attachments || []);
+    u.key = `u-${j.id}`;
+    list.push(u);
+
+    const secs = Math.max(0, Math.round((nowTick.value - (j.startedAt || j.createdAt)) / 1000));
+    const partial = j.partial ? parseOptions(parseQuestions(j.partial).text).text : '';
+    const bot = makeMsg('bot', '', [j.engine || 'Corvy', j.task].filter(Boolean).join(' · '));
+    bot.key = `b-${j.id}`;
+    bot.displayText = partial;
+    bot.streaming = true;
+    bot.jobId = j.id;
+    bot.jobStatus = j.status;
+    if (j.pendingPost) {
+      bot.step = 'Enviando a la cola…';
+    } else if (j.status === 'queued') {
+      bot.step = `${j.queuePos > 0 ? `En cola (#${j.queuePos})` : 'En cola'}… ${clock(secs)}`;
+    } else {
+      bot.step = j.step
+        ? `${stepLabel(j.step)}${j.stepDetail ? `: ${j.stepDetail}` : '…'} · ${clock(secs)}`
+        : `${partial ? 'Escribiendo' : 'Pensando'}… · ${clock(secs)}`;
+    }
+    list.push(bot);
+  }
+  return list;
+});
+
+const threadActions = computed(() => [...new Set(displayedMessages.value.flatMap(m => m.actions || []))].slice(-14).reverse());
+const threadFiles = computed(() => [...new Set(displayedMessages.value.flatMap(m => [...(m.files || []), ...(m.attachPaths || [])]))].slice(-14).reverse());
+
+const baseName = (p) => String(p || '').split(/[\\/]/).pop();
+const downloadHref = (p) => `/api/download?path=${encodeURIComponent(p)}${store.dlToken ? `&dl=${encodeURIComponent(store.dlToken)}` : ''}`;
+
+function parseMessageParts(raw) {
+  const s = String(raw || '');
+  const files = [];
+  const seen = new Set();
+  const add = (p) => { const c = p.trim().replace(/[.,;)]+$/, ''); if (c && !seen.has(c)) { seen.add(c); files.push(c); } };
+  const audios = [];
+  s.replace(/\[AUDIO:\s*([^\]|]+?)\s*(?:\|\s*([^\]]*))?\]/gi, (_, p, q) => { add(p); audios.push({ path: p.trim(), quote: String(q || '').trim() }); return ''; });
+  s.replace(/\[ARCHIVO:\s*([^\]]+)\]/gi, (_, p) => { add(p); return ''; });
+  s.replace(/([A-Za-z]:\\[^\n\r"<>|*]+?\.[A-Za-z0-9]{2,6})/g, (m) => { add(m); return m; });
+  for (const f of files) if (AUDIO_RE.test(f) && !audios.some((a) => a.path === f)) audios.push({ path: f, quote: '' });
+  const displayText = s
+    .replace(/\[AUDIO:[^\]]*\]\s*/gi, '')
+    .replace(/\[ARCHIVO:\s*([^\]]+)\]\s*/gi, (_, p) => (IMG_RE.test(p.trim()) || AUDIO_RE.test(p.trim()) ? '' : `${p.trim()}\n`)).trim();
+  const links = [...new Set(s.replace(/^.*\[OPCION\*?\].*$/gim, '').match(/https?:\/\/[^\s<)]+/g) || [])];
+  return { displayText, files, links, audios };
+}
+
+function makeMsg(role, raw, meta = '', actions = [], attachPaths = []) {
+  const parsed = parseMessageParts(raw);
+  const q = role === 'bot' ? parseQuestions(parsed.displayText) : { text: parsed.displayText, questions: [] };
+  const { text: parsedText, options } = role === 'bot' ? parseOptions(q.text) : { text: q.text, options: [] };
+  // Los adjuntos del usuario se ven como miniatura o archivo: la marca de texto sobra.
+  const text = role === 'user' ? parsedText.replace(/\n?\[Adjuntos: [^\]]*\]\s*$/, '') : parsedText;
+  const questions = q.questions;
+  return {
+    role, raw, displayText: text, files: parsed.files, audios: parsed.audios, links: parsed.links, meta, actions, attachPaths, step: '', streaming: false,
+    questions, answers: questions.map(() => ({ picked: [], other: '' })), answered: false,
+    options: options.map((o) => ({ ...o, opening: false }))
+  };
+}
+
+const IMG_RE = /\.(png|jpe?g|webp|gif)$/i;
+const AUDIO_RE = /\.(ogg|oga|opus|m4a|mp3|wav|aac)$/i;
+const chipFiles = (m) => [...new Set([...(m.files || []), ...(m.attachPaths || []).filter((f) => !IMG_RE.test(f))])].filter((f) => !AUDIO_RE.test(f));
+const imagesOf = (m) => [...new Set([...(m.files || []), ...(m.attachPaths || [])])].filter((f) => IMG_RE.test(f));
+const imageHref = (p) => `${downloadHref(p)}&inline=1`;
+
+// Visor de imágenes: galería con todas las imágenes del chat abierto.
+// Atrás cierra el visor: en la app lo intercepta el BackHandler nativo (mensaje "overlay");
+// en el navegador, una entrada de historial. En la app no se usa pushState porque la APK
+// lo toma como una carga nueva y muestra "Conectando".
+const viewer = reactive({ open: false, list: [], index: 0 });
+const viewerSrc = computed(() => viewer.list[viewer.index] || '');
+const inNativeApp = () => !!window.ReactNativeWebView;
+function openViewer(f) {
+  const list = [...new Set(displayedMessages.value.flatMap(imagesOf))];
+  viewer.list = list.length ? list : [f];
+  viewer.index = Math.max(0, viewer.list.indexOf(f));
+  viewer.open = true;
+  if (inNativeApp()) window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'overlay', open: true }));
+  else history.pushState({ corvyViewer: true }, '');
+}
+function closeViewer(fromHistory = false) {
+  if (!viewer.open) return;
+  viewer.open = false;
+  if (inNativeApp()) window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'overlay', open: false }));
+  else if (!fromHistory && history.state?.corvyViewer) history.back();
+}
+function stepViewer(d) {
+  viewer.index = Math.min(viewer.list.length - 1, Math.max(0, viewer.index + d));
+}
+let touchX = null;
+const onViewerTouchStart = (e) => { touchX = e.touches.length === 1 ? e.touches[0].clientX : null; };
+function onViewerTouchEnd(e) {
+  if (touchX === null) return;
+  const dx = e.changedTouches[0].clientX - touchX;
+  touchX = null;
+  if (Math.abs(dx) > 50) stepViewer(dx < 0 ? 1 : -1);
+}
+const onViewerPop = () => closeViewer(true);
+function onViewerKey(e) {
+  if (!viewer.open) return;
+  if (e.key === 'Escape') closeViewer();
+  else if (e.key === 'ArrowLeft') stepViewer(-1);
+  else if (e.key === 'ArrowRight') stepViewer(1);
+}
+function shareToPhone(p) {
+  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'share_file', url: new URL(downloadHref(p), location.href).href, name: baseName(p) }));
+  toast('Preparando para compartir…');
+}
+async function playOption(o) {
+  o.opening = true;
+  try {
+    await api('/api/ext/exec', 'POST', { action: 'open', params: { url: o.url } });
+    toast(`Reproduciendo «${o.title.slice(0, 40)}»`);
+  } catch (e) { toast(e.message); }
+  finally { o.opening = false; }
+}
+
+const lastIdx = computed(() => displayedMessages.value.length - 1);
+const qLocked = (m, idx) => m.answered || idx !== lastIdx.value || activeThreadJobs.value.length > 0;
+function pickOption(m, idx, qi, label) {
+  if (qLocked(m, idx)) return;
+  const qq = m.questions[qi];
+  const a = m.answers[qi];
+  if (qq.multi) {
+    a.picked = a.picked.includes(label) ? a.picked.filter((x) => x !== label) : [...a.picked, label];
+    return;
+  }
+  a.picked = [label];
+  a.other = '';
+  if (m.questions.length === 1) answerQuestions(m, idx);
+}
+const canAnswer = (m) => m.answers.some((a) => a.picked.length || a.other.trim());
+function answerQuestions(m, idx) {
+  if (qLocked(m, idx) || !canAnswer(m)) return;
+  m.answered = true;
+  draft.value = answersToText(m.questions, m.answers);
+  send();
+}
+
+// Sigue la respuesta solo si estabas abajo: leer más arriba no debe hacerte saltar.
+function onLogScroll() {
+  const el = logEl.value;
+  if (el) atBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+}
+
+function scrollBottom(force = false) {
+  if (!force && !atBottom.value) return;
+  nextTick(() => {
+    if (!logEl.value) return;
+    logEl.value.scrollTop = logEl.value.scrollHeight;
+    atBottom.value = true;
+  });
+}
+
+const msgKey = (m, idx) => m.key || idx;
+const isLong = (m) => m.displayText.length > 700 || m.displayText.split('\n').length > 9;
+function toggleExpanded(key) {
+  if (expanded.has(key)) expanded.delete(key);
+  else expanded.add(key);
+}
+
+function reuseMessage(m) {
+  draft.value = m.displayText;
+  nextTick(() => {
+    autoGrow();
+    inputEl.value?.focus();
+  });
+}
+
+const draftKey = (id) => `corvy_draft_${id || 'nuevo'}`;
+function loadDraft(id) {
+  try { return localStorage.getItem(draftKey(id)) || ''; } catch { return ''; }
+}
+function saveDraft(id, text) {
+  try {
+    if (text.trim()) localStorage.setItem(draftKey(id), text);
+    else localStorage.removeItem(draftKey(id));
+  } catch {}
+}
+
+function autoGrow() {
+  const el = inputEl.value;
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
+}
+
+// En el celular Enter hace un salto de línea: ahí se envía con el botón.
+const touchKeyboard = inApp || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+function onEnterKey(e) {
+  if (e.shiftKey || e.isComposing || touchKeyboard) return;
+  e.preventDefault();
+  send();
+}
+
+watch(draft, (value) => {
+  saveDraft(activeId.value, value);
+  nextTick(autoGrow);
+});
+
+function formatShownText(text, attachments = []) {
+  if (!attachments?.length) return String(text || '');
+  const names = attachments.map(baseName).join(', ');
+  return `${text || ''}${text ? '\n' : ''}[Adjuntos: ${names}]`;
+}
+
+function upsertServerJob(j) {
+  const prev = liveJobs.get(j.id);
+  const partialChanged = prev && j.partial && j.partial !== prev.partial;
+  liveJobs.set(j.id, {
+    ...j,
+    shownText: prev?.shownText || formatShownText(j.text, j.attachments),
+    pendingPost: false
+  });
+  if (partialChanged && j.chatId === activeId.value) scrollBottom();
+}
+
+function turnsToMessages(turns = []) {
+  const loaded = [];
+  for (const t of turns) {
+    const attTxt = t.attachments?.length ? `\n[Adjuntos: ${t.attachments.map(baseName).join(', ')}]` : '';
+    const turn = loaded.length;
+    if (t.q) loaded.push({ ...makeMsg('user', `${t.q}${attTxt}`, (t.t || '').slice(11, 16), [], t.attachments || []), key: `t-${turn}-u` });
+    if (t.a) loaded.push({ ...makeMsg('bot', t.a, [t.engine || 'Corvy', t.task].filter(Boolean).join(' · '), t.actions || []), key: `t-${turn}-b`, seq: t.seq, rating: t.rating || null, noteOpen: false, note: '' });
+  }
+  return loaded;
+}
+
+async function refreshThreads() {
+  const r = await api('/api/chats');
+  threads.value = r.chats || [];
+  return threads.value;
+}
+
+async function loadThread(id) {
+  const d = await api(`/api/chat/thread?id=${encodeURIComponent(id)}`);
+  if (activeId.value !== id) return null;
+  activeTitle.value = d.chat.title || 'Chat';
+  persistedMessages.value = turnsToMessages(d.chat.turns);
+  for (const j of d.jobs || []) upsertServerJob(j);
+  if ((d.jobs || []).length) ensurePolling();
+  return d.chat;
+}
+
+async function selectThread(id) {
+  liveStop?.(true);
+  renaming.value = false;
+  expanded.clear();
+  activeId.value = id || '';
+  draft.value = loadDraft(activeId.value);
+  if (activeId.value) localStorage.setItem('corvy_active_chat', activeId.value);
+  else localStorage.removeItem('corvy_active_chat');
+  sideOpen.value = false;
+  persistedMessages.value = [];
+  if (!activeId.value) { activeTitle.value = 'Nuevo chat'; return; }
+  try {
+    await loadThread(activeId.value);
+    scrollBottom(true);
+  } catch {
+    activeId.value = '';
+    localStorage.removeItem('corvy_active_chat');
+    activeTitle.value = 'Nuevo chat';
+  }
+}
+
+async function newThread(title) {
+  const d = await api('/api/chat/thread', 'POST', { action: 'create', title: typeof title === 'string' && title ? title.slice(0, 60) : 'Nuevo chat' });
+  await refreshThreads();
+  await selectThread(d.chat.id);
+  inputEl.value?.focus();
+  return d.chat.id;
+}
+
+async function ensureTargetChatId() {
+  if (activeId.value) return activeId.value;
+  if (!creatingChatPromise) {
+    creatingChatPromise = api('/api/chat/thread', 'POST', { action: 'create', title: 'Nuevo chat' })
+      .then((d) => {
+        activeId.value = d.chat.id;
+        activeTitle.value = d.chat.title || 'Nuevo chat';
+        localStorage.setItem('corvy_active_chat', activeId.value);
+        refreshThreads().catch(() => {});
+        return d.chat.id;
+      })
+      .finally(() => { creatingChatPromise = null; });
+  }
+  return creatingChatPromise;
+}
+
+async function deleteThread(id) {
+  for (const [k, v] of liveJobs.entries()) if (v.chatId === id) liveJobs.delete(k);
+  const d = await api('/api/chat/thread', 'POST', { action: 'delete', id });
+  saveDraft(id, '');
+  threads.value = d.chats || [];
+  if (activeId.value === id) await selectThread(threads.value[0]?.id || '');
+  toast('Conversación eliminada');
+}
+
+function askClearThread() {
+  clearTimeout(clearTimer);
+  if (clearConfirm.value) {
+    clearConfirm.value = false;
+    clearCurrentThread();
+    return;
+  }
+  clearConfirm.value = true;
+  clearTimer = setTimeout(() => { clearConfirm.value = false; }, 4000);
+}
+
+async function clearCurrentThread() {
+  if (!activeId.value) return;
+  for (const [k, v] of liveJobs.entries()) if (v.chatId === activeId.value && v.status !== 'running') liveJobs.delete(k);
+  await api('/api/chat/thread', 'POST', { action: 'clear', id: activeId.value });
+  persistedMessages.value = [];
+  refreshThreads().catch(() => {});
+  toast('Historial del hilo vaciado');
+}
+
+async function renameThread() {
+  if (!activeId.value) return;
+  titleDraft.value = activeTitle.value;
+  renaming.value = true;
+  await nextTick();
+  titleInput.value?.select();
+}
+
+async function saveTitle() {
+  if (!renaming.value) return;
+  renaming.value = false;
+  const title = titleDraft.value.trim();
+  if (!title || title === activeTitle.value || !activeId.value) return;
+  try {
+    const d = await api('/api/chat/thread', 'POST', { action: 'rename', id: activeId.value, title });
+    activeTitle.value = d.chat.title;
+    refreshThreads().catch(() => {});
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function uploadFiles(rawFiles) {
+  const files = Array.from(rawFiles || []).filter(Boolean);
+  if (!files.length) return;
+  uploading.value = true;
+  toast(`Subiendo ${files.length === 1 ? (files[0].name || 'archivo') : `${files.length} archivos`}...`);
+  try {
+    for (const file of files) {
+      try {
+        const fallbackExt = (file.type && file.type.split('/')[1]?.split('+')[0]) || 'bin';
+        const rawName = file.name && file.name !== 'image.png'
+          ? file.name
+          : `pegado-${Date.now().toString().slice(-6)}.${file.type === 'image/png' ? 'png' : fallbackExt}`;
+        const r = await fetch(`/api/upload?name=${encodeURIComponent(rawName)}`, { method: 'POST', credentials: 'same-origin', body: file });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.message || `HTTP ${r.status}`);
+        pendingFiles.value.push({ name: d.name, path: d.path });
+      } catch (err) { toast(`Error: ${err.message}`); }
+    }
+  } finally {
+    uploading.value = false;
+  }
+}
+
+async function onFilesSelected(e) {
+  await uploadFiles(e.target.files);
+  e.target.value = '';
+}
+
+function extractClipboardFiles(clipboardData) {
+  if (!clipboardData) return [];
+  const fromItems = Array.from(clipboardData.items || [])
+    .filter((item) => item.kind === 'file')
+    .map((item) => item.getAsFile())
+    .filter(Boolean);
+  if (fromItems.length) return fromItems;
+  return Array.from(clipboardData.files || []);
+}
+
+function onPaste(e) {
+  const files = extractClipboardFiles(e.clipboardData);
+  if (!files.length) return;
+  e.preventDefault();
+  uploadFiles(files);
+}
+
+function hasDragFiles(e) {
+  return Array.from(e.dataTransfer?.types || []).includes('Files');
+}
+function onDragEnter(e) {
+  if (!hasDragFiles(e)) return;
+  dragDepth.value++;
+}
+function onDragOver(e) {
+  if (!hasDragFiles(e)) return;
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+}
+function onDragLeave(e) {
+  if (!hasDragFiles(e)) return;
+  dragDepth.value = Math.max(0, dragDepth.value - 1);
+}
+function onDrop(e) {
+  dragDepth.value = 0;
+  const files = Array.from(e.dataTransfer?.files || []);
+  if (files.length) uploadFiles(files);
+}
+
+function handleFinishedJob(j) {
+  liveJobs.delete(j.id);
+  refreshThreads().catch(() => {});
+  const isCurrent = j.chatId === activeId.value;
+  if (isCurrent) {
+    loadThread(j.chatId).then(() => scrollBottom()).catch(() => {});
+    if (j.chatTitle) activeTitle.value = j.chatTitle;
+  }
+  if (j.status === 'cancelled') {
+    toast('Tarea cancelada de la cola');
+    return;
+  }
+  const msg = makeMsg('bot', j.message);
+  const spoken = msg.questions.length ? `${msg.displayText}\n${msg.questions.map((x) => x.q).join('\n')}` : msg.displayText;
+  if (!isCurrent) toast(`Corvy respondió en «${j.chatTitle || 'otro chat'}»`);
+  if (document.hidden) showOsNotification(msg.questions.length ? 'Corvy tiene preguntas' : `Corvy · ${j.chatTitle || 'Chat'}`, spoken, j.id);
+  if (isCurrent && ttsEnabled.value && 'speechSynthesis' in window) {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(spoken.slice(0, 420));
+    u.lang = 'es-CL';
+    speechSynthesis.speak(u);
+  }
+}
+
+async function pollJobsOnce() {
+  if (pollingNow) return;
+  pollingNow = true;
+  nowTick.value = Date.now();
+  try {
+    const trackedIds = [...liveJobs.values()].filter(j => !j.pendingPost).map(j => j.id);
+    const qs = trackedIds.length ? `?ids=${encodeURIComponent(trackedIds.join(','))}` : '';
+    const r = await api(`/api/chat/jobs${qs}`);
+    const returnedIds = new Set();
+    for (const j of r.jobs || []) {
+      returnedIds.add(j.id);
+      if (j.status === 'queued' || j.status === 'running') upsertServerJob(j);
+      else if (liveJobs.has(j.id)) handleFinishedJob(j);
+    }
+    for (const id of trackedIds) {
+      if (!returnedIds.has(id)) {
+        const gone = liveJobs.get(id);
+        liveJobs.delete(id);
+        if (gone?.chatId === activeId.value) loadThread(activeId.value).catch(() => {});
+      }
+    }
+  } catch {
+  } finally {
+    pollingNow = false;
+    scheduleNextPoll();
+  }
+}
+
+function scheduleNextPoll() {
+  clearTimeout(pollTimer);
+  pollTimer = null;
+  if (!liveJobs.size) return;
+  let oldest = Date.now();
+  for (const j of liveJobs.values()) if (j.createdAt < oldest) oldest = j.createdAt;
+  const delay = Date.now() - oldest < 60000 ? 480 : 1400;
+  pollTimer = setTimeout(pollJobsOnce, delay);
+}
+
+function ensurePolling(immediate = false) {
+  if (immediate) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+    pollJobsOnce();
+  } else if (!pollTimer && liveJobs.size) {
+    scheduleNextPoll();
+  }
+}
+
+async function cancelJob(id) {
+  try {
+    await api('/api/chat/job/cancel', 'POST', { id });
+    liveJobs.delete(id);
+    refreshThreads().catch(() => {});
+    toast('Tarea cancelada de la cola');
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function stopJob(id) {
+  clearTimeout(stopTimer);
+  if (stopConfirm.value !== id) {
+    stopConfirm.value = id;
+    stopTimer = setTimeout(() => { stopConfirm.value = ''; }, 4000);
+    return;
+  }
+  stopConfirm.value = '';
+  stoppingId.value = id;
+  try {
+    const r = await api('/api/activity/stop', 'POST', { id });
+    toast(r.message);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    stoppingId.value = '';
+  }
+}
+
+function sendQuick(txt) { draft.value = txt; send(); }
+
+async function send() {
+  liveStop?.(true);
+  const val = draft.value.trim();
+  const attachments = pendingFiles.value.map(f => f.path);
+  if (!val && !attachments.length) return;
+  const shown = formatShownText(val, attachments);
+  const engineChoice = selectedEngine.value || undefined;
+  draft.value = '';
+  saveDraft(activeId.value, '');
+  if (inputEl.value) inputEl.value.style.height = 'auto';
+  pendingFiles.value = [];
+
+  const tempId = `tmp-${tempJobSeq++}`;
+  try {
+    const targetChatId = await ensureTargetChatId();
+    liveJobs.set(tempId, {
+      id: tempId,
+      chatId: targetChatId,
+      chatTitle: targetChatId === activeId.value ? activeTitle.value : 'Chat',
+      text: val || 'Archivos adjuntos',
+      shownText: shown,
+      attachments,
+      engine: engineChoice || 'Auto',
+      task: '',
+      status: 'queued',
+      queuePos: 0,
+      partial: '',
+      step: '',
+      createdAt: Date.now(),
+      pendingPost: true
+    });
+    if (targetChatId === activeId.value) scrollBottom(true);
+
+    const start = await api('/api/chat/send', 'POST', { value: val, engine: engineChoice, attachments, chatId: targetChatId });
+    liveJobs.delete(tempId);
+    if (start.chatTitle && start.chatId === activeId.value) activeTitle.value = start.chatTitle;
+    liveJobs.set(start.jobId, {
+      id: start.jobId,
+      chatId: start.chatId,
+      chatTitle: start.chatTitle || activeTitle.value,
+      text: val || 'Archivos adjuntos',
+      shownText: shown,
+      attachments,
+      engine: start.engine || 'Corvy',
+      task: start.task || '',
+      status: 'queued',
+      queuePos: 0,
+      partial: '',
+      step: '',
+      createdAt: Date.now(),
+      pendingPost: false
+    });
+    refreshThreads().catch(() => {});
+    ensurePolling(true);
+  } catch (err) {
+    liveJobs.delete(tempId);
+    toast(`Error: ${err.message}`);
+  }
+}
+
+async function copyText(txt) { toast(await copyToClipboard(txt) ? 'Respuesta copiada' : 'No pude copiar'); }
+async function rate(m, rating, note = '') {
+  try {
+    const r = await api('/api/chat/thread', 'POST', { action: 'rate', id: activeId.value, seq: m.seq, rating, note: note.trim() });
+    m.rating = r.rating;
+    m.noteOpen = rating === 'down' && !note.trim();
+    if (note.trim() || rating !== 'down') toast(r.message);
+  } catch (e) { toast(e.message); }
+}
+function toggleTts() { ttsEnabled.value = !ttsEnabled.value; toast(ttsEnabled.value ? 'Lectura en voz activada' : 'Lectura en voz desactivada'); }
+
+let micStream = null;
+let micStarting = false;
+let liveStop = null;
+let liveUnavailable = false;
+let vocab = [];
+
+// Texto en vivo mientras hablas. El reconocedor se apaga solo en los silencios: se relanza hasta que toques terminar.
+function startLive(SR) {
+  api('/api/vocabulario').then((d) => { vocab = d.entries || []; }).catch(() => {}); // se relee cada vez: toma lo que Corvy aprendió
+  const base = draft.value.trim();
+  const cumulative = /Android/i.test(navigator.userAgent);
+  let committed = '';
+  let current = '';
+  let rec = null;
+  let running = false;
+  let stopped = false;
+  let finished = false;
+  let fatal = '';
+  let quickEnds = 0;
+  let startedAt = 0;
+  let restartTimer = null;
+  // Se corrige solo lo que se muestra: committed/current quedan como los entrega el reconocedor para unir bien los tramos.
+  const show = () => { draft.value = joinText(base, fixTerms(joinText(committed, current), vocab)); };
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(restartTimer);
+    liveStop = null;
+    recording.value = false;
+    autoGrow();
+  };
+  const begin = () => {
+    rec = new SR();
+    rec.lang = 'es-CL';
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.onresult = (ev) => {
+      if (finished) return;
+      quickEnds = 0;
+      current = mergeResults(Array.from(ev.results, (r) => r[0].transcript), cumulative);
+      show();
+    };
+    rec.onerror = (ev) => { if (FATAL_SPEECH.has(ev?.error)) fatal = ev.error; };
+    rec.onend = () => {
+      running = false;
+      committed = joinText(committed, current);
+      current = '';
+      show();
+      if (stopped) { finish(); inputEl.value?.focus(); return; }
+      quickEnds = Date.now() - startedAt < 1000 ? quickEnds + 1 : 0;
+      if (fatal || quickEnds >= 5) {
+        const heardNothing = !committed;
+        finish();
+        if (heardNothing) { liveUnavailable = true; toggleRecorded(); }
+        else toast('El dictado en vivo se detuvo; tu texto quedó guardado');
+        return;
+      }
+      restartTimer = setTimeout(begin, 150);
+    };
+    startedAt = Date.now();
+    running = true;
+    try {
+      rec.start();
+    } catch {
+      running = false;
+      finish();
+      liveUnavailable = true;
+      toggleRecorded();
+    }
+  };
+  liveStop = (discard = false) => {
+    stopped = true;
+    clearTimeout(restartTimer);
+    if (discard) {
+      if (rec) { rec.onresult = rec.onerror = rec.onend = null; try { rec.abort(); } catch {} }
+      finish();
+    } else if (running) {
+      try { rec.stop(); } catch { finish(); }
+      setTimeout(finish, 1500); // Algunos WebView no avisan el final tras detener.
+    } else {
+      finish();
+    }
+  };
+  recording.value = true;
+  begin();
+}
+
+function clearDraft() {
+  liveStop?.(true);
+  draft.value = '';
+  inputEl.value?.focus();
+}
+
+// Tocar para empezar y tocar para terminar: las pausas para pensar nunca cortan el dictado.
+async function toggleMic() {
+  if (liveStop) { liveStop(); return; }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR && !liveUnavailable && !recording.value && !transcribing.value && !micStarting) { startLive(SR); return; }
+  await toggleRecorded();
+}
+
+// Respaldo si este navegador no tiene reconocimiento en vivo: graba y transcribe al terminar.
+async function toggleRecorded() {
+  if (transcribing.value || micStarting) return;
+  if (micRec) {
+    try { micRec.stop(); } catch {}
+    return;
+  }
+  if (inApp) {
+    if (recording.value) {
+      recording.value = false;
+      transcribing.value = true;
+      nativeSend({ type: 'dictate_stop' });
+    } else {
+      store.dictatingToChat = true;
+      recording.value = true;
+      nativeSend({ type: 'dictate_start' });
+    }
+    return;
+  }
+  if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
+    try {
+      // El micrófono tarda en abrir: un doble toque no debe iniciar dos grabaciones.
+      micStarting = true;
+      recording.value = true;
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (e) {
+        recording.value = false;
+        throw e;
+      } finally {
+        micStarting = false;
+      }
+      const chunks = [];
+      const rec = new MediaRecorder(micStream);
+      micRec = rec;
+      recording.value = true;
+      rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+      rec.onstop = async () => {
+        micStream?.getTracks().forEach((t) => t.stop());
+        micStream = null;
+        micRec = null;
+        recording.value = false;
+        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+        if (blob.size < 400) return;
+        transcribing.value = true;
+        try {
+          const r = await api('/api/voice-note?mode=dictate&name=dictado.webm', 'POST', blob);
+          if (r.text) {
+            draft.value = draft.value.trim() ? `${draft.value.trim()} ${r.text}` : r.text;
+            await nextTick();
+            autoGrow();
+            inputEl.value?.focus();
+          } else {
+            toast(r.message || 'No escuché voz clara');
+          }
+        } catch (e) {
+          toast(`Error al transcribir: ${e.message}`);
+        } finally {
+          transcribing.value = false;
+        }
+      };
+      rec.start();
+      return;
+    } catch {}
+  }
+  toast('Dictado no disponible en este navegador');
+}
+
+let ready = false;
+async function consumePrefill() {
+  const p = store.chatPrefill;
+  if (!p || !ready) return;
+  store.chatPrefill = '';
+  const opts = typeof p === 'string' ? { text: p, send: true } : p;
+  if (opts.newThread) await newThread(opts.title);
+  draft.value = opts.append && draft.value.trim() ? `${draft.value.trim()} ${opts.text || ''}` : (opts.text || '');
+  for (const f of opts.files || []) if (f?.path) pendingFiles.value.push({ path: f.path, name: f.name || baseName(f.path) });
+  await nextTick();
+  if (opts.send !== false) send();
+  else { autoGrow(); inputEl.value?.focus(); }
+}
+watch(() => store.chatPrefill, consumePrefill);
+// La APK avisa al terminar de transcribir o si falló la grabación.
+watch(() => store.dictatingToChat, (active) => {
+  if (!active) { recording.value = false; transcribing.value = false; }
+});
+watch(() => store.status?.activeTasks?.length, (n) => {
+  if (n > 0 && !liveJobs.size) pollJobsOnce();
+});
+// La barra de actividad pide abrir un hilo; si el chat aún no carga, lo toma onMounted.
+watch(() => store.chatOpenId, (id) => {
+  if (!id || !ready) return;
+  store.chatOpenId = '';
+  selectThread(id);
+});
+// Las tareas en curso también se ven desde otras pestañas: el chat se entera aunque no las haya creado él.
+watch(() => store.activity?.running, (n) => {
+  if (n > 0 && !liveJobs.size) pollJobsOnce();
+});
+
+const closeDrawers = (e) => {
+  if (e.key === 'Escape') { sideOpen.value = false; inspectorOpen.value = false; }
+};
+
+onMounted(async () => {
+  window.addEventListener('keydown', closeDrawers);
+  window.addEventListener('keydown', onViewerKey);
+  window.addEventListener('popstate', onViewerPop);
+  // La APK llama a esto con el botón atrás mientras el visor está abierto.
+  window.corvyBack = () => { closeViewer(); };
+  const list = await refreshThreads().catch(() => []);
+  const wanted = store.chatOpenId;
+  store.chatOpenId = '';
+  const preferred = wanted || activeId.value;
+  const target = list.some(c => c.id === preferred) ? preferred : (list[0]?.id || '');
+  await selectThread(target);
+  await pollJobsOnce();
+  ready = true;
+  consumePrefill();
+});
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', closeDrawers);
+  window.removeEventListener('keydown', onViewerKey);
+  window.removeEventListener('popstate', onViewerPop);
+  closeViewer();
+  clearTimeout(stopTimer);
+  clearTimeout(clearTimer);
+  liveStop?.(true);
+  clearTimeout(pollTimer);
+  pollTimer = null;
+});
+</script>
