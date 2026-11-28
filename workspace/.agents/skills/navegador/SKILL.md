@@ -29,7 +29,7 @@ description: Controlar el navegador del usuario (pestañas, leer WhatsApp Web / 
      - `scroll down 600 [tabId]` / `scroll up 600 [tabId]`
      - `select c4 "valor"` / `key Enter c5`
      - `download c9 [tabId]` (o `download https://...`)
-     - `open https://... [--wait]` -> abre URL al frente en la ventana normal (`--wait` solo si luego harás `snapshot`).
+     - `open https://... [--nowait]` -> abre URL al frente en la ventana normal y espera a que cargue (`--nowait` solo si no vas a leerla). `click`, `type` y `key` esperan solos a que la página reaccione: nunca agregues `Start-Sleep` entre comandos del navegador.
      - `play [tabId]` -> trae la pestaña al frente y reproduce el video (`<video>` / YouTube).
      - `video [tabId] [--frames]` -> extrae título, duración y transcripción (0 tokens de visión). Si no hay subtítulos o necesitas ver escenas, genera `HOJA_FRAMES` (1 sola imagen grilla) para revisarla con `view_file`.
      - `images ["búsqueda" | tabId]` -> busca imágenes (o toma las de la pestaña actual) y arma 1 sola `HOJA_IMAGENES` numerada (`#0`, `#1`...). Ábrela con `view_file`, evalúa con criterio cuáles sirven y por qué, y luego descarga SOLO las elegidas con `save-image 0,2 [prefijo]`.

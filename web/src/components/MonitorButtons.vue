@@ -7,16 +7,22 @@
     :disabled="!!busy"
     :aria-pressed="m.on === false"
     @click="toggle(m)"
-  >{{ busy === m.id ? 'Cambiando…' : `${m.on === false ? 'Encender' : 'Apagar'} monitor ${m.id}` }}</button>
+  >
+    <component :is="m.on === false ? Monitor : MonitorOff" v-if="icon" class="size-5" aria-hidden="true" />
+    <span>{{ busy === m.id ? 'Cambiando…' : `${m.on === false ? 'Encender' : 'Apagar'} monitor ${m.id}` }}</span>
+  </button>
 </template>
 
 <script setup>
 import { onActivated, onMounted, ref } from 'vue';
+import { Monitor, MonitorOff } from 'lucide-vue-next';
 import { api, toast } from '@/store';
 
-defineProps({ btn: { type: String, default: '' } });
+// icon: baldosa con ícono (Control); sin icon, botón de texto (Inicio).
+defineProps({ btn: { type: String, default: '' }, icon: { type: Boolean, default: false } });
 
-const monitors = ref([{ id: 1, on: true }, { id: 2, on: true }]);
+// Solo los monitores que el PC informa (/api/monitors): nada se asume antes de saberlo.
+const monitors = ref([]);
 const busy = ref(0);
 
 async function refresh() {

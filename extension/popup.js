@@ -9,7 +9,7 @@ const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); 
 
 function setStatus(ok) {
   $('dot').classList.toggle('on', !!ok);
-  $('statusText').textContent = ok ? 'Conectado a corvyOS' : 'Sin conexión con corvyOS';
+  $('statusText').textContent = ok ? 'Contigo' : 'Sin conexión';
 }
 
 function setFav(img, url) {
@@ -55,7 +55,7 @@ async function renderList() {
     if (t.id === s?.lastWorkTab) {
       const live = document.createElement('span');
       live.className = 'live';
-      live.innerHTML = '<span class="dot on"></span>Última';
+      live.innerHTML = '<span class="dot on"></span>Ahora';
       b.appendChild(live);
     }
     b.addEventListener('click', async () => {
@@ -86,13 +86,13 @@ async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab) {
     $('tabTitle').textContent = tab.title || 'Sin título';
-    $('tabHost').textContent = hostOf(tab.url);
+    $('tabHost').textContent = hostOf(tab.url) || 'Sin dirección';
     setFav($('tabFav'), tab.favIconUrl);
   }
   renderList();
 
   $('btnSide').addEventListener('click', () => openSide());
-  $('btnAnalyze').addEventListener('click', () => openSide('Analiza la pestaña actual y resúmeme lo importante.'));
+  $('btnAnalyze').addEventListener('click', () => openSide('Lee esta pestaña y quédate con lo esencial: 3 puntos clave y una frase final.'));
   $('btnPanel').addEventListener('click', () => {
     chrome.tabs.create({ url: ($('serverUrl').value || DEFAULT_CFG.serverUrl).trim().replace(/\/+$/, '') });
   });

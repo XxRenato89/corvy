@@ -6,59 +6,140 @@
 
     <!-- Sidebar escritorio (.sidebar de v1.html) -->
     <aside
-      class="hidden md:flex shrink-0 flex-col justify-between py-5 px-3 bg-sidebar border-r border-border/70 transition-[width] duration-150"
-      :class="sidebarCollapsed ? 'w-17' : 'w-59'"
+      class="hidden md:flex shrink-0 min-h-0 flex-col pt-8 overflow-y-auto overflow-x-hidden bg-sidebar border-r border-border transition-[width] duration-150"
+      :class="sidebarCollapsed ? 'w-18 px-2.5' : 'w-[272px] px-5'"
       aria-label="Navegación principal"
     >
-      <div class="flex flex-col gap-2">
-        <div
-          class="flex items-center gap-2.5 pb-4 mb-2"
-          :class="sidebarCollapsed ? 'justify-center px-0 flex-col' : 'justify-between px-1.5'"
+      <!-- Marca: logo + "corvy." como en el diseño; la flecha contrae el menú -->
+      <div class="flex items-center gap-2 mb-7" :class="sidebarCollapsed ? 'flex-col' : 'pl-2'">
+        <button type="button" class="flex items-center gap-2 bg-transparent border-0 p-0 text-foreground cursor-pointer" aria-label="corvy, ir al inicio" @click="store.tab = 'inicio'">
+          <img :src="LOGO" alt="" class="w-9 h-9 shrink-0 rounded-lg" width="36" height="36">
+          <span v-if="!sidebarCollapsed" class="text-[34px] leading-none font-bold tracking-[-0.065em]">corvy<span class="text-serif">.</span></span>
+        </button>
+        <button
+          type="button"
+          class="w-8 h-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer transition-colors"
+          :class="sidebarCollapsed ? '' : 'ml-auto'"
+          @click="sidebarCollapsed = !sidebarCollapsed"
+          aria-label="Contraer o expandir menú"
+          :title="sidebarCollapsed ? 'Expandir menú' : 'Contraer menú'"
         >
-          <img :src="LOGO" alt="" class="w-8 h-8 shrink-0 rounded-sm" width="32" height="32">
-          <PcSwitcher v-if="!sidebarCollapsed" class="flex-1 min-w-0" />
-          <button
-            type="button"
-            class="w-8 h-8 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer transition-colors"
-            @click="sidebarCollapsed = !sidebarCollapsed"
-            aria-label="Contraer o expandir menú"
-            title="Contraer menú"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" :class="sidebarCollapsed ? 'rotate-180' : ''">
-              <path d="M15 18l-6-6 6-6" />
-            </svg>
-          </button>
-        </div>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" :class="sidebarCollapsed ? 'rotate-180' : ''">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+      </div>
 
+      <PcSwitcher v-if="!sidebarCollapsed" card class="mb-5" />
+
+      <button
+        type="button"
+        class="flex items-center gap-2.5 min-h-12 px-4 mb-6 rounded-lg bg-primary text-primary-foreground text-[13.5px] font-semibold shadow-sm hover:brightness-110 cursor-pointer transition"
+        :class="sidebarCollapsed ? 'justify-center px-0' : ''"
+        title="Nuevo chat"
+        @click="newChat"
+      >
+        <Plus class="w-4.5 h-4.5 shrink-0" aria-hidden="true" />
+        <span v-if="!sidebarCollapsed">Nuevo chat</span>
+      </button>
+
+      <nav class="flex flex-col gap-1" aria-label="Secciones">
         <button
           v-for="t in shownDesktopTabs"
           :key="t.id"
           type="button"
-          class="group flex items-center gap-3 w-full min-h-10 px-3 rounded-sm text-sm text-left whitespace-nowrap cursor-pointer transition-colors"
+          class="group flex items-center gap-3 w-full min-h-11 px-3 rounded-lg text-[13.5px] text-left whitespace-nowrap cursor-pointer transition-colors"
           :class="[
             sidebarCollapsed ? 'justify-center px-0' : '',
             store.tab === t.id
               ? 'bg-soft text-foreground font-semibold'
-              : 'text-subtle font-medium hover:bg-surface hover:text-foreground'
+              : 'text-subtle font-normal hover:bg-muted hover:text-foreground'
           ]"
           @click="store.tab = t.id"
           :title="sidebarCollapsed ? t.label : undefined"
+          :aria-current="store.tab === t.id ? 'page' : undefined"
         >
-          <component :is="t.icon" class="w-4.5 h-4.5 shrink-0" :class="store.tab === t.id ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'" aria-hidden="true" />
+          <component :is="t.icon" class="w-4.5 h-4.5 shrink-0" :class="store.tab === t.id ? 'text-foreground' : 'text-muted-foreground group-hover:text-foreground'" :stroke-width="1.6" aria-hidden="true" />
           <span v-if="!sidebarCollapsed">{{ t.label }}</span>
+          <span v-if="!sidebarCollapsed && store.tab === t.id" class="ml-auto w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true"></span>
+        </button>
+      </nav>
+
+      <!-- Conversaciones recientes: las últimas 5; la lupa abre todas en el chat -->
+      <div v-if="!sidebarCollapsed && recentChats.length" class="mt-8 shrink-0 flex flex-col">
+        <div class="flex items-center justify-between pl-3 pr-1 mb-2 text-[10px] font-medium tracking-[0.14em] uppercase text-muted-foreground">
+          Conversaciones recientes
+          <button type="button" class="w-7 h-7 grid place-items-center rounded-md bg-transparent border-0 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer" title="Buscar conversaciones" aria-label="Buscar conversaciones" @click="searchChats">
+            <Search class="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+        <button
+          v-for="c in recentChats"
+          :key="c.id"
+          type="button"
+          class="flex items-center gap-2.5 w-full min-h-9 px-3 rounded-md text-[12.5px] text-left cursor-pointer transition-colors"
+          :class="store.tab === 'chat' && openChatId === c.id ? 'bg-soft text-foreground' : 'text-subtle hover:bg-muted hover:text-foreground'"
+          @click="openChat(c.id)"
+        >
+          <span class="w-1.5 h-px shrink-0 bg-current opacity-60" aria-hidden="true"></span>
+          <span class="truncate">{{ c.title || 'Sin título' }}</span>
+          <span v-if="c.running" class="ml-auto w-1.5 h-1.5 shrink-0 rounded-full bg-ok animate-pulse" title="Trabajando" aria-label="Trabajando"></span>
         </button>
       </div>
 
-      <div class="py-2.5 px-3 rounded-sm bg-surface/60 text-xs text-muted-foreground" :class="sidebarCollapsed ? 'px-0 flex justify-center' : ''">
-        <div class="flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full shrink-0" :class="extConnected === null ? 'bg-muted-foreground' : extConnected ? 'bg-ok shadow-[0_0_8px] shadow-ok/70' : 'bg-bad'" :title="extLabel" aria-hidden="true"></span>
-          <span v-if="!sidebarCollapsed" class="truncate">{{ extLabel }}</span>
+      <div class="mt-auto pt-5">
+        <!-- Tarjeta del diseño (allí era el plan Pro): aquí lleva a tus modelos y cuotas reales -->
+        <div v-if="!sidebarCollapsed" class="p-3.5 rounded-lg border border-border bg-soft">
+          <div class="flex items-center gap-2 text-[12.5px] font-semibold text-foreground">
+            <Sparkles class="w-4 h-4 text-primary" aria-hidden="true" /> Tus modelos de IA
+          </div>
+          <p class="m-0 mt-1 mb-3 text-[11.5px] text-muted-foreground">Cuotas y uso, al día.</p>
+          <button type="button" class="flex items-center justify-between w-full min-h-9 px-3 rounded-md border border-border bg-surface text-[12px] font-medium text-foreground hover:border-border-strong cursor-pointer" @click="store.tab = 'cuota'">
+            Ver uso de IA <ArrowUpRight class="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <!-- Perfil: quién usa Corvy y el estado de la extensión -->
+        <div class="relative">
+          <button
+            type="button"
+            class="flex items-center gap-2.5 w-full mt-4 py-4 border-0 border-t border-border bg-transparent text-left cursor-pointer"
+            :class="sidebarCollapsed ? 'justify-center' : ''"
+            title="Sobre ti"
+            @click="store.tab = 'perfil'"
+          >
+            <span class="relative shrink-0 grid place-items-center w-9 h-9 rounded-full bg-tertiary text-tertiary-foreground text-[11px] font-semibold ring-[3px] ring-sidebar">
+              {{ initials }}
+              <span class="absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full border-2 border-sidebar" :class="extConnected === null ? 'bg-muted-foreground' : extConnected ? 'bg-ok' : 'bg-bad'" :title="extLabel" aria-hidden="true"></span>
+            </span>
+            <span v-if="!sidebarCollapsed" class="min-w-0 flex flex-col">
+              <span class="text-[13px] font-semibold text-foreground truncate">{{ setupOwner || 'Tu espacio' }}</span>
+              <span class="text-[11px] text-muted-foreground truncate">{{ extLabel }}</span>
+            </span>
+            <span v-if="!sidebarCollapsed" class="ml-auto text-muted-foreground tracking-widest" aria-hidden="true">···</span>
+          </button>
         </div>
       </div>
     </aside>
 
     <!-- Contenido principal (.web-main en escritorio, .phone-body en móvil) -->
     <div class="flex-1 min-w-0 min-h-0 flex flex-col">
+      <!-- Barra superior del diseño: dónde estás, si todo está en línea y ayuda -->
+      <header class="hidden md:flex shrink-0 h-[76px] items-center justify-between gap-4 px-10 border-b border-border">
+        <div class="flex items-center gap-3 min-w-0 text-[13px]">
+          <span class="text-muted-foreground">Tu espacio</span>
+          <span class="text-border-strong" aria-hidden="true">/</span>
+          <span class="text-foreground truncate">{{ currentLabel }}</span>
+        </div>
+        <div class="flex items-center gap-4">
+          <span class="inline-flex items-center gap-2 text-xs text-muted-foreground">
+            <span class="w-1.5 h-1.5 rounded-full" :class="extConnected === false ? 'bg-bad' : 'bg-ok'" :style="{ boxShadow: '0 0 0 3px var(--color-accent-soft)' }" aria-hidden="true"></span>
+            {{ extConnected === false ? 'Extensión desconectada' : 'Todo en sintonía' }}
+          </span>
+          <span class="w-px h-5 bg-border" aria-hidden="true"></span>
+          <button type="button" class="w-8 h-8 grid place-items-center rounded-full border border-border-strong bg-transparent text-muted-foreground text-sm hover:text-foreground cursor-pointer" title="Buscar acciones y atajos (Ctrl+K)" aria-label="Ayuda y atajos" @click="store.cmdkOpen = true">?</button>
+        </div>
+      </header>
       <ActivityBar />
       <main
         class="flex-1 min-w-0 min-h-0 flex flex-col"
@@ -88,7 +169,7 @@
       </button>
     </nav>
 
-    <SetupWizard v-if="setupNeeded" :owner-name="setupOwner" @done="onSetupDone" />
+    <SetupWizard v-if="setupNeeded" :owner-name="setupPreview ? '' : setupOwner" :preview="setupPreview" @done="onSetupDone" />
     <ModalsOverlay />
 
     <div
@@ -102,7 +183,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { Activity, Calendar, Folder, LayoutGrid, MessageSquare, MoreHorizontal, Settings, Terminal, UserRound } from 'lucide-vue-next';
+import { Activity, ArrowUpRight, Calendar, Folder, LayoutGrid, MessageSquare, MoreHorizontal, Plus, Search, Settings, Sparkles, Terminal, UserRound, Wrench } from 'lucide-vue-next';
 import { api, initRealtime, loadModels, loadStatus, store, toast } from '@/store';
 import AuthGate from '@/components/AuthGate.vue';
 import TopBar from '@/components/TopBar.vue';
@@ -118,6 +199,7 @@ import HubView from '@/components/HubView.vue';
 import ModalsOverlay from '@/components/ModalsOverlay.vue';
 import SetupWizard from '@/components/SetupWizard.vue';
 import PerfilView from '@/components/PerfilView.vue';
+import ToolsView from '@/components/ToolsView.vue';
 // Lo sirve el servidor de Corvy (carpeta assets/), no Vite.
 const LOGO = '/assets/corvy.jpg';
 
@@ -125,6 +207,7 @@ const sidebarCollapsed = ref(false);
 // Asistente de primera vez (config.setupDone en el servidor).
 const setupNeeded = ref(false);
 const setupOwner = ref('');
+const setupPreview = ref(false); // ?setup=nuevo: asistente de prueba, vacío y sin guardar
 function onSetupDone() { setupNeeded.value = false; loadStatus(); loadModels(true); }
 const extConnected = ref(null);
 const extLabel = computed(() => (extConnected.value === null ? 'Revisando extensión…' : extConnected.value ? 'Extensión conectada' : 'Extensión desconectada'));
@@ -142,7 +225,8 @@ const desktopTabs = [
   { id: 'chat', label: 'Chat', icon: MessageSquare },
   { id: 'control', label: 'Control', icon: Settings },
   { id: 'agenda', label: 'Agenda', icon: Calendar },
-  { id: 'hub', label: 'Hub', icon: Folder },
+  { id: 'hub', label: 'Mis archivos', icon: Folder },
+  { id: 'herramientas', label: 'Herramientas', icon: Wrench },
   { id: 'cuota', label: 'Uso de IA', icon: Activity },
   { id: 'consola', label: 'Consola', icon: Terminal },
   { id: 'perfil', label: 'Sobre ti', icon: UserRound }
@@ -170,7 +254,32 @@ watch(userUi, (ui) => {
   if (hidden.value.has(store.tab)) store.tab = 'chat';
 }, { immediate: true });
 
-const isMobileTabActive = (id) => store.tab === id || (id === 'hub' && ['hub', 'cuota', 'consola', 'perfil'].includes(store.tab));
+const currentLabel = computed(() => desktopTabs.find((t) => t.id === store.tab)?.label || 'Inicio');
+const initials = computed(() => (setupOwner.value || 'Tú').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join(''));
+
+// Conversaciones recientes del menú lateral (las mismas del chat). Se refrescan al cambiar de sección y cada 30 s.
+const recentChats = ref([]);
+const openChatId = ref('');
+async function loadRecentChats() {
+  if (document.hidden || store.authRequired) return;
+  try { recentChats.value = ((await api('/api/chats')).chats || []).slice(0, 5); } catch {}
+}
+function openChat(id) {
+  openChatId.value = id;
+  store.chatOpenId = String(id);
+  store.tab = 'chat';
+}
+function newChat() {
+  openChatId.value = '';
+  store.chatPrefill = { text: '', newThread: true, send: false };
+  store.tab = 'chat';
+  setTimeout(loadRecentChats, 800);
+}
+watch(() => store.tab, loadRecentChats);
+function searchChats() { store.chatDrawer = true; store.tab = 'chat'; }
+
+
+const isMobileTabActive =(id) => store.tab === id || (id === 'hub' && ['hub', 'herramientas', 'cuota', 'consola', 'perfil'].includes(store.tab));
 
 const VIEW_MAP = {
   inicio: InicioView,
@@ -180,7 +289,8 @@ const VIEW_MAP = {
   consola: ConsolaView,
   chat: ChatView,
   hub: HubView,
-  perfil: PerfilView
+  perfil: PerfilView,
+  herramientas: ToolsView
 };
 const activeView = computed(() => VIEW_MAP[store.tab] || InicioView);
 // Estas vistas hacen scroll por dentro; el marco no debe desplazarse.
@@ -197,8 +307,14 @@ function bootPanel() {
   initRealtime();
   loadStatus();
   loadModels();
-  api('/api/setup').then((r) => { setupOwner.value = r.ownerName || ''; setupNeeded.value = !r.done || new URLSearchParams(location.search).has('setup'); }).catch(() => {});
+  api('/api/setup').then((r) => {
+    setupOwner.value = r.ownerName || '';
+    store.ownerName = setupOwner.value;
+    setupPreview.value = new URLSearchParams(location.search).get('setup') === 'nuevo';
+    setupNeeded.value = !r.done || new URLSearchParams(location.search).has('setup');
+  }).catch(() => {});
   api('/api/overview?lite=1').then((o) => { if (o.projectsDir) store.projectsDir = o.projectsDir; }).catch(() => {});
+  loadRecentChats();
 }
 
 onMounted(() => {
@@ -216,7 +332,7 @@ onMounted(() => {
     if (!document.hidden && !store.authRequired && (store.tab === 'inicio' || store.tab === 'cuota')) loadStatus();
   }, 5000);
   loadExtension();
-  extensionTimer = setInterval(loadExtension, 15000);
+  extensionTimer = setInterval(() => { loadExtension(); loadRecentChats(); }, 15000);
   document.addEventListener('keydown', onKey);
   window.corvyShare = ({ text = '', files = [] } = {}) => {
     store.chatPrefill = { text, files, newThread: true, title: files.length ? `Compartido: ${files[0].name}` : 'Compartido', send: false };

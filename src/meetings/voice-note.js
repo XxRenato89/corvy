@@ -35,14 +35,79 @@ function parseGoogleSpeechResponse(raw) {
   return '';
 }
 
-async function transcribeGoogle(audioPath) {
+// Pausas del audio (ffmpeg silencedetect): [{start, end}] en segundos. Una pasada liviana, sin IA.
+function findPauses(audioPath) {
+  return new Promise((resolve) => {
+    execFile(FFMPEG, ['-hide_banner', '-nostats', '-i', audioPath, '-af', 'silencedetect=noise=-35dB:d=0.3', '-f', 'null', '-'],
+      { windowsHide: true, timeout: 20000 }, (e, out, err) => {
+        const pauses = [];
+        let start = null;
+        for (const m of String(err || '').matchAll(/silence_(start|end): (-?[\d.]+)/g)) {
+          if (m[1] === 'start') start = Math.max(0, Number(m[2]));
+          else if (start !== null) { pauses.push({ start, end: Number(m[2]) }); start = null; }
+        }
+        resolve(pauses);
+      });
+  });
+}
+
+// Dónde cortar: en el medio de cada pausa, nunca a mitad de palabra. Tramos de al menos 1,2 s (los cortos se juntan
+// con el siguiente) y de máximo 14 s (límite de Google): sin pausa a tiempo, se corta en la pausa más larga disponible o a los 14 s.
+// Devuelve los cortes y cuánto duró la pausa en cada uno (para decidir coma o punto).
+function planCuts(pauses, maxLen = 14, minLen = 1.2) {
+  const cuts = [];
+  let from = 0;
+  for (const p of pauses) {
+    const mid = (p.start + p.end) / 2;
+    while (mid - from > maxLen) { from += maxLen; cuts.push({ at: from, pause: 0 }); }
+    if (mid - from >= minLen) { cuts.push({ at: mid, pause: p.end - p.start }); from = mid; }
+    else if (cuts.length && p.end - p.start > cuts[cuts.length - 1].pause && mid - (cuts.length > 1 ? cuts[cuts.length - 2].at : 0) <= maxLen) {
+      // Pausa más larga muy cerca del corte anterior: mueve el corte ahí (mejor límite de frase).
+      cuts[cuts.length - 1] = { at: mid, pause: p.end - p.start };
+      from = mid;
+    }
+  }
+  return cuts;
+}
+
+// Puntuación sin IA a partir de las pausas: pausa corta = coma, pausa larga o final = punto, y pregunta (¿?) si la
+// frase empieza como pregunta. Mayúscula al inicio de cada oración. Google entrega texto sin ningún signo.
+// Solo formas con tilde (Google las acentúa cuando suenan a pregunta) y verbos que casi siempre preguntan:
+// "que" o "como" sin tilde suelen empezar frases normales ("que traten de…", "como una copia…").
+const QUESTION_START = /^(y )?(qué|cómo|cuándo|dónde|adónde|por qué|quién|quiénes|cuál|cuáles|cuánto|cuánta|cuántos|cuántas|puedes|podrías|podrias|sabes si|me ayudas|te parece|es posible|se puede|quieres)(?=\s|$)/i;
+// Misma regla que punctuate() de web/src/dictation.js (dictado del PC): si cambias una, cambia la otra.
+const SENTENCE_PAUSE = 0.7;
+const COMMA_PAUSE = 0.25; // corte forzado a los 14 s sin pausa real: solo un espacio
+function punctuate(pieces) {
+  const sentences = [];
+  let cur = '';
+  let prevPause = 0;
+  pieces.forEach((p, i) => {
+    const t = String(p.text || '').trim();
+    if (t) { cur = cur ? `${cur}${prevPause >= COMMA_PAUSE ? ',' : ''} ${t}` : t; prevPause = p.pauseAfter ?? 0; }
+    const last = i === pieces.length - 1;
+    if (cur && (last || p.pauseAfter >= SENTENCE_PAUSE)) { sentences.push(cur); cur = ''; }
+  });
+  return sentences.map((raw) => {
+    let s = raw.replace(/\s+/g, ' ').trim();
+    const ask = QUESTION_START.test(s);
+    s = s.charAt(0).toUpperCase() + s.slice(1);
+    if (/[.!?…]$/.test(s)) return s;
+    return ask ? `¿${s}?` : `${s}.`;
+  }).join(' ');
+}
+
+async function transcribeGoogle(audioPath, { punctuation = true } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'corvy-gvoz-'));
   try {
     const pattern = path.join(tmp, 'chunk-%03d.flac');
+    // Sin puntuación (tramos del dictado del PC, ya cortados en pausas por el navegador) no hace falta buscar pausas: un ffmpeg menos.
+    const cuts = punctuation ? planCuts(await findPauses(audioPath)) : [];
     await run(FFMPEG, [
       '-y', '-i', audioPath,
       '-ac', '1', '-ar', '16000', '-sample_fmt', 's16',
-      '-f', 'segment', '-segment_time', '14',
+      '-f', 'segment',
+      ...(cuts.length ? ['-segment_times', cuts.map((c) => c.at.toFixed(2)).join(',')] : ['-segment_time', '14']),
       pattern
     ], 30000);
     const chunks = fs.readdirSync(tmp).filter((f) => f.endsWith('.flac')).sort();
@@ -63,12 +128,28 @@ async function transcribeGoogle(audioPath) {
         clearTimeout(t);
       }
     };
-    // Un tramo fallido se reintenta una vez; Whisper queda solo para cuando Google no entrega nada.
-    const parts = await Promise.all(chunks.map(async (f) => {
-      const bytes = fs.readFileSync(path.join(tmp, f));
-      try { return await recognize(bytes); } catch { return recognize(bytes).catch(() => ''); }
-    }));
-    return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+    // De a 4 a la vez (muchos juntos hacen que Google rechace algunos y se pierda texto). Un tramo fallido se
+    // reintenta una vez tras una pausa; si igual falla queda "[…]" para que se note, en vez de borrarse en silencio.
+    // Whisper queda solo para cuando Google no entrega nada.
+    const parts = new Array(chunks.length).fill('');
+    let failed = 0;
+    let next = 0;
+    const worker = async () => {
+      while (next < chunks.length) {
+        const i = next++;
+        const bytes = fs.readFileSync(path.join(tmp, chunks[i]));
+        try { parts[i] = await recognize(bytes); }
+        catch {
+          await new Promise((r) => setTimeout(r, 600));
+          try { parts[i] = await recognize(bytes); } catch { parts[i] = '[…]'; failed++; }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, chunks.length) }, worker));
+    if (failed === chunks.length) throw new Error('Google no respondió');
+    if (!parts.some((p) => p && p !== '[…]')) return '';
+    if (!punctuation) return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+    return punctuate(parts.map((text, i) => ({ text, pauseAfter: i < cuts.length ? cuts[i].pause : 99 })));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -88,22 +169,33 @@ async function transcribeWhisper(audioPath) {
   }
 }
 
-async function transcribe(audioPath) {
+// punctuation:false para tramos sueltos del dictado en vivo del PC: cada tramo es un pedazo de frase, no una oración.
+async function transcribe(audioPath, { punctuation = true } = {}) {
   try {
-    const g = await transcribeGoogle(audioPath);
+    const g = await transcribeGoogle(audioPath, { punctuation });
     if (g) return fixVocabulary(g);
   } catch {}
   const w = await transcribeWhisper(audioPath);
   return fixVocabulary(w);
 }
 
-module.exports = { transcribe, transcribeGoogle, transcribeWhisper, fixVocabulary };
+module.exports = { transcribe, transcribeGoogle, transcribeWhisper, fixVocabulary, planCuts, punctuate };
 
 if (require.main === module) {
   const target = process.argv[2];
   if (!target || target === 'test') {
     const assert = require('assert');
     assert.strictEqual(parseGoogleSpeechResponse('{"result":[]}\n{"result":[{"alternative":[{"transcript":"hola mundo"}]}]}'), 'hola mundo');
+    // Cortes en el medio de cada pausa, nunca tramos de más de 14 s ni de menos de 1,2 s.
+    assert.deepStrictEqual(planCuts([{ start: 3, end: 3.4 }, { start: 3.6, end: 3.9 }, { start: 9, end: 10 }]).map((c) => c.at), [3.2, 9.5]);
+    assert.deepStrictEqual(planCuts([{ start: 20, end: 20.5 }]).map((c) => c.at), [14, 20.25]);
+    assert.ok(planCuts([]).length === 0);
+    // Pausa corta = coma, larga = punto, pregunta con ¿?.
+    assert.strictEqual(punctuate([{ text: 'hola corvy', pauseAfter: 0.4 }, { text: 'mira esto', pauseAfter: 1.2 }, { text: 'cómo lo hago', pauseAfter: 99 }]), 'Hola corvy, mira esto. ¿Cómo lo hago?');
+    assert.strictEqual(punctuate([{ text: 'puedes revisar el correo', pauseAfter: 99 }]), '¿Puedes revisar el correo?');
+    assert.strictEqual(punctuate([{ text: 'que traten de copiarlo', pauseAfter: 0.3 }, { text: '', pauseAfter: 99 }]), 'Que traten de copiarlo.');
+    assert.strictEqual(punctuate([{ text: 'y qué te dijo', pauseAfter: 99 }]), '¿Y qué te dijo?');
+    assert.strictEqual(punctuate([{ text: 'hablé de corrido', pauseAfter: 0 }, { text: 'sin parar', pauseAfter: 99 }]), 'Hablé de corrido sin parar.', 'corte a los 14 s: sin coma');
     console.log('OK voice-note.js');
     process.exit(0);
   }

@@ -6,7 +6,7 @@
         type="button"
         class="min-h-8 px-3 rounded-sm border border-border bg-surface text-subtle text-xs font-medium whitespace-nowrap cursor-pointer"
         @click="store.tab = 'hub'"
-      >Hub</button>
+      >Mis archivos</button>
       <button
         type="button"
         class="min-h-8 px-3 rounded-sm border border-primary bg-soft text-primary text-xs font-medium whitespace-nowrap cursor-pointer"
@@ -24,161 +24,116 @@
       >Conexión</button>
     </div>
 
-    <!-- Cabecera escritorio (.screen-head de v1.html) -->
-    <div class="hidden md:flex flex-wrap items-center justify-between gap-3">
-      <h2 class="m-0 font-display text-h3 md:text-[30px] font-semibold tracking-heading leading-heading">
-        Uso y cuotas de IA
-      </h2>
-      <div class="flex items-center gap-2.5">
-        <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">{{ activeLabel }}</span>
+    <!-- Pantalla "Uso de IA" del diseño Corvi, con las cuotas y el uso reales -->
+    <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 sm:gap-6">
+      <div class="min-w-0">
+        <span class="eyebrow">Tu espacio de trabajo</span>
+        <h2 class="m-0 mt-4 font-display headline text-[32px] md:text-[42px] text-foreground">Grandes ideas.<br><em>Energía para hacerlas.</em></h2>
+        <p class="m-0 mt-3 text-sm md:text-[15px] text-muted-foreground">Todos tus modelos, sus cuotas y tu ritmo de trabajo. Sin sorpresas.</p>
+      </div>
+      <div class="flex sm:flex-col items-center sm:items-end gap-3 shrink-0">
+        <span class="hidden md:grid place-items-center w-16 h-16 rounded-2xl bg-soft text-primary -rotate-6"><Activity class="size-8" aria-hidden="true" /></span>
         <button
           type="button"
-          class="min-h-9 px-3.5 rounded-sm border border-border bg-surface-2 text-foreground text-ui font-medium cursor-pointer hover:border-border-strong"
+          class="min-h-9 px-3.5 rounded-md border border-border bg-surface-2 text-foreground text-ui font-medium cursor-pointer hover:border-border-strong"
           :disabled="quotaLoading"
           @click="loadQuota(true)"
-        >
-          {{ quotaLoading ? 'Actualizando…' : 'Actualizar cuota' }}
+        >{{ quotaLoading ? 'Actualizando…' : 'Actualizar cuota' }}</button>
+      </div>
+    </div>
+
+    <!-- Resumen: cómo vas y la cuota más baja en un anillo -->
+    <div class="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-5 sm:gap-6 p-5 md:p-7 rounded-xl border border-border bg-surface-2">
+      <div class="min-w-0">
+        <span class="inline-flex items-center gap-2 text-[10px] font-semibold tracking-[0.14em] uppercase text-muted-foreground">
+          Modelo en uso <span class="px-2 py-0.5 rounded-full bg-soft-cool text-cool tracking-normal normal-case text-2xs font-semibold">{{ activeLabel }}</span>
+        </span>
+        <h3 class="m-0 mt-3 font-display text-[24px] md:text-[28px] font-medium tracking-[-0.03em] text-foreground">{{ overviewTitle }}</h3>
+        <p class="m-0 mt-1.5 text-ui text-muted-foreground">{{ overviewText }}</p>
+        <p class="m-0 mt-1 text-ui text-muted-foreground tabular-nums">Hoy: {{ todayStats.calls }} pedidos · {{ fmtTok(todayStats.tokens) }} tokens · {{ warmSet.size }} {{ warmSet.size === 1 ? 'sesión tibia' : 'sesiones tibias' }}</p>
+        <button type="button" class="mt-4 inline-flex items-center gap-2 min-h-9 px-4 rounded-md bg-primary text-primary-foreground text-ui font-medium cursor-pointer hover:brightness-110" @click="scrollToSettings">
+          Ajustar modelos y rutinas <ArrowDown class="size-4" aria-hidden="true" />
         </button>
       </div>
-    </div>
-
-    <!-- Resumen superior Console (Móvil: .phone-card con .m-hero-stat + .m-kpi-row · Escritorio: .grid-2) -->
-    <div class="md:hidden p-3.5 bg-surface text-foreground border border-border rounded-lg">
-      <div class="flex items-baseline justify-between gap-3 mb-2.5">
-        <div>
-          <div class="text-xs text-muted-foreground">
-            {{ lowestBucket ? `Cuota más baja · ${lowestBucket.label}` : 'Cuota disponible' }}
-          </div>
-          <div class="font-display text-hero font-medium leading-none tabular-nums mt-0.5">
-            {{ lowestBucket ? `${lowestBucket.pct}%` : '—' }}
-          </div>
-        </div>
-        <button
-          type="button"
-          class="min-h-7.5 px-2.5 rounded-sm border border-border bg-surface-2 text-xs font-mono tabular-nums text-cool cursor-pointer"
-          :disabled="quotaLoading"
-          @click="loadQuota(true)"
-        >{{ quotaLoading ? 'Leyendo…' : 'Actualizar' }}</button>
-      </div>
-      <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-border">
-        <div class="flex flex-col gap-0.5 min-w-0">
-          <span class="text-xs text-muted-foreground">Modelo</span>
-          <span class="text-ui font-semibold truncate">{{ activeLabel }}</span>
-        </div>
-        <div class="flex flex-col gap-0.5">
-          <span class="text-xs text-muted-foreground">Sesiones tibias</span>
-          <span class="text-sm font-semibold tabular-nums">{{ warmSet.size }}</span>
-        </div>
-        <div class="flex flex-col gap-0.5">
-          <span class="text-xs text-muted-foreground">Pedidos hoy</span>
-          <span class="text-sm font-semibold tabular-nums">{{ todayStats.calls }} · {{ fmtTok(todayStats.tokens) }}</span>
-        </div>
+      <div class="relative shrink-0 self-center sm:self-auto w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32">
+        <svg viewBox="0 0 120 120" class="w-full h-full" role="img" :aria-label="lowestBucket ? `${lowestBucket.pct}% disponible en la cuota más baja` : 'Cuota sin datos'">
+          <circle cx="60" cy="60" r="51" fill="none" stroke="var(--border-subtle)" stroke-width="8" />
+          <circle
+            cx="60" cy="60" r="51" fill="none" stroke-width="8" stroke-linecap="round" transform="rotate(-90 60 60)"
+            :stroke="lowestBucket ? ringColor(lowestBucket.pct) : 'var(--border-strong)'"
+            :stroke-dasharray="`${(320.4 * (lowestBucket?.pct || 0) / 100).toFixed(1)} 320.4`"
+          />
+        </svg>
+        <span class="absolute inset-0 flex flex-col items-center justify-center">
+          <strong class="font-display text-[30px] leading-none font-semibold tabular-nums">{{ lowestBucket ? lowestBucket.pct : '—' }}<small v-if="lowestBucket" class="text-sm">%</small></strong>
+          <small class="mt-1 text-2xs text-muted-foreground">disponible</small>
+        </span>
       </div>
     </div>
 
-    <div class="hidden md:grid grid-cols-2 gap-4">
-      <div class="p-5 bg-surface-2 text-foreground border border-border rounded-lg min-w-0">
-        <div class="flex items-center justify-between gap-3 mb-3">
-          <h3 class="m-0 text-base font-semibold">Cuota más baja en ventana actual</h3>
-          <span
-            class="tabular-nums text-ui"
-            :style="{ color: lowestBucket ? ringColor(lowestBucket.pct) : 'var(--ok)' }"
-          >{{ lowestBucket ? (lowestBucket.pct <= 15 ? 'Crítica' : lowestBucket.pct <= 35 ? 'Atención' : 'Saludable') : 'agy /usage' }}</span>
-        </div>
-        <div class="font-display tabular-nums text-h1 font-semibold tracking-heading leading-heading">
-          {{ lowestBucket ? `${lowestBucket.pct}%` : (quotaLoading ? '…' : '—') }}
-        </div>
-        <div class="mt-1 text-ui text-muted-foreground">
-          {{ lowestBucket ? `${groupLabel(lowestBucket.group)} · ${bucketLabel(lowestBucket.label)}${lowestBucket.resetIn ? ` (vuelve en ${lowestBucket.resetIn})` : ''}` : 'Consultando cuotas · 0 tokens' }}
-        </div>
-      </div>
-
-      <div class="p-5 bg-surface-2 text-foreground border border-border rounded-lg min-w-0">
-        <div class="flex items-center justify-between gap-3 mb-3">
-          <h3 class="m-0 text-base font-semibold">Modelo activo y actividad de hoy</h3>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">
-            {{ warmSet.size }} {{ warmSet.size === 1 ? 'sesión tibia' : 'sesiones tibias' }}
+    <!-- Una tarjeta por familia: lo que queda en su ventana más ajustada -->
+    <div class="flex items-baseline justify-between gap-3 mt-2">
+      <h3 class="m-0 font-display text-lg md:text-xl font-medium tracking-[-0.02em]">Un modelo para cada momento</h3>
+      <span class="text-xs text-muted-foreground">{{ quotaLoading ? 'Consultando cuotas…' : 'Cuotas por ventana' }}</span>
+    </div>
+    <div v-if="quota?.groups?.length" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+      <div v-for="(g, gi) in quota.groups" :key="g.name" class="p-5 rounded-lg border border-border bg-surface-2 min-w-0">
+        <div class="flex items-center gap-3">
+          <span class="grid place-items-center w-9 h-9 shrink-0 rounded-md text-sm font-bold" :class="GROUP_TONES[gi % GROUP_TONES.length]">{{ groupLabel(g.name).charAt(0) }}</span>
+          <span class="min-w-0 flex flex-col">
+            <strong class="text-sm font-semibold truncate">{{ groupLabel(g.name) }}</strong>
+            <small class="text-xs text-muted-foreground truncate" :title="g.description">{{ shortModels(g.description) || 'Cuota de la suscripción' }}</small>
           </span>
+          <span class="ml-auto w-2 h-2 shrink-0 rounded-full" :style="{ background: ringColor(groupLow(g)) }" aria-hidden="true"></span>
         </div>
-        <div class="font-display tabular-nums text-2xl font-semibold tracking-title leading-[1.15] truncate">
-          {{ activeLabel }}
+        <div class="mt-5 font-display text-[34px] leading-none font-semibold tabular-nums">{{ groupLow(g) }}<span class="ml-1.5 text-ui font-normal text-muted-foreground">% restante</span></div>
+        <div class="mt-3 h-1.5 rounded-full bg-muted overflow-hidden">
+          <span class="block h-full rounded-full" :style="{ width: `${groupLow(g)}%`, background: ringColor(groupLow(g)) }"></span>
         </div>
-        <div class="mt-1 text-ui text-muted-foreground tabular-nums">
-          Hoy: {{ todayStats.calls }} pedidos · {{ fmtTok(todayStats.tokens) }} tokens · {{ brain.routines.length }} rutinas
+        <div class="mt-3 flex flex-col gap-1 text-xs text-muted-foreground tabular-nums">
+          <div v-for="b in g.buckets" :key="b.id" class="flex justify-between gap-2">
+            <span>{{ bucketLabel(b.label) }} · {{ b.pct }}%</span>
+            <span>{{ b.resetIn ? `↻ ${b.resetIn}` : resetLabel(b) }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div v-else class="p-5 rounded-lg border border-border bg-surface-2 text-ui text-muted-foreground">
+      {{ quotaLoading ? 'Cargando cuotas…' : 'No se pudo leer la cuota ahora.' }}
+    </div>
+
+    <!-- Tu ritmo: pedidos a Corvy por día (data/usage.jsonl) -->
+    <div class="p-5 md:p-6 rounded-xl border border-border bg-surface-2">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h3 class="m-0 font-display text-lg md:text-xl font-medium tracking-[-0.02em]">Tu ritmo de trabajo</h3>
+          <p class="m-0 mt-1 text-xs text-muted-foreground">Cada pedido, un paso más. {{ weekTotal }} pedidos · {{ fmtTok(weekTokens) }} tokens.</p>
+        </div>
+        <select v-model="period" aria-label="Periodo de actividad" class="min-h-9 px-3 rounded-md border border-border bg-field text-ui text-foreground">
+          <option value="thisWeek">Esta semana</option>
+          <option value="lastWeek">Semana anterior</option>
+        </select>
+      </div>
+      <div class="mt-6 grid grid-cols-[auto_1fr] gap-3">
+        <div class="flex flex-col justify-between h-44 text-2xs text-muted-foreground tabular-nums text-right">
+          <span v-for="t in chartTicks" :key="t">{{ t }}</span>
+        </div>
+        <div class="grid grid-cols-7 gap-2 md:gap-4">
+          <div v-for="(d, i) in weekDays" :key="i" class="flex flex-col items-center gap-2">
+            <div class="relative w-full h-44 flex items-end justify-center border-b border-border">
+              <div
+                class="w-full max-w-10 rounded-t-md bg-primary/80 hover:bg-primary transition-colors"
+                :style="{ height: `${chartMax ? Math.max(d.calls ? 3 : 0, (d.calls / chartMax) * 100) : 0}%` }"
+                :title="`${d.calls} pedidos · ${fmtTok(d.tokens)} tokens`"
+              ></div>
+            </div>
+            <span class="text-2xs text-muted-foreground">{{ DAY_NAMES[i] }}</span>
+          </div>
         </div>
       </div>
     </div>
 
-    <!-- CUOTAS REALES POR GRUPO Y BUCKET (Antigravity y Claude) -->
-    <section
-      class="p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg"
-      aria-label="Uso restante por modelo"
-    >
-      <div class="flex items-center justify-between gap-3 mb-3">
-        <div>
-          <h3 class="m-0 text-sm md:text-base font-semibold">Cuotas por familia de modelos</h3>
-          <div class="text-xs text-muted-foreground tabular-nums">
-            {{ quotaLoading ? 'Consultando cuotas…' : (quota?.updatedAt ? `${quota.groups?.some((g) => g.name === 'Claude Code') ? 'agy + claude' : 'agy'} /usage · 0 tokens` : (quota?.error || 'Sin datos')) }}
-          </div>
-        </div>
-        <div class="hidden sm:flex items-center gap-3 text-xs text-muted-foreground">
-          <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-xs bg-meter-ok"></span>Sobra</span>
-          <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-xs bg-meter-warn"></span>≤ 35%</span>
-          <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-xs bg-meter-bad"></span>≤ 15%</span>
-        </div>
-      </div>
-
-      <div v-if="quota?.groups?.length" class="flex flex-col">
-        <div
-          v-for="(g, gi) in quota.groups"
-          :key="g.name"
-          class="flex flex-col gap-2.5 py-3.5"
-          :class="{ 'border-t border-border': gi > 0 }"
-        >
-          <div class="min-w-0">
-            <div class="text-sm md:text-md font-semibold">{{ groupLabel(g.name) }}</div>
-            <div class="text-xs text-muted-foreground truncate" :title="g.description">{{ shortModels(g.description) }}</div>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-            <div
-              v-for="b in g.buckets"
-              :key="b.id"
-              class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-md bg-surface-2 md:bg-background border border-border"
-            >
-              <div class="min-w-0">
-                <div class="text-ui md:text-sm font-medium text-foreground">{{ bucketLabel(b.label) }}</div>
-                <div class="text-xs text-muted-foreground tabular-nums mt-0.5">
-                  {{ resetLabel(b) }}
-                </div>
-              </div>
-              <div class="inline-flex items-center gap-3 shrink-0">
-                <span class="flex flex-col items-end leading-none">
-                  <span class="font-display tabular-nums text-lg font-semibold">{{ b.pct }}%</span>
-                  <span class="text-2xs text-muted-foreground mt-0.5">queda</span>
-                </span>
-                <svg class="w-9 h-9 -rotate-90" viewBox="0 0 20 20" role="img" :aria-label="`${bucketLabel(b.label)}: ${b.pct}% restante`">
-                  <circle fill="none" stroke="var(--border-subtle)" stroke-width="2.6" cx="10" cy="10" r="8" />
-                  <circle
-                    fill="none"
-                    stroke-width="2.6"
-                    stroke-linecap="round"
-                    cx="10"
-                    cy="10"
-                    r="8"
-                    :stroke="ringColor(b.pct)"
-                    :stroke-dasharray="`${(C * b.pct / 100).toFixed(2)} ${C.toFixed(2)}`"
-                  />
-                </svg>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div v-else class="text-ui text-muted-foreground py-3">
-        {{ quotaLoading ? 'Cargando cuotas…' : 'No se pudo leer la cuota ahora.' }}
-      </div>
-    </section>
+    <h3 id="ajustes-modelos" class="m-0 mt-4 font-display text-lg md:text-xl font-medium tracking-[-0.02em] scroll-mt-4">Ajustes de modelos y rutinas</h3>
 
     <!-- Botón desplegable de Orquestador y Modelos -->
     <div class="p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex items-center justify-between gap-3 flex-wrap">
@@ -418,6 +373,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue';
+import { Activity, ArrowDown } from 'lucide-vue-next';
 import LlmProviders from './LlmProviders.vue';
 import ModelLadder from './ModelLadder.vue';
 import { api, fmtTok, groupFamilies, loadModels, loadStatus, openMobileModal, store, toast } from '@/store';
@@ -466,7 +422,30 @@ const warmSet = computed(() => new Set((store.models?.warm || []).filter((w) => 
 const effOrder = { neon: 0, argon: 1, low: 0, medium: 1, high: 2, xhigh: 3 };
 const usableOf = (list) => list.filter((m) => m.available).sort((a, b) => (effOrder[a.effort?.toLowerCase()] ?? 9) - (effOrder[b.effort?.toLowerCase()] ?? 9));
 
-const ringColor = (p) => (p <= 15 ? '#f87171' : p <= 35 ? '#fbbf24' : '#4ade80');
+const GROUP_TONES = ['bg-soft text-primary', 'bg-soft-cool text-cool', 'bg-tertiary text-tertiary-foreground'];
+const groupLow = (g) => Math.min(...(g.buckets || []).map((b) => b.pct), 100);
+const overviewTitle = computed(() => {
+  const low = lowestBucket.value;
+  if (!low) return quotaLoading.value ? 'Revisando tus cuotas…' : 'Sin datos de cuota por ahora.';
+  if (low.pct > 35) return 'Te queda mucho por crear.';
+  return low.pct > 15 ? `Queda poco en ${groupLabel(low.group)}.` : `Casi sin cuota en ${groupLabel(low.group)}.`;
+});
+const overviewText = computed(() => {
+  const low = lowestBucket.value;
+  return low ? `La más ajustada: ${groupLabel(low.group)} · ${bucketLabel(low.label)}${low.resetIn ? `, vuelve en ${low.resetIn}` : ''}.` : 'Toca "Actualizar cuota" para leerla.';
+});
+const DAY_NAMES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+const period = ref('thisWeek');
+const week = ref({ thisWeek: [], lastWeek: [] });
+const weekDays = computed(() => week.value[period.value]?.length ? week.value[period.value] : DAY_NAMES.map(() => ({ calls: 0, tokens: 0 })));
+const weekTotal = computed(() => weekDays.value.reduce((n, d) => n + d.calls, 0));
+const weekTokens = computed(() => weekDays.value.reduce((n, d) => n + d.tokens, 0));
+// Escala redonda (múltiplo de 10) para que las marcas del eje sean números que el gráfico alcanza.
+const chartMax = computed(() => { const m = Math.max(0, ...weekDays.value.map((d) => d.calls)); return m ? Math.ceil(m / 10) * 10 : 0; });
+const chartTicks = computed(() => (chartMax.value ? [1, 2 / 3, 1 / 3, 0].map((f) => Math.round(chartMax.value * f)) : [0]));
+async function loadWeek() { try { week.value = await api('/api/usage/week'); } catch {} }
+function scrollToSettings() { document.getElementById('ajustes-modelos')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+const ringColor = (p) => (p <= 15 ? 'var(--meter-bad)' : p <= 35 ? 'var(--meter-warn)' : 'var(--meter-ok)');
 const shortModels = (desc) => String(desc || '').replace(/^Models within this group:\s*/i, '');
 
 async function loadQuota(force = false) {
@@ -514,5 +493,5 @@ async function saveBrainTexts() {
   toast('Memoria e instrucciones guardadas');
 }
 
-onMounted(() => { loadQuota(); loadRouter(); loadBrain(); });
+onMounted(() => { loadQuota(); loadRouter(); loadBrain(); loadWeek(); });
 </script>

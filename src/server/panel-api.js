@@ -1116,6 +1116,9 @@ self.addEventListener('notificationclick', (e) => {
     if (req.method === 'GET' && pathname === '/api/usage') {
       return sendJson(res, 200, { ok: true, ...agy.usageStats() });
     }
+    if (req.method === 'GET' && pathname === '/api/usage/week') {
+      return sendJson(res, 200, { ok: true, ...agy.usageByWeek() });
+    }
     if (req.method === 'GET' && pathname === '/api/quota') {
       const force = urlObj.searchParams.get('refresh') === '1';
       return sendJson(res, 200, { ok: true, ...(await agy.fetchQuota(force)) });
@@ -1441,7 +1444,9 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       const file = path.join(dir, `nota-${Date.now()}${ext}`);
       try { fs.writeFileSync(file, await readRaw(req, 25 * 1024 * 1024)); } catch (e) { return sendJson(res, 413, { ok: false, message: e.message }); }
       let text = '';
-      try { text = await voiceNote.transcribe(file); } catch (e) { return sendJson(res, 500, { ok: false, message: `No pude transcribir: ${e.message}` }); }
+      // Los tramos de 3,5 s del dictado en vivo del PC son pedazos de frase: sin puntuación propia.
+      const isChunk = /^tramo\./.test(urlObj.searchParams.get('name') || '');
+      try { text = await voiceNote.transcribe(file, { punctuation: !isChunk }); } catch (e) { return sendJson(res, 500, { ok: false, message: `No pude transcribir: ${e.message}` }); }
       if (isDictate) {
         try { fs.unlinkSync(file); } catch {}
         return sendJson(res, 200, { ok: true, mode: 'dictate', text, message: text || 'No escuché voz clara.' });
@@ -1632,7 +1637,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       const forjaIntent = plain ? forja.matchIntent(text) : null;
       if (forjaIntent) {
         let note;
-        try { note = forjaIntent.type === 'start' ? forja.describe(await forja.start()) : (forja.stop() ? 'Forja Studio cerrado.' : 'Forja Studio no estaba abierto.'); } catch (e) { note = `No pude abrir Forja: ${e.message}`; }
+        try { note = forjaIntent.type === 'start' ? forja.describe(await forja.start()) : (forja.stop() ? 'Forge Studio cerrado.' : 'Forge Studio no estaba abierto.'); } catch (e) { note = `No pude abrir Forge Studio: ${e.message}`; }
         return localReply(note, 'Forja', 'code', `forja:${forjaIntent.type}`);
       }
 

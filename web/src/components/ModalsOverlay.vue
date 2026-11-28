@@ -5,7 +5,7 @@
       <div
         role="dialog"
         aria-modal="true"
-        class="w-full md:max-w-xl max-h-[88dvh] overflow-y-auto bg-surface border-t md:border border-white/10 rounded-t-[28px] md:rounded-3xl px-4 pt-1 pb-[max(24px,env(safe-area-inset-bottom))] md:p-5 shadow-2xl transition-transform duration-200"
+        class="w-full md:max-w-xl max-h-[88dvh] overflow-y-auto bg-surface border-t md:border border-hairline rounded-t-[28px] md:rounded-3xl px-4 pt-1 pb-[max(24px,env(safe-area-inset-bottom))] md:p-5 shadow-2xl transition-transform duration-200"
         :style="dragY ? { transform: `translateY(${dragY}px)`, transition: 'none' } : null"
       >
         <div
@@ -14,7 +14,7 @@
           @touchmove.passive="onDragMove"
           @touchend="onDragEnd"
         >
-          <button class="w-14 h-5 flex items-center justify-center" aria-label="Cerrar" @click="store.modal = null"><span class="w-10 h-1.25 rounded-full bg-white/25"></span></button>
+          <button class="w-14 h-5 flex items-center justify-center" aria-label="Cerrar" @click="store.modal = null"><span class="w-10 h-1.25 rounded-full bg-border-strong"></span></button>
         </div>
 
         <template v-if="store.modal.kind === 'inbox'">
@@ -31,7 +31,7 @@
             </div>
           </div>
 
-          <div class="p-3.5 rounded-[20px] bg-white/[0.05] border border-white/10 mb-4">
+          <div class="p-3.5 rounded-[20px] bg-muted border border-hairline mb-4">
             <div class="flex items-center gap-3">
               <span class="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center bg-secondary text-primary" aria-hidden="true">
                 <Smartphone class="w-4.5 h-4.5" />
@@ -43,7 +43,7 @@
               <Button v-if="!store.pushActive && store.pushSupported" size="sm" @click="enableBrowserPush()">Activar</Button>
               <Button v-else variant="chip" size="sm" @click="testPush">Probar</Button>
             </div>
-            <details class="mt-3 pt-3 border-t border-white/10 group">
+            <details class="mt-3 pt-3 border-t border-hairline group">
               <summary class="text-xs font-semibold muted cursor-pointer list-none flex items-center justify-between">
                 Push con la app cerrada (ntfy · FCM)
                 <ChevronRight class="w-3.5 h-3.5 transition-transform group-open:rotate-90" aria-hidden="true" />
@@ -64,7 +64,7 @@
               <div class="absolute inset-0 flex items-center justify-end pr-5 bg-alert text-alert-foreground text-ui font-bold" aria-hidden="true">Borrar</div>
               <article
                 class="relative flex gap-3 items-start p-3.5 rounded-xl border bg-surface"
-                :class="n.read ? 'border-white/[0.06]' : 'border-primary/40'"
+                :class="n.read ? 'border-hairline' : 'border-primary/40'"
                 :style="swipe.id === n.id && swipe.dx ? { transform: `translateX(${swipe.dx}px)`, transition: 'none' } : { transition: 'transform .2s ease' }"
                 @touchstart.passive="onSwipeStart($event, n)"
                 @touchmove.passive="onSwipeMove"
@@ -103,7 +103,7 @@
             <div><div class="text-xs muted">Captura Windows</div><div class="font-display font-bold text-base">{{ store.modal.data.filename }}</div></div>
             <Button variant="chip" size="sm" @click="store.modal = null">Cerrar</Button>
           </div>
-          <img :src="store.modal.data.image" alt="Captura PC" class="w-full rounded-2xl border border-white/10">
+          <img :src="store.modal.data.image" alt="Captura PC" class="w-full rounded-2xl border border-hairline">
           <div class="flex items-center justify-between gap-2 mt-3 flex-wrap">
             <span class="muted text-2xs font-mono tabular-nums truncate">{{ store.modal.data.path }}</span>
             <Button @click="openCorvyFolder">Abrir carpeta</Button>
@@ -140,8 +140,8 @@
                 <figcaption class="text-2xs muted mt-1">Sin la app: abre el panel en el navegador</figcaption>
               </figure>
             </div>
-            <div v-if="tsMagic" class="mb-2.5"><div class="text-xs muted mb-1">Tailscale Privado</div><div class="font-mono tabular-nums text-2xs break-all bg-black/30 p-2.5 rounded-xl">{{ tsMagic }}</div></div>
-            <div v-if="cfMagic"><div class="text-xs muted mb-1">Túnel HTTPS</div><div class="font-mono tabular-nums text-2xs break-all bg-black/30 p-2.5 rounded-xl">{{ cfMagic }}</div></div>
+            <div v-if="tsMagic" class="mb-2.5"><div class="text-xs muted mb-1">Tailscale Privado</div><div class="font-mono tabular-nums text-2xs break-all bg-muted p-2.5 rounded-xl">{{ tsMagic }}</div></div>
+            <div v-if="cfMagic"><div class="text-xs muted mb-1">Túnel HTTPS</div><div class="font-mono tabular-nums text-2xs break-all bg-muted p-2.5 rounded-xl">{{ cfMagic }}</div></div>
             <div class="flex gap-2 justify-end mt-3">
               <Button v-if="hasNativeBridge" variant="secondary" @click="openNativeSettings">Ajustes APK</Button>
               <Button @click="copyMobileUrl">Copiar Link</Button>
@@ -154,14 +154,14 @@
 
     <!-- PALETA DE COMANDOS (Ctrl+K) -->
     <div v-if="store.cmdkOpen" class="fixed inset-0 bg-black/65 backdrop-blur-md z-50 flex items-start justify-center pt-[10vh] px-4" @click.self="store.cmdkOpen = false">
-      <div class="w-full max-w-lg bg-surface border border-white/10 rounded-2xl overflow-hidden shadow-2xl">
-        <input ref="cmdkInp" v-model="cmdkQuery" placeholder="Busca una acción, modelo o pantalla…" class="w-full px-4 py-3.5 bg-transparent border-b border-white/10 outline-none text-sm" @keydown="onCmdkKey">
+      <div class="w-full max-w-lg bg-surface border border-hairline rounded-2xl overflow-hidden shadow-2xl">
+        <input ref="cmdkInp" v-model="cmdkQuery" placeholder="Busca una acción, modelo o pantalla…" class="w-full px-4 py-3.5 bg-transparent border-b border-hairline outline-none text-sm" @keydown="onCmdkKey">
         <div class="max-h-[55vh] overflow-y-auto p-1.5">
           <button
             v-for="([lbl, grp, fn], i) in cmdkItems"
             :key="lbl"
             class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-xs sm:text-sm"
-            :class="i === cmdkSel ? 'bg-secondary text-secondary-foreground' : 'hover:bg-white/5'"
+            :class="i === cmdkSel ? 'bg-secondary text-secondary-foreground' : 'hover:bg-muted'"
             @click="runCmdk(fn)"
           >
             <span>{{ lbl }}</span><small class="font-mono tabular-nums text-3xs opacity-65">{{ grp }}</small>
@@ -228,7 +228,7 @@ const KIND_STYLE = {
   alert: { glyph: '!', cls: 'bg-amber-400/15 text-amber-300' },
   mail: { glyph: '@', cls: 'bg-violet-400/20 text-violet-300' },
   idea: { glyph: '+', cls: 'bg-cyan-400/15 text-cyan-300' },
-  system: { glyph: 'i', cls: 'bg-white/10 text-foreground' }
+  system: { glyph: 'i', cls: 'bg-muted text-foreground' }
 };
 const filePathOf = (n) => (n.kind === 'file' ? (String(n.body || '').match(/\[ARCHIVO:\s*(.+?)\]/) || [])[1] || '' : '');
 const baseName = (p) => String(p || '').split(/[\\/]/).pop();

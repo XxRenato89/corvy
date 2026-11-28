@@ -23,7 +23,7 @@ const buttonVariants = cva(
         col3: 'bg-tertiary text-tertiary-foreground hover:brightness-110 rounded-sm',
         destructive: 'bg-red-500/15 text-red-300 border border-red-500/35 hover:bg-red-500/25 rounded-sm',
         outline: 'bg-transparent text-foreground border border-border hover:bg-surface-2 hover:border-border-strong rounded-sm',
-        ghost: 'bg-transparent text-foreground hover:bg-white/[0.06] hover:text-primary rounded-sm',
+        ghost: 'bg-transparent text-foreground hover:bg-muted hover:text-primary rounded-sm',
         chip: 'bg-surface-2 text-foreground border border-border hover:border-border-strong rounded-sm',
         chipActive: 'bg-primary text-primary-foreground border border-primary rounded-sm',
       },

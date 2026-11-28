@@ -34,9 +34,44 @@ function parseTabArg(raw) {
   return Number.isInteger(n) && n > 0 ? n : undefined;
 }
 
+// WhatsApp sin pestaña, cargando o sin permiso de la extensión (pestaña en segundo plano): la abre al frente y
+// reintenta una vez aquí, para que el modelo no lo resuelva a mano con tabs, snapshot y focus.
+const WA_RETRY = /no hay pestaña|no encontr|cannot access contents|extension manifest/i;
+async function waExec(action, params) {
+  const run = () => call('/api/ext/exec', 'POST', { action, params }).then((r) => r.data || {}).catch((e) => ({ error: e.message }));
+  let d = await run();
+  if (d.error && WA_RETRY.test(d.error)) {
+    await call('/api/ext/exec', 'POST', { action: 'open', params: { url: 'https://web.whatsapp.com', active: true, waitLoad: true } }).catch(() => {});
+    await new Promise((res) => setTimeout(res, 4500));
+    d = await run();
+  }
+  return d;
+}
+
+// Marca en wa-unread qué chat trae una nota de voz ("Hans: 0:24") o un link, para elegir el chat sin abrirlos uno a uno.
+function waPreviewTag(preview) {
+  const p = String(preview || '');
+  const tags = [];
+  if (/(^|:\s*)\d{1,2}:\d{2}\s*$/.test(p)) tags.push('nota de voz');
+  if (/https?:\/\/|www\.|\b[a-z0-9-]+\.(cl|com|net|org|io|app)\b/i.test(p)) tags.push('link');
+  return tags.length ? ` [${tags.join(', ')}]` : '';
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const cmd = (args[0] || 'status').toLowerCase();
+
+  if (cmd === 'selftest') {
+    const assert = require('assert');
+    assert.strictEqual(waPreviewTag('~Hans : 0:07'), ' [nota de voz]');
+    assert.strictEqual(waPreviewTag('0:24'), ' [nota de voz]');
+    assert.strictEqual(waPreviewTag('Ana: mira https://ejemplo.cl'), ' [link]');
+    assert.strictEqual(waPreviewTag('ejemplo.cl'), ' [link]');
+    assert.strictEqual(waPreviewTag('nos vemos a las 10:30 mañana'), '');
+    assert.ok(WA_RETRY.test('Cannot access contents of the page. Extension manifest must request permission'));
+    console.log('OK browser-ctl.js');
+    return;
+  }
 
   if (cmd === 'status') {
     const s = await call('/api/ext/status');
@@ -65,7 +100,8 @@ async function main() {
       active: !bg,
       silent: bg || args.includes('--nofocus'),
       forceFocus: args.includes('--focus'),
-      waitLoad: args.includes('--wait'),
+      // Espera la carga por defecto (máx. 12 s): sin esto el modelo ponía Start-Sleep de 3 a 5 s después de cada open.
+      waitLoad: !args.includes('--nowait'),
       newTab: args.includes('--new') // por defecto reutiliza la pestaña del mismo sitio
     };
     const r = await call('/api/ext/exec', 'POST', { action: 'open', params });
@@ -269,18 +305,11 @@ async function main() {
   } else if (cmd === 'wa-unread') {
     const tabArg = parseTabArg(args[1]);
     const limit = (!tabArg && args[1] && /^\d+$/.test(args[1])) ? Number(args[1]) : 12;
-    let r = await call('/api/ext/exec', 'POST', { action: 'wa_unread', params: { tabId: tabArg, limit } });
-    let d = r.data || {};
-    if (d.error && /no hay pestaña|no encontr/i.test(d.error)) {
-      await call('/api/ext/exec', 'POST', { action: 'open', params: { url: 'https://web.whatsapp.com', active: true, waitLoad: true } });
-      await new Promise((res) => setTimeout(res, 4500));
-      r = await call('/api/ext/exec', 'POST', { action: 'wa_unread', params: { tabId: tabArg, limit } });
-      d = r.data || {};
-    }
+    const d = await waExec('wa_unread', { tabId: tabArg, limit });
     if (d.error) console.log(d.error);
     console.log(`WHATSAPP_NO_LEIDOS (${d.unreadCount || 0}) [tab:${d.tabId}]`);
     for (const c of d.chats || []) {
-      console.log(`- ${c.unread > 0 ? `[${c.unread} NUEVOS] ` : ''}${c.name}${c.time ? ` (${c.time})` : ''}: ${c.preview || '(sin vista previa)'}`);
+      console.log(`- ${c.unread > 0 ? `[${c.unread} NUEVOS] ` : ''}${c.name}${c.time ? ` (${c.time})` : ''}${waPreviewTag(c.preview)}: ${c.preview || '(sin vista previa)'}`);
     }
     return;
   } else if (cmd === 'wa-chat') {
@@ -288,14 +317,7 @@ async function main() {
     const tabArg = parseTabArg(rest[rest.length - 1]);
     const nameParts = tabArg ? rest.slice(0, -1) : rest;
     const chatName = nameParts.join(' ').trim();
-    let r = await call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, tabId: tabArg } });
-    let d = r.data || {};
-    if (d.error && /no hay pestaña|no encontr/i.test(d.error)) {
-      await call('/api/ext/exec', 'POST', { action: 'open', params: { url: 'https://web.whatsapp.com', active: true, waitLoad: true } });
-      await new Promise((res) => setTimeout(res, 4500));
-      r = await call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, tabId: tabArg } });
-      d = r.data || {};
-    }
+    const d = await waExec('wa_chat', { name: chatName, tabId: tabArg });
     if (d.error) console.log(d.error);
     else {
       console.log(`CHAT: ${d.chatTitle} [tab:${d.tabId}]`);

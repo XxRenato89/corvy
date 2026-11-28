@@ -99,6 +99,36 @@ function waitTabComplete(tabId, timeoutMs = 12000) {
   });
 }
 
+// Tras una acción: si la pestaña empezó a navegar, espera la carga; si no, espera 300 ms sin cambios en el DOM
+// (máximo 2,5 s). Devuelve cuánto esperó. Nunca falla: si la página se fue a mitad de camino, solo espera la carga.
+async function settleTab(tabId) {
+  const t0 = Date.now();
+  await sleep(60); // la navegación que dispara un clic tarda unos ms en marcar la pestaña como "loading"
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (tab?.status === 'loading') {
+    await waitTabComplete(tabId, 8000);
+    return Date.now() - t0;
+  }
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (quietMs, maxMs) => new Promise((resolve) => {
+        let quiet;
+        const done = () => { obs.disconnect(); clearTimeout(quiet); clearTimeout(cap); resolve(); };
+        const obs = new MutationObserver(() => { clearTimeout(quiet); quiet = setTimeout(done, quietMs); });
+        obs.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+        quiet = setTimeout(done, quietMs);
+        const cap = setTimeout(done, maxMs);
+      }),
+      args: [300, 2500]
+    });
+  } catch {
+    // La página navegó mientras esperábamos: termina de cargar.
+    await waitTabComplete(tabId, 8000);
+  }
+  return Date.now() - t0;
+}
+
 // Funciones inyectadas en el DOM de la pestaña destino (incluye Shadow DOM para Firebase/Google Console)
 function domSnapshot(maxText = 12000) {
   const SENSITIVE_RE = /(paypal|webpay|transbank|mercadopago|stripe\.com|bancoestado|bancochile|santander|bci\.cl|scotiabank|itau|checkout)/i;
@@ -550,6 +580,9 @@ async function handleAction(action, params = {}) {
         if (waCheck?.sentVia) result.sentVia = waCheck.sentVia;
       }
     }
+    // Espera a que la página reaccione antes de responder: así el modelo no duerme a ciegas (Start-Sleep) ni
+    // relee la página antes de tiempo. scroll y select no cambian la página: responden al tiro.
+    if (action === 'click' || action === 'type' || action === 'key') result.settledMs = await settleTab(tab.id);
     return { tabId: tab.id, ...result };
   }
   if (action === 'play_video') {

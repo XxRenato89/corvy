@@ -1,297 +1,164 @@
 <template>
-  <div class="flex flex-col gap-3.5 md:gap-5">
-    <!-- Cabecera (.screen-head Console) -->
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <div class="text-xs text-muted-foreground">PC, Móvil, Multimedia y Portapapeles</div>
-        <h2 class="m-0 font-display text-h3 md:text-[30px] font-semibold tracking-heading leading-heading">
-          Control & Dispositivos
-        </h2>
+  <div class="flex flex-col gap-5 md:gap-6">
+    <!-- Cabecera del diseño -->
+    <div class="flex flex-wrap items-start justify-between gap-6">
+      <div class="min-w-0">
+        <span class="eyebrow">Tu espacio de trabajo</span>
+        <h2 class="m-0 mt-4 font-display headline text-[32px] md:text-[42px] text-foreground">Tu PC y tu celular.<br><em>A un toque.</em></h2>
+        <p class="m-0 mt-3 text-sm md:text-[15px] text-muted-foreground">Pantallas, luces, música, ventanas y portapapeles, sin gastar tokens.</p>
       </div>
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          class="min-h-9.5 px-3.5 rounded-sm border border-border bg-surface md:bg-surface-2 text-foreground text-ui font-medium cursor-pointer"
-          :disabled="loading"
-          @click="refreshAll(true)"
-        >
-          {{ loading ? 'Actualizando…' : 'Actualizar' }}
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" class="inline-flex items-center gap-2 min-h-10 px-4 rounded-md border border-border bg-surface-2 text-ui font-medium text-foreground cursor-pointer hover:border-border-strong" :disabled="loading" @click="refreshAll(true)">
+          <RefreshCw class="size-4" :class="loading ? 'animate-spin' : ''" aria-hidden="true" /> {{ loading ? 'Actualizando…' : 'Actualizar' }}
         </button>
         <button
           type="button"
-          class="min-h-9.5 px-4 rounded-sm border text-ui font-semibold cursor-pointer"
-          :class="hw.away
-            ? 'border-bad bg-bad text-white'
-            : 'border-primary bg-primary text-primary-foreground'"
+          class="inline-flex items-center gap-2 min-h-10 px-4 rounded-md text-ui font-semibold cursor-pointer"
+          :class="hw.away ? 'bg-bad text-destructive-foreground' : 'bg-primary text-primary-foreground hover:brightness-110'"
           :disabled="hwBusy"
           @click="runHardware(hw.away ? 'stealth_off' : 'stealth_on')"
-        >
-          {{ hw.away ? 'Restaurar modo normal' : 'Simular apagado' }}
-        </button>
+        ><Moon class="size-4" aria-hidden="true" /> {{ hw.away ? 'Restaurar modo normal' : 'Simular apagado' }}</button>
       </div>
     </div>
 
-    <!-- Grid 2: Estación Windows + Celular Android -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 md:gap-4">
-      <div class="p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col justify-between gap-3">
-        <div class="flex items-center justify-between gap-3">
-          <div class="min-w-0">
+    <!-- Dispositivos: PC y celular -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-label="PC con Windows">
+        <div class="flex items-center gap-3.5">
+          <span class="grid place-items-center w-12 h-12 shrink-0 rounded-xl bg-soft text-primary"><MonitorIcon class="size-6" aria-hidden="true" /></span>
+          <div class="min-w-0 flex-1">
             <div class="text-xs text-muted-foreground">Estación Windows</div>
-            <h3 class="m-0 text-base font-semibold truncate">{{ store.status?.host || 'PC Local' }}</h3>
+            <h3 class="m-0 font-display text-lg font-semibold truncate">{{ store.status?.host || 'PC local' }}</h3>
           </div>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap shrink-0">
-            {{ store.status ? `${store.status.uptimeHours} h encendido` : 'Activo' }}
-          </span>
+          <span class="px-2.5 py-1 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">{{ store.status ? `${store.status.uptimeHours} h encendido` : 'Activo' }}</span>
         </div>
-
-        <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-border">
-          <button
-            type="button"
-            class="min-h-9.5 px-3 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-ui font-medium cursor-pointer"
-            @click="runSystemAction('lock')"
-          >Bloquear</button>
-          <button
-            type="button"
-            class="min-h-9.5 px-3 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-ui font-medium cursor-pointer"
-            @click="runSystemAction('screenoff')"
-          >Apagar pantalla</button>
-          <MonitorButtons btn="min-h-9.5 px-3 rounded-sm border bg-surface-2 md:bg-background text-ui font-medium cursor-pointer disabled:opacity-60" />
-          <button
-            type="button"
-            class="min-h-9.5 px-3 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-ui font-medium cursor-pointer"
-            @click="takeScreenshot"
-          >Captura</button>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          <button type="button" :class="TILE" @click="runSystemAction('lock')"><Lock class="size-5" aria-hidden="true" /> Bloquear</button>
+          <button type="button" :class="TILE" @click="runSystemAction('screenoff')"><MonitorOff class="size-5" aria-hidden="true" /> Apagar pantalla</button>
+          <button type="button" :class="TILE" @click="takeScreenshot"><Camera class="size-5" aria-hidden="true" /> Captura</button>
+          <MonitorButtons icon :btn="TILE" />
         </div>
-      </div>
+      </section>
 
-      <div class="p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col justify-between gap-3">
-        <div class="flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <div class="text-xs text-muted-foreground">corvyOS Móvil</div>
-            <h3 class="m-0 text-base font-semibold truncate">
-              {{ phoneDev ? (phoneDev.charging ? `Cargando · ${phoneDev.level}%` : `${phoneDev.level}% de batería`) : 'Celular vinculado' }}
-            </h3>
+      <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-label="Celular">
+        <div class="flex items-center gap-3.5">
+          <span class="grid place-items-center w-12 h-12 shrink-0 rounded-xl bg-soft-cool text-cool"><Smartphone class="size-6" aria-hidden="true" /></span>
+          <div class="min-w-0 flex-1">
+            <div class="text-xs text-muted-foreground">corvyOS móvil</div>
+            <h3 class="m-0 font-display text-lg font-semibold truncate">{{ phoneDev ? (phoneDev.charging ? 'Cargando' : 'Batería') : 'Celular vinculado' }}</h3>
           </div>
-          <span v-if="phoneDev?.level != null" class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap shrink-0">
-            {{ phoneDev.level }}%
-          </span>
+          <span v-if="phoneDev?.level != null" class="font-display text-[28px] leading-none font-semibold tabular-nums">{{ phoneDev.level }}<small class="text-sm text-muted-foreground">%</small></span>
         </div>
-
-        <div class="grid grid-cols-2 gap-2 pt-2.5 border-t border-border">
-          <button
-            type="button"
-            class="min-h-9.5 px-3 rounded-sm border border-primary bg-soft text-foreground text-ui font-semibold cursor-pointer"
-            @click="triggerRingPhone"
-          >Hacer sonar teléfono</button>
-          <button
-            type="button"
-            class="min-h-9.5 px-3 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-ui font-medium cursor-pointer"
-            @click="openUrlModal = true"
-          >Enviar enlace</button>
+        <div v-if="phoneDev?.level != null" class="h-1.5 rounded-full bg-muted overflow-hidden" role="img" :aria-label="`Batería ${phoneDev.level}%`">
+          <span class="block h-full rounded-full" :class="phoneDev.level <= 15 ? 'bg-meter-bad' : phoneDev.level <= 35 ? 'bg-meter-warn' : 'bg-meter-ok'" :style="{ width: `${phoneDev.level}%` }"></span>
         </div>
-      </div>
+        <div class="grid grid-cols-2 gap-2.5 mt-auto">
+          <button type="button" :class="TILE" @click="triggerRingPhone"><BellRing class="size-5" aria-hidden="true" /> Hacer sonar</button>
+          <button type="button" :class="TILE" @click="openUrlModal = true"><Link2 class="size-5" aria-hidden="true" /> Enviar enlace</button>
+        </div>
+      </section>
     </div>
 
-    <!-- Hardware directo: GPU RX 570 + Corsair iCUE RGB -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 md:gap-4">
-      <!-- GPU RX 570 -->
-      <div class="p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
-        <div class="flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <h3 class="m-0 text-md md:text-base font-semibold truncate">{{ hw.gpu?.name || 'GPU AMD Radeon' }}</h3>
-            <div class="text-xs text-muted-foreground font-mono tabular-nums mt-0.5">
-              {{ hw.gpu?.ok ? `${hw.gpu.isDefault ? 'Default · Zero RPM' : 'Perfil XML activo'} · ${hw.gpu.fan?.curSpeed ?? 0} RPM` : 'Sin lectura ADL2' }}
-            </div>
-          </div>
-          <span
-            class="text-2xs font-semibold tabular-nums px-2 py-0.5 rounded-full border shrink-0"
-            :class="hw.gpu?.isDefault ? 'border-ok text-ok' : 'border-primary bg-soft text-primary'"
-          >{{ hw.gpu?.isDefault ? 'Default' : 'XML' }}</span>
+    <!-- Multimedia: controles de reproductor -->
+    <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col sm:flex-row sm:items-center justify-between gap-5" aria-label="Multimedia del PC">
+      <div class="flex items-center gap-3.5">
+        <span class="grid place-items-center w-12 h-12 shrink-0 rounded-xl bg-tertiary text-tertiary-foreground"><Music class="size-6" aria-hidden="true" /></span>
+        <div>
+          <h3 class="m-0 font-display text-lg font-semibold">Multimedia del PC</h3>
+          <span class="text-xs text-muted-foreground">Teclas directas · 0 tokens</span>
         </div>
+      </div>
+      <div class="flex items-center justify-center gap-2.5">
+        <button type="button" :class="ROUND" aria-label="Anterior" title="Anterior" @click="sendMediaKey('prev')"><SkipBack class="size-5" aria-hidden="true" /></button>
+        <button type="button" class="grid place-items-center w-14 h-14 rounded-full border-0 bg-primary text-primary-foreground cursor-pointer hover:brightness-110" aria-label="Reproducir o pausar" title="Play / Pausa" @click="sendMediaKey('play_pause')"><Play class="size-6" aria-hidden="true" /></button>
+        <button type="button" :class="ROUND" aria-label="Siguiente" title="Siguiente" @click="sendMediaKey('next')"><SkipForward class="size-5" aria-hidden="true" /></button>
+        <span class="w-px h-8 mx-2 bg-border" aria-hidden="true"></span>
+        <button type="button" :class="ROUND" aria-label="Bajar volumen" title="Bajar volumen" @click="sendMediaKey('volume_down')"><Volume1 class="size-5" aria-hidden="true" /></button>
+        <button type="button" :class="ROUND" aria-label="Silenciar" title="Silenciar" @click="sendMediaKey('volume_mute')"><VolumeX class="size-5" aria-hidden="true" /></button>
+        <button type="button" :class="ROUND" aria-label="Subir volumen" title="Subir volumen" @click="sendMediaKey('volume_up')"><Volume2 class="size-5" aria-hidden="true" /></button>
+      </div>
+    </section>
 
-        <div class="flex items-center gap-2 flex-wrap pt-2 border-t border-border">
-          <button
-            type="button"
-            class="min-h-9 px-3 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-ui font-medium cursor-pointer"
-            :disabled="hwBusy"
-            @click="runHardware('gpu_default')"
-          >Volver a Default</button>
-          <select
-            v-model="selectedXml"
-            class="min-h-9 px-2.5 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-ui"
-            aria-label="Perfil XML de GPU"
-          >
+    <!-- Hardware: GPU y luces RGB -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-label="Tarjeta de video">
+        <div class="flex items-center gap-3.5">
+          <span class="grid place-items-center w-12 h-12 shrink-0 rounded-xl bg-soft text-primary"><Cpu class="size-6" aria-hidden="true" /></span>
+          <div class="min-w-0 flex-1">
+            <h3 class="m-0 font-display text-lg font-semibold truncate">{{ hw.gpu?.name || 'GPU AMD Radeon' }}</h3>
+            <div class="text-xs text-muted-foreground tabular-nums truncate">{{ hw.gpu?.ok ? `${hw.gpu.isDefault ? 'Default · Zero RPM' : 'Perfil XML activo'} · ${hw.gpu.fan?.curSpeed ?? 0} RPM` : 'Sin lectura ADL2' }}</div>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-2xs font-semibold" :class="hw.gpu?.isDefault ? 'bg-muted text-muted-foreground' : 'bg-soft text-primary'">{{ hw.gpu?.isDefault ? 'Default' : 'XML' }}</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 mt-auto">
+          <select v-model="selectedXml" class="flex-1 min-w-40 min-h-10 px-3 rounded-md border border-border bg-field text-foreground text-ui" aria-label="Perfil XML de GPU">
             <option v-for="p in gpuProfiles" :key="p.name" :value="p.name">{{ p.name }}</option>
           </select>
-          <button
-            type="button"
-            class="min-h-9 px-3 rounded-sm border border-primary bg-soft text-foreground text-ui font-semibold cursor-pointer"
-            :disabled="hwBusy || !selectedXml"
-            @click="runHardware('gpu_apply', selectedXml)"
-          >Aplicar XML</button>
+          <button type="button" class="min-h-10 px-4 rounded-md bg-primary text-primary-foreground text-ui font-semibold cursor-pointer disabled:opacity-50" :disabled="hwBusy || !selectedXml" @click="runHardware('gpu_apply', selectedXml)">Aplicar perfil</button>
+          <button type="button" class="min-h-10 px-4 rounded-md border border-border bg-transparent text-ui font-medium text-foreground cursor-pointer hover:border-border-strong" :disabled="hwBusy" @click="runHardware('gpu_default')">Volver a Default</button>
         </div>
-      </div>
+      </section>
 
-      <!-- Corsair iCUE SDK -->
-      <div class="p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
-        <div class="flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <h3 class="m-0 text-md md:text-base font-semibold">Corsair iCUE RGB</h3>
-            <div class="text-xs text-muted-foreground truncate mt-0.5">{{ rgbDevicesText }}</div>
+      <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-label="Luces RGB">
+        <div class="flex items-center gap-3.5">
+          <span class="grid place-items-center w-12 h-12 shrink-0 rounded-xl" :class="hw.rgb?.off ? 'bg-muted text-muted-foreground' : 'bg-soft-cool text-cool'"><Lightbulb class="size-6" aria-hidden="true" /></span>
+          <div class="min-w-0 flex-1">
+            <h3 class="m-0 font-display text-lg font-semibold">Corsair iCUE RGB</h3>
+            <div class="text-xs text-muted-foreground truncate">{{ rgbDevicesText }}</div>
           </div>
-          <span
-            class="text-2xs font-semibold tabular-nums px-2 py-0.5 rounded-full border shrink-0"
-            :class="hw.rgb?.off ? 'border-border text-muted-foreground' : 'border-ok text-ok'"
-          >{{ hw.rgb?.off ? 'Apagadas' : 'Encendidas' }}</span>
+          <Switch :model-value="!hw.rgb?.off" aria-label="Luces RGB" :class="hwBusy ? 'pointer-events-none opacity-60' : ''" @update:model-value="runHardware($event ? 'rgb_on' : 'rgb_off')" />
         </div>
-
-        <div class="grid grid-cols-2 gap-2 pt-2 border-t border-border">
-          <button
-            type="button"
-            class="min-h-9 px-3 rounded-sm border text-ui font-medium cursor-pointer"
-            :class="hw.rgb?.off
-              ? 'border-border bg-surface-2 md:bg-background text-foreground'
-              : 'border-primary bg-primary text-primary-foreground font-semibold'"
-            :disabled="hwBusy"
-            @click="runHardware('rgb_off')"
-          >Apagar luces</button>
-          <button
-            type="button"
-            class="min-h-9 px-3 rounded-sm border text-ui font-medium cursor-pointer"
-            :class="hw.rgb?.off
-              ? 'border-primary bg-primary text-primary-foreground font-semibold'
-              : 'border-border bg-surface-2 md:bg-background text-foreground'"
-            :disabled="hwBusy"
-            @click="runHardware('rgb_on')"
-          >Encender luces</button>
-        </div>
-      </div>
+        <p class="m-0 mt-auto text-xs text-muted-foreground">{{ hw.rgb?.off ? 'Las luces están apagadas.' : 'Las luces están encendidas.' }} Usa el interruptor para cambiarlas.</p>
+      </section>
     </div>
 
-    <!-- Multimedia del PC -->
-    <div class="p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
-      <div class="flex items-center justify-between gap-3">
-        <h3 class="m-0 text-md md:text-base font-semibold">Multimedia del PC</h3>
-        <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">Teclas directas · 0 tokens</span>
-      </div>
-      <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
-        <button type="button" class="min-h-10 px-2.5 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-xs font-medium cursor-pointer" @click="sendMediaKey('prev')">Anterior</button>
-        <button type="button" class="min-h-10 px-2.5 rounded-sm border border-primary bg-primary text-primary-foreground text-xs font-semibold cursor-pointer" @click="sendMediaKey('play_pause')">Play / Pausa</button>
-        <button type="button" class="min-h-10 px-2.5 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-xs font-medium cursor-pointer" @click="sendMediaKey('next')">Siguiente</button>
-        <button type="button" class="min-h-10 px-2.5 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-xs font-medium cursor-pointer" @click="sendMediaKey('volume_down')">Bajar Vol.</button>
-        <button type="button" class="min-h-10 px-2.5 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-xs font-medium cursor-pointer" @click="sendMediaKey('volume_mute')">Silenciar</button>
-        <button type="button" class="min-h-10 px-2.5 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-xs font-medium cursor-pointer" @click="sendMediaKey('volume_up')">Subir Vol.</button>
-      </div>
-    </div>
-
-    <!-- Ventanas de Windows + Portapapeles Compartido -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 md:gap-4">
-      <!-- Ventanas de Windows -->
-      <div class="p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
+    <!-- Ventanas y portapapeles -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-3.5" aria-label="Ventanas de Windows">
         <div class="flex items-center justify-between gap-3">
-          <h3 class="m-0 text-md md:text-base font-semibold">Ventanas de Windows</h3>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">{{ filteredWindows.length }}</span>
+          <h3 class="m-0 flex items-center gap-2 font-display text-lg font-semibold"><AppWindow class="size-5 text-primary" aria-hidden="true" /> Ventanas abiertas</h3>
+          <span class="px-2.5 py-0.5 rounded-full bg-muted text-2xs font-semibold tabular-nums text-muted-foreground">{{ filteredWindows.length }}</span>
         </div>
-
-        <div class="relative flex items-center">
-          <input
-            v-model="windowSearch"
-            type="text"
-            class="w-full min-h-9.5 pl-3 pr-9 rounded-sm border border-border bg-background text-foreground text-ui focus:border-primary outline-none"
-            placeholder="Filtrar ventanas…"
-            aria-label="Buscar ventana"
-          >
-          <button
-            v-if="windowSearch"
-            type="button"
-            class="absolute right-1.5 w-7 h-7 rounded-sm border-0 bg-transparent text-muted-foreground hover:text-foreground cursor-pointer"
-            @click="windowSearch = ''"
-          >×</button>
-        </div>
-
-        <div v-if="filteredWindows.length" class="flex flex-col max-h-64 overflow-y-auto">
-          <div
-            v-for="w in filteredWindows"
-            :key="`${w.id}-${w.title}`"
-            class="flex items-center justify-between gap-2.5 py-2.5 border-b border-border first:pt-0 last:border-b-0 last:pb-0"
-          >
+        <label class="flex items-center gap-2 min-h-10 px-3 rounded-md border border-border bg-field text-muted-foreground focus-within:border-primary">
+          <Search class="size-4 shrink-0" aria-hidden="true" />
+          <input v-model="windowSearch" type="text" class="w-full bg-transparent border-0 outline-none text-ui text-foreground" placeholder="Filtrar ventanas…" aria-label="Buscar ventana">
+          <button v-if="windowSearch" type="button" class="size-7 grid place-items-center rounded-md border-0 bg-transparent text-muted-foreground hover:text-foreground cursor-pointer" aria-label="Limpiar filtro" @click="windowSearch = ''"><X class="size-4" aria-hidden="true" /></button>
+        </label>
+        <div v-if="filteredWindows.length" class="flex flex-col max-h-72 overflow-y-auto -mx-1">
+          <div v-for="w in filteredWindows" :key="`${w.id}-${w.title}`" class="group flex items-center gap-3 px-2 py-2 rounded-lg hover:bg-muted">
+            <span class="grid place-items-center w-9 h-9 shrink-0 rounded-md bg-surface border border-border text-2xs font-mono font-semibold text-muted-foreground uppercase">{{ String(w.process || '?').slice(0, 2) }}</span>
             <div class="min-w-0 flex-1">
               <div class="text-ui font-medium truncate" :title="w.title">{{ w.title }}</div>
               <div class="text-2xs font-mono tabular-nums text-muted-foreground truncate">{{ w.process }} #{{ w.id }}</div>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                class="min-h-7.5 px-2.5 rounded-sm border border-border bg-surface-2 md:bg-background text-xs font-medium cursor-pointer"
-                @click="focusWin(w)"
-              >Foco</button>
-              <button
-                type="button"
-                class="min-h-7.5 px-2 rounded-sm border border-bad/40 bg-transparent text-bad text-xs cursor-pointer"
-                @click="closeWin(w)"
-              >×</button>
-            </div>
+            <button type="button" class="w-8 h-8 grid place-items-center rounded-md border-0 bg-transparent text-muted-foreground hover:text-primary cursor-pointer" :aria-label="`Traer al frente ${w.title}`" title="Traer al frente" @click="focusWin(w)"><Maximize2 class="size-4" aria-hidden="true" /></button>
+            <button type="button" class="w-8 h-8 grid place-items-center rounded-md border-0 bg-transparent text-muted-foreground hover:text-bad cursor-pointer" :aria-label="`Cerrar ${w.title}`" title="Cerrar ventana" @click="closeWin(w)"><X class="size-4" aria-hidden="true" /></button>
           </div>
         </div>
-        <div v-else class="text-ui text-muted-foreground py-2">
-          {{ windowSearch ? 'No hay ventanas con ese nombre.' : 'No se detectaron ventanas abiertas.' }}
-        </div>
-      </div>
+        <div v-else class="text-ui text-muted-foreground py-2">{{ windowSearch ? 'No hay ventanas con ese nombre.' : 'No se detectaron ventanas abiertas.' }}</div>
+      </section>
 
-      <!-- Portapapeles Compartido -->
-      <div class="p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
+      <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-3.5" aria-label="Portapapeles compartido">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <h3 class="m-0 text-md md:text-base font-semibold">Portapapeles Compartido</h3>
-            <div class="text-xs text-muted-foreground">Sincronización bidireccional PC ↔ Celular</div>
+            <h3 class="m-0 flex items-center gap-2 font-display text-lg font-semibold"><ClipboardList class="size-5 text-primary" aria-hidden="true" /> Portapapeles</h3>
+            <span class="text-xs text-muted-foreground">Compartido entre el PC y el celular</span>
           </div>
-          <button
-            type="button"
-            class="text-xs font-semibold text-cool bg-transparent border-0 cursor-pointer hover:underline"
-            @click="loadClipboard"
-          >Refrescar</button>
+          <button type="button" class="w-9 h-9 grid place-items-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer" aria-label="Refrescar portapapeles" title="Refrescar" @click="loadClipboard"><RefreshCw class="size-4" aria-hidden="true" /></button>
         </div>
-
-        <textarea
-          v-model="clipText"
-          rows="4"
-          placeholder="Texto del portapapeles de Windows…"
-          aria-label="Portapapeles"
-          class="w-full p-2.5 rounded-sm border border-border bg-background text-foreground text-ui focus:border-primary outline-none resize-y"
-        ></textarea>
-
-        <div class="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            class="min-h-9 px-3 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-xs font-medium cursor-pointer"
-            @click="copyHere"
-          >Copiar aquí</button>
-          <button
-            type="button"
-            class="min-h-9 px-3 rounded-sm border border-primary bg-primary text-primary-foreground text-xs font-semibold cursor-pointer"
-            @click="sendToPcClipboard"
-          >Enviar al PC</button>
-          <button
-            type="button"
-            class="min-h-9 px-3 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-xs font-medium cursor-pointer"
-            @click="sendToPhoneClipboard"
-          >Enviar al celular</button>
+        <textarea v-model="clipText" rows="4" placeholder="Texto del portapapeles de Windows…" aria-label="Portapapeles" class="w-full p-3 rounded-md border border-border bg-field text-foreground text-ui focus:border-primary outline-none resize-y"></textarea>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" class="inline-flex items-center gap-2 min-h-9 px-3.5 rounded-md bg-primary text-primary-foreground text-xs font-semibold cursor-pointer hover:brightness-110" @click="sendToPcClipboard"><MonitorIcon class="size-4" aria-hidden="true" /> Enviar al PC</button>
+          <button type="button" class="inline-flex items-center gap-2 min-h-9 px-3.5 rounded-md border border-border bg-transparent text-xs font-medium text-foreground cursor-pointer hover:border-border-strong" @click="sendToPhoneClipboard"><Smartphone class="size-4" aria-hidden="true" /> Enviar al celular</button>
+          <button type="button" class="inline-flex items-center gap-2 min-h-9 px-3.5 rounded-md border border-border bg-transparent text-xs font-medium text-foreground cursor-pointer hover:border-border-strong" @click="copyHere"><Copy class="size-4" aria-hidden="true" /> Copiar aquí</button>
         </div>
-
-        <div v-if="clipHistory.length" class="flex flex-col gap-1.5 pt-2 border-t border-border">
-          <div class="text-xs text-muted-foreground">Historial reciente</div>
+        <div v-if="clipHistory.length" class="flex flex-col gap-1.5 pt-3 border-t border-border">
+          <div class="text-[10px] font-medium tracking-[0.14em] uppercase text-muted-foreground">Historial reciente</div>
           <div class="flex gap-1.5 overflow-x-auto pb-1">
-            <button
-              v-for="(h, idx) in clipHistory"
-              :key="idx"
-              type="button"
-              class="min-h-7.5 px-2.5 rounded-sm border border-border bg-background text-xs font-mono tabular-nums truncate max-w-xs cursor-pointer"
-              :title="h"
-              @click="clipText = h"
-            >{{ h }}</button>
+            <button v-for="(h, idx) in clipHistory" :key="idx" type="button" class="min-h-8 px-3 rounded-full border border-border bg-surface text-xs truncate max-w-56 cursor-pointer hover:border-border-strong" :title="h" @click="clipText = h">{{ h }}</button>
           </div>
         </div>
-      </div>
+      </section>
     </div>
 
     <!-- MODAL PARA ENVIAR ENLACE AL TELÉFONO -->
@@ -300,7 +167,7 @@
       class="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4"
       @click.self="openUrlModal = false"
     >
-      <div class="w-full max-w-md p-5 bg-surface-2 border border-border rounded-lg flex flex-col gap-3.5">
+      <div class="w-full max-w-md p-6 bg-surface-2 border border-border rounded-xl flex flex-col gap-4 shadow-2xl">
         <div class="flex items-center justify-between">
           <h3 class="m-0 text-base font-semibold">Enviar enlace al celular</h3>
           <button type="button" class="text-muted-foreground hover:text-foreground bg-transparent border-0 cursor-pointer" @click="openUrlModal = false">×</button>
@@ -326,7 +193,13 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { api, copyToClipboard, loadStatus, store, takeScreenshot, toast } from '@/store';
+import { AppWindow, BellRing, Camera, ClipboardList, Copy, Cpu, Lightbulb, Link2, Lock, Maximize2, Monitor as MonitorIcon, MonitorOff, Moon, Music, Play, RefreshCw, Search, SkipBack, SkipForward, Smartphone, Volume1, Volume2, VolumeX, X } from 'lucide-vue-next';
 import MonitorButtons from '@/components/MonitorButtons.vue';
+import Switch from '@/components/ui/Switch.vue';
+
+// Baldosas de acción y botones redondos del reproductor (mismo estilo del rediseño).
+const TILE = 'flex flex-col items-start gap-2.5 min-h-20 p-3.5 rounded-lg border border-border bg-surface text-left text-ui font-medium text-foreground cursor-pointer hover:border-border-strong transition-colors disabled:opacity-60';
+const ROUND = 'grid place-items-center w-11 h-11 rounded-full border border-border bg-surface text-foreground cursor-pointer hover:border-border-strong';
 
 const loading = ref(false);
 const hwBusy = ref(false);

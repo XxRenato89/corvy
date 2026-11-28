@@ -87,6 +87,37 @@ public static class CorvyTheme {
 
   [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
 
+  // Ícono de menú desde la fuente de íconos de Windows (Segoe MDL2 Assets): sin archivos de imagen extra.
+  public static Bitmap Glyph(string glyph, Color color) {
+    var bmp = new Bitmap(20, 20);
+    using (var g = Graphics.FromImage(bmp))
+    using (var font = new Font("Segoe MDL2 Assets", 10.5f))
+    using (var b = new SolidBrush(color)) {
+      g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+      var sz = g.MeasureString(glyph, font);
+      g.DrawString(glyph, font, b, (20 - sz.Width) / 2 + 1, (20 - sz.Height) / 2 + 1);
+    }
+    return bmp;
+  }
+  public static Bitmap Dot(Color color) {
+    var bmp = new Bitmap(20, 20);
+    using (var g = Graphics.FromImage(bmp)) {
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      using (var halo = new SolidBrush(Color.FromArgb(60, color))) g.FillEllipse(halo, 4, 4, 12, 12);
+      using (var b = new SolidBrush(color)) g.FillEllipse(b, 7, 7, 6, 6);
+    }
+    return bmp;
+  }
+  public static Bitmap Scaled(Image img, int size) {
+    var bmp = new Bitmap(size, size);
+    using (var g = Graphics.FromImage(bmp)) {
+      g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      g.DrawImage(img, new Rectangle(0, 0, size, size));
+    }
+    return bmp;
+  }
+
   // corvy.ico trae sus tamaños en PNG, que GDI+ no dibuja bien con DrawIcon: se lee el PNG de 64 px directo.
   public static Image LoadIcoPng(string path, int want) {
     byte[] d = System.IO.File.ReadAllBytes(path);
@@ -137,10 +168,33 @@ public class CorvyRenderer : ToolStripProfessionalRenderer {
     e.TextColor = tag == "sub" ? CorvyTheme.Sub : CorvyTheme.Ink;
     base.OnRenderItemText(e);
   }
+  // Resaltado redondeado con franja índigo y separadores con margen (estilo del rediseño del panel).
   protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
-    if (e.Item.Tag != null || !e.Item.Selected) return; // la cabecera no se resalta
-    var r = new Rectangle(2, 0, e.Item.Width - 4, e.Item.Height);
-    using (var b = new SolidBrush(CorvyTheme.Surface)) e.Graphics.FillRectangle(b, r);
+    if (e.Item.Tag != null || !e.Item.Selected || !e.Item.Enabled) return; // la cabecera no se resalta
+    var g = e.Graphics;
+    g.SmoothingMode = SmoothingMode.AntiAlias;
+    var r = new Rectangle(6, 1, e.Item.Width - 12, e.Item.Height - 2);
+    using (var path = Rounded(r, 6))
+    using (var b = new SolidBrush(CorvyTheme.Surface)) g.FillPath(b, path);
+    using (var a = new SolidBrush(CorvyTheme.Accent)) g.FillRectangle(a, 8, r.Top + 6, 3, r.Height - 12);
+  }
+  protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e) {
+    int y = e.Item.Height / 2;
+    using (var p = new Pen(CorvyTheme.Border)) e.Graphics.DrawLine(p, 14, y, e.Item.Width - 14, y);
+  }
+  protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) {
+    var r = new Rectangle(0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+    using (var p = new Pen(CorvyTheme.Border)) e.Graphics.DrawRectangle(p, r);
+  }
+  static GraphicsPath Rounded(Rectangle r, int rad) {
+    var p = new GraphicsPath();
+    int d = rad * 2;
+    p.AddArc(r.X, r.Y, d, d, 180, 90);
+    p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+    p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+    p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+    p.CloseFigure();
+    return p;
   }
 }
 
@@ -177,39 +231,48 @@ $notifyIcon.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $menu.Renderer = New-Object CorvyRenderer
-$menu.ShowImageMargin = $false
-$menu.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
-$menu.Padding = New-Object System.Windows.Forms.Padding(2, 6, 2, 6)
+$menu.ShowImageMargin = $true
+$menu.ImageScalingSize = New-Object System.Drawing.Size(20, 20)
+$menu.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+$menu.Padding = New-Object System.Windows.Forms.Padding(4, 8, 4, 8)
+$menu.MinimumSize = New-Object System.Drawing.Size(250, 0)
 
-function New-MenuItem([string]$text, [string]$keys = "") {
+# Íconos de Segoe MDL2 Assets (códigos de la fuente de íconos de Windows).
+$G = @{ panel = [string][char]0xE8A7; quick = [string][char]0xE765; folder = [string][char]0xE8B7; forge = [string][char]0xE790; pause = [string][char]0xE769; play = [string][char]0xE768; restart = [string][char]0xE72C; exit = [string][char]0xE7E8 }
+function New-MenuItem([string]$text, [string]$keys = "", [string]$glyph = "") {
   $it = New-Object System.Windows.Forms.ToolStripMenuItem($text)
   if ($keys) { $it.ShortcutKeyDisplayString = $keys }
-  $it.Padding = New-Object System.Windows.Forms.Padding(6, 5, 6, 5)
+  if ($glyph) { $it.Image = [CorvyTheme]::Glyph($glyph, [CorvyTheme]::Sub) }
+  $it.Padding = New-Object System.Windows.Forms.Padding(8, 6, 8, 6)
   [void]$menu.Items.Add($it)
   return $it
 }
 
-# Cabecera: nombre y estado en vivo (no hacen nada al pulsarlas).
-$itemHead = New-MenuItem "Corvy"
+# Cabecera: logo, nombre y estado en vivo con su punto de color (no hacen nada al pulsarlas).
+$itemHead = New-MenuItem "corvy"
 $itemHead.Tag = "head"
-$itemHead.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 10.5)
+$itemHead.Image = [CorvyTheme]::Scaled($baseImg, 20)
+$itemHead.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
 $itemState = New-MenuItem "Iniciando..."
 $itemState.Tag = "sub"
 $itemState.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$StateDots = @{ idle = [CorvyTheme]::Dot([CorvyTheme]::Ok); busy = [CorvyTheme]::Dot([CorvyTheme]::Accent); paused = [CorvyTheme]::Dot([CorvyTheme]::Off) }
+$itemState.Image = $StateDots.paused
 $menu.Items.Add("-") | Out-Null
 $itemPanel   = New-MenuItem "Abrir corvyOS"
-$itemPanel.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 9.5)
-$itemQuick   = New-MenuItem "Comando rápido" "Ctrl+Alt+K"
-$itemFolder  = New-MenuItem "Carpeta de archivos"
-# Forja Studio es una skill local opcional: el acceso solo aparece si está instalada.
+$itemPanel.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 10)
+$itemPanel.Image = [CorvyTheme]::Glyph($G.panel, [CorvyTheme]::Accent)
+$itemQuick   = New-MenuItem "Comando rápido" "Ctrl+Alt+K" $G.quick
+$itemFolder  = New-MenuItem "Carpeta de archivos" "" $G.folder
+# Forge Studio (antes Forja Studio) es una skill local opcional: el acceso solo aparece si está instalada.
 $ForjaStudio = Join-Path $RootDir "workspace\.agents\skills\forja\scripts\studio-server.js"
 $itemForja = $null
-if (Test-Path $ForjaStudio) { $itemForja = New-MenuItem "Forja Studio" }
+if (Test-Path $ForjaStudio) { $itemForja = New-MenuItem "Forge Studio" "" $G.forge }
 $menu.Items.Add("-") | Out-Null
-$itemToggle  = New-MenuItem "Pausar Corvy"
-$itemRestart = New-MenuItem "Reiniciar Corvy"
+$itemToggle  = New-MenuItem "Pausar Corvy" "" $G.pause
+$itemRestart = New-MenuItem "Reiniciar Corvy" "" $G.restart
 $menu.Items.Add("-") | Out-Null
-$itemExit    = New-MenuItem "Salir"
+$itemExit    = New-MenuItem "Salir" "" $G.exit
 
 $script:QuickForm = $null
 function Show-QuickCommandBox {
@@ -356,7 +419,10 @@ function Update-TrayUI {
   $notifyIcon.Icon = $Icons[$state]
   $notifyIcon.Text = Limit-Text "Corvy · $line" 63  # límite de Windows para el tooltip
   $itemState.Text = Limit-Text $line 48
+  $itemState.Image = $StateDots[$state]
   $itemToggle.Text = if ($script:Enabled) { "Pausar Corvy" } else { "Reanudar Corvy" }
+  $toggleGlyph = if ($script:Enabled) { $G.pause } else { $G.play }
+  $itemToggle.Image = [CorvyTheme]::Glyph($toggleGlyph, [CorvyTheme]::Sub)
 }
 
 $itemToggle.Add_Click({

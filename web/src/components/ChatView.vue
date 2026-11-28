@@ -21,13 +21,13 @@
       @click="sideOpen = false; inspectorOpen = false"
     ></div>
 
-    <!-- Conversaciones: columna fija en pantallas grandes y cajón en las chicas -->
-    <aside class="hidden lg:flex w-68 shrink-0 min-h-0 flex-col bg-surface-2 border border-border rounded-lg overflow-hidden" aria-label="Conversaciones">
+    <!-- Conversaciones: columna al lado del chat en pantallas grandes; cajón en las chicas (o con la lupa del menú) -->
+    <aside class="hidden lg:flex w-72 shrink-0 min-h-0 flex-col rounded-xl border border-border bg-surface-2 overflow-hidden" aria-label="Conversaciones">
       <ConversationList :threads="threads" :active-id="activeId" :counts="threadCounts" @create="newThread()" @select="selectThread" @delete="deleteThread" />
     </aside>
     <aside
       v-if="sideOpen"
-      class="lg:hidden w-[min(19rem,88vw)] bg-surface-2 border-r border-border flex flex-col z-50 fixed inset-y-0 left-0"
+      class="w-[min(20rem,88vw)] bg-surface border-r border-border flex flex-col z-50 fixed inset-y-0 left-0 shadow-xl"
       aria-label="Conversaciones"
     >
       <ConversationList :threads="threads" :active-id="activeId" :counts="threadCounts" @create="newThread()" @select="selectThread" @delete="deleteThread" />
@@ -71,9 +71,9 @@
       >{{ clearConfirm ? 'Toca de nuevo para vaciar' : 'Vaciar historial de este hilo' }}</button>
     </aside>
 
-    <section class="flex flex-col gap-2 md:gap-3 flex-1 min-h-0 min-w-0">
+    <section class="flex flex-col gap-2 md:gap-3 flex-1 min-h-0 min-w-0" :class="isEmpty ? 'overflow-y-auto' : ''">
     <!-- Cabecera compacta: una sola fila; el motor pasa a Contexto en pantallas chicas -->
-    <header class="flex items-center gap-0.5 shrink-0 min-w-0">
+    <header class="flex items-center gap-0.5 shrink-0 min-w-0" :class="isEmpty ? 'md:hidden' : ''">
       <Button variant="ghost" size="iconSm" class="lg:hidden" type="button" :aria-label="`Conversaciones (${threads.length})`" title="Conversaciones" @click="sideOpen = true">
         <Menu class="size-4.5" aria-hidden="true" />
       </Button>
@@ -121,40 +121,34 @@
     </header>
 
     <!-- Feed de mensajes: el único bloque que hace scroll -->
-    <div class="relative flex-1 min-h-0 min-w-0 flex">
+    <div class="relative min-w-0 flex" :class="isEmpty ? 'flex-1 min-h-0 md:flex-none md:shrink-0 md:mt-auto' : 'flex-1 min-h-0'">
     <div
       ref="logEl"
-      class="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-2.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg"
+      class="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-2.5 md:p-5 text-foreground"
       @scroll.passive="onLogScroll"
     >
     <div class="w-full max-w-4xl min-h-full mx-auto flex flex-col gap-3.5 md:gap-5">
-      <div v-if="!displayedMessages.length" class="m-auto max-w-lg w-full text-center py-4 flex flex-col items-center gap-3">
-        <div class="font-display text-lg font-semibold">¿En qué trabajamos?</div>
-        <p class="m-0 text-sm text-muted-foreground">
-          Cada conversación guarda su historial, archivos y acciones ejecutadas de forma local.
-        </p>
-        <div class="grid grid-cols-2 gap-2 w-full mt-1 text-left [&>button>div:last-child]:hidden sm:[&>button>div:last-child]:block">
-          <button type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Resume mi PC: CPU, RAM y si hay algo urgente hoy')">
-            <div class="text-sm font-semibold">Estado del PC</div>
-            <div class="text-xs text-muted-foreground">CPU, RAM, GPU y pendientes</div>
-          </button>
-          <button type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Revisa mi agenda y pendientes de esta semana')">
-            <div class="text-sm font-semibold">Mi semana</div>
-            <div class="text-xs text-muted-foreground">Agenda y pendientes próximos</div>
-          </button>
-          <button v-if="featureOn('correo')" type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Revisa mis correos nuevos en Gmail')">
-            <div class="text-sm font-semibold">Correos en Gmail</div>
-            <div class="text-xs text-muted-foreground">Resumen rápido de no leídos</div>
-          </button>
-          <button v-for="q in (store.status?.ui?.quickActions || [])" :key="q.label" type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick(q.prompt)">
-            <div class="text-sm font-semibold">{{ q.label }}</div>
-            <div class="text-xs text-muted-foreground truncate">{{ q.prompt }}</div>
-          </button>
-          <button type="button" class="p-3 rounded-md bg-surface-2 md:bg-background border border-border hover:border-primary text-left cursor-pointer" @click="sendQuick('Usa Claude para revisar mis proyectos activos')">
-            <div class="text-sm font-semibold">Revisar proyectos</div>
-            <div class="text-xs text-muted-foreground">Análisis de repositorios locales</div>
-          </button>
+      <!-- Bienvenida del diseño: emblema, titular con itálica serif y tarjetas para empezar -->
+      <div v-if="isEmpty" class="m-auto md:mt-0 max-w-2xl w-full text-center pt-4 md:pt-8 flex flex-col items-center gap-4">
+        <div class="relative w-36 h-28 hidden sm:block" aria-hidden="true">
+          <span class="absolute left-0 top-7 w-34 h-16 rounded-[50%] border border-border -rotate-[35deg]"></span>
+          <span class="absolute left-3 top-9 w-30 h-12 rounded-[50%] border border-border rotate-[20deg]"></span>
+          <!-- El logo de Corvy en el emblema (va derecho aunque el cuadro esté girado) -->
+          <span class="absolute left-9.5 top-6 grid place-items-center w-17 h-17 rounded-[23px] -rotate-[9deg] overflow-hidden bg-tertiary shadow-[inset_0_0_0_1px_var(--border-strong)]">
+            <img :src="LOGO" alt="" class="w-full h-full object-cover rotate-[9deg] scale-110">
+          </span>
+          <span class="absolute right-3 top-3 w-2 h-2 rounded-full bg-[#c4a8d8]"></span>
+          <span class="absolute left-2 bottom-8 w-1.5 h-1.5 rounded-full bg-serif"></span>
+          <span class="absolute right-6 bottom-3 text-sm leading-none text-serif">+</span>
         </div>
+        <span class="eyebrow">Un espacio, infinitas ideas</span>
+        <h1 class="headline m-0 text-[40px] md:text-[60px] text-foreground">
+          Tu próxima gran idea.<br><em>Empieza por aquí.</em>
+        </h1>
+        <p class="m-0 max-w-lg text-sm md:text-[15px] leading-relaxed text-muted-foreground">
+          Hola{{ store.ownerName ? `, ${store.ownerName.split(' ')[0]}` : '' }}. Una pregunta, un plan o eso que todavía no tiene nombre.<br class="hidden md:inline">
+          Tú pones la chispa. Juntos hacemos el resto.
+        </p>
       </div>
 
       <div
@@ -162,7 +156,7 @@
         :key="msgKey(m, idx)"
         class="group shrink-0 min-w-0 rounded-lg text-sm leading-relaxed [overflow-wrap:anywhere]"
         :class="m.role === 'user'
-          ? 'self-end max-w-[92%] md:max-w-[78%] px-3.5 py-2.5 bg-soft/60 border border-primary/30 text-foreground'
+          ? 'self-end max-w-[92%] md:max-w-[78%] px-4 py-2.5 bg-soft border border-border text-foreground'
           : 'self-start w-full px-1 py-0.5 text-foreground'"
       >
         <ChatMarkdown v-if="m.role === 'bot'" :text="m.displayText" :streaming="m.streaming" />
@@ -394,49 +388,125 @@
     </div>
 
     <!-- Compositor: clip, micrófono, texto multilínea y enviar -->
-    <div class="w-full max-w-4xl mx-auto shrink-0 flex flex-col gap-1">
-    <form class="flex items-end gap-0.5 min-w-0 p-1.5 rounded-lg border border-border-strong bg-background focus-within:border-primary" @submit.prevent="send">
-      <Button variant="ghost" size="icon" type="button" :disabled="uploading" aria-label="Adjuntar archivo" title="Adjuntar archivo" @click="fileInput?.click()">
-        <Paperclip class="size-5" aria-hidden="true" />
-      </Button>
-      <Button
-        :variant="recording ? 'destructive' : 'ghost'"
-        size="icon"
-        type="button"
-        :class="recording && 'animate-pulse'"
-        :disabled="transcribing"
-        :aria-pressed="recording"
-        :aria-label="recording ? 'Terminar dictado' : 'Dictar por voz'"
-        :title="recording ? 'Terminar dictado' : 'Dictar por voz'"
-        @click="toggleMic"
-      >
-        <Mic class="size-5" aria-hidden="true" />
-      </Button>
+    <div class="w-full mx-auto shrink-0 flex flex-col gap-1.5" :class="isEmpty ? 'max-w-3xl md:mt-6' : 'max-w-4xl'">
+    <!-- Caja de mensaje del diseño: texto arriba, herramientas abajo y enviar en verde lima -->
+    <form class="flex flex-col gap-1 min-w-0 px-3.5 pt-3 pb-2.5 rounded-xl border border-input bg-surface shadow-[0_8px_24px_-12px_rgba(41,54,46,0.18)] focus-within:border-border-strong transition-colors" @submit.prevent="send">
       <textarea
         ref="inputEl"
         v-model="draft"
-        rows="1"
-        class="flex-1 min-w-0 min-h-11 max-h-[40dvh] px-1.5 py-2.5 border-0 bg-transparent text-foreground text-base md:text-sm leading-normal outline-none resize-none overflow-y-auto"
-        :placeholder="recording ? 'Escuchando… toca el micrófono al terminar' : transcribing ? 'Transcribiendo…' : 'Escribe a Corvy…'"
+        rows="2"
+        class="w-full min-w-0 min-h-12 max-h-[40dvh] px-1 py-1 border-0 bg-transparent text-foreground text-base md:text-[15px] leading-normal outline-none resize-none overflow-y-auto placeholder:text-muted-foreground"
+        :placeholder="recording ? 'Escuchando… toca el micrófono al terminar' : transcribing ? 'Transcribiendo…' : '¿Qué tienes en mente?'"
         aria-label="Mensaje para Corvy"
         @input="autoGrow"
         @keydown.enter="onEnterKey"
       ></textarea>
-      <Button v-if="draft" variant="ghost" size="iconSm" type="button" class="text-muted-foreground mb-0.5" aria-label="Borrar texto" title="Borrar" @click="clearDraft">
-        <X class="size-4" aria-hidden="true" />
-      </Button>
-      <Button
-        size="icon"
-        type="submit"
-        :disabled="uploading || (!draft.trim() && !pendingFiles.length)"
-        :aria-label="activeThreadJobs.length ? 'Agregar a la cola' : 'Enviar'"
-        :title="activeThreadJobs.length ? 'Agregar a la cola' : 'Enviar'"
-      >
-        <component :is="activeThreadJobs.length ? ListPlus : SendHorizontal" class="size-5" aria-hidden="true" />
-      </Button>
+      <div class="flex items-center gap-1">
+        <!-- Modelo: Automático deja que Corvy elija (su orquestador); los demás fuerzan uno para el próximo mensaje -->
+        <div class="relative">
+          <button
+            type="button"
+            class="inline-flex items-center gap-2 min-h-8 pl-1.5 pr-2.5 rounded-md border border-border bg-surface-2 text-[12px] font-medium text-subtle cursor-pointer hover:border-border-strong"
+            :aria-expanded="modelOpen"
+            aria-haspopup="listbox"
+            @click="modelOpen = !modelOpen"
+          >
+            <span class="grid place-items-center w-5 h-5 rounded-[5px] text-[11px] font-bold" :class="currentModel.tone">{{ currentModel.symbol }}</span>
+            <span class="max-w-40 truncate">{{ currentModel.label }}</span>
+            <ChevronDown class="size-3.5 text-muted-foreground" aria-hidden="true" />
+          </button>
+          <div v-if="modelOpen" class="absolute left-0 bottom-full mb-2 z-30 w-72 p-2 rounded-lg border border-border bg-surface shadow-xl" role="listbox" aria-label="Elige tu modelo">
+            <div class="px-2 pt-1 pb-2 flex items-baseline justify-between text-[10px] font-semibold tracking-[0.14em] uppercase text-muted-foreground">
+              Elige tu modelo <span class="normal-case tracking-normal font-normal">Para el próximo mensaje</span>
+            </div>
+            <button
+              v-for="m in modelChoices"
+              :key="m.id || 'auto'"
+              type="button"
+              role="option"
+              :aria-selected="selectedEngine === m.id"
+              class="w-full flex items-center gap-2.5 px-2 py-2 rounded-md border-0 text-left cursor-pointer"
+              :class="selectedEngine === m.id ? 'bg-soft' : 'bg-transparent hover:bg-muted'"
+              @click="selectedEngine = m.id; modelOpen = false"
+            >
+              <span class="grid place-items-center w-7 h-7 shrink-0 rounded-md text-[12px] font-bold" :class="m.tone">{{ m.symbol }}</span>
+              <span class="min-w-0 flex flex-col">
+                <span class="text-[13px] font-medium text-foreground truncate">{{ m.label }}</span>
+                <span class="text-[11px] text-muted-foreground truncate">{{ m.detail }}</span>
+              </span>
+              <Check v-if="selectedEngine === m.id" class="ml-auto size-4 text-primary" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <span class="w-px h-5 mx-1 bg-border" aria-hidden="true"></span>
+        <Button variant="ghost" size="iconSm" type="button" class="text-muted-foreground" :disabled="uploading" aria-label="Adjuntar archivo" title="Adjuntar archivo" @click="fileInput?.click()">
+          <Paperclip class="size-4.5" aria-hidden="true" />
+        </Button>
+        <Button
+          :variant="recording ? 'destructive' : 'ghost'"
+          size="iconSm"
+          type="button"
+          :class="recording ? 'animate-pulse' : 'text-muted-foreground'"
+          :disabled="transcribing"
+          :aria-pressed="recording"
+          :aria-label="recording ? 'Terminar dictado' : 'Dictar por voz'"
+          :title="recording ? 'Terminar dictado' : 'Dictar por voz'"
+          @click="toggleMic"
+        >
+          <Mic class="size-4.5" aria-hidden="true" />
+        </Button>
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 min-h-8 px-2.5 rounded-md border-0 text-[12px] cursor-pointer transition-colors"
+          :class="webSearch ? 'bg-soft text-primary font-medium' : 'bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground'"
+          :aria-pressed="webSearch"
+          title="Pedirle a Corvy que busque en internet y cite fuentes"
+          @click="webSearch = !webSearch"
+        >
+          <Globe class="size-4" aria-hidden="true" />
+          <span class="hidden sm:inline">Buscar en la web</span>
+          <Check v-if="webSearch" class="size-3.5" aria-hidden="true" />
+        </button>
+        <Button v-if="draft" variant="ghost" size="iconSm" type="button" class="text-muted-foreground" aria-label="Borrar texto" title="Borrar" @click="clearDraft">
+          <X class="size-4" aria-hidden="true" />
+        </Button>
+        <button
+          type="submit"
+          class="ml-auto grid place-items-center w-9 h-9 rounded-md border-0 bg-tertiary text-tertiary-foreground cursor-pointer transition hover:brightness-95 disabled:opacity-60 disabled:cursor-default"
+          :disabled="uploading || (!draft.trim() && !pendingFiles.length)"
+          :aria-label="activeThreadJobs.length ? 'Agregar a la cola' : 'Enviar'"
+          :title="activeThreadJobs.length ? 'Agregar a la cola' : 'Enviar'"
+        >
+          <component :is="activeThreadJobs.length ? ListPlus : ArrowUp" class="size-5" aria-hidden="true" />
+        </button>
+      </div>
     </form>
-    <p class="hidden md:block m-0 text-center text-3xs text-muted-foreground">Enter envía · Shift+Enter hace un salto de línea · Pega o arrastra archivos</p>
+    <p class="hidden md:flex m-0 px-1 justify-between text-3xs text-muted-foreground">
+      <span class="inline-flex items-center gap-1.5"><span class="w-1 h-1 rounded-full bg-serif" aria-hidden="true"></span>Tu espacio, tus ideas. Siempre en tu PC.</span>
+      <span>↵ para enviar</span>
+    </p>
     </div>
+    <section v-if="isEmpty" class="hidden md:block w-full max-w-3xl mx-auto mt-10 mb-auto shrink-0" aria-label="Para empezar">
+      <div class="flex items-center gap-3 mb-3 text-[10px] font-medium tracking-[0.14em] uppercase text-muted-foreground">
+        A veces solo hace falta un comienzo <span class="flex-1 h-px bg-border"></span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <button
+          v-for="st in starters"
+          :key="st.title"
+          type="button"
+          class="group relative p-4 rounded-lg bg-surface-2 border border-border hover:border-border-strong hover:bg-surface text-left cursor-pointer transition-colors"
+          @click="sendQuick(st.prompt)"
+        >
+          <span class="grid place-items-center w-9 h-9 mb-3 rounded-md" :class="st.tone">
+            <component :is="st.icon" class="size-4.5" aria-hidden="true" />
+          </span>
+          <ArrowUpRight class="absolute right-3.5 top-4 size-4 text-muted-foreground group-hover:text-foreground transition-colors" aria-hidden="true" />
+          <div class="text-sm font-semibold text-foreground">{{ st.title }}</div>
+          <div class="mt-0.5 text-xs text-muted-foreground line-clamp-2">{{ st.text }}</div>
+        </button>
+      </div>
+    </section>
     </section>
 
     <Teleport to="body">
@@ -491,10 +561,10 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { ArrowDown, ChevronLeft, ChevronRight, Copy, Download, FileText, Info, ListPlus, Menu, Mic, Paperclip, Pencil, SendHorizontal, Share2, Square, SquarePen, ThumbsDown, ThumbsUp, Volume2, VolumeX, X } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, ChevronDown, Globe, ChevronLeft, ChevronRight, Copy, Cpu, FolderGit2, Mail, Zap, Download, FileText, Info, ListPlus, Menu, Mic, Paperclip, Pencil, Share2, Square, SquarePen, ThumbsDown, ThumbsUp, Volume2, VolumeX, X } from 'lucide-vue-next';
 import { api, copyToClipboard, groupFamilies, inApp, nativeSend, showOsNotification, store, toast, LOCALE, featureOn, loadStatus } from '@/store';
 import { answersToText, parseOptions, parseQuestions } from '@/questions';
-import { FATAL_SPEECH, fixTerms, joinText, mergeResults } from '@/dictation';
+import { FATAL_SPEECH, fixTerms, joinText, mergeResults, punctuate } from '@/dictation';
 import AudioCard from '@/components/AudioCard.vue';
 import ChatMarkdown from '@/components/ChatMarkdown.vue';
 import ConversationList from '@/components/ConversationList.vue';
@@ -508,7 +578,23 @@ const activeTitle = ref('Corvy');
 const persistedMessages = ref([]);
 const liveJobs = reactive(new Map()); // jobId -> { id, chatId, chatTitle, text, shownText, attachments, engine, task, status, queuePos, partial, step, stepDetail, createdAt, pendingPost }
 const nowTick = ref(Date.now());
+// Lo sirve el servidor de Corvy (carpeta assets/), no Vite.
+const LOGO = '/assets/corvy.jpg';
 const selectedEngine = ref('');
+const modelOpen = ref(false);
+const webSearch = ref(false);
+const isEmpty = computed(() => !displayedMessages.value.length);
+// Selector de modelo del diseño: Automático (el orquestador de Corvy) y un modelo disponible por familia.
+const MODEL_TONES = ['bg-tertiary text-tertiary-foreground', 'bg-soft text-primary', 'bg-soft-cool text-cool', 'bg-alert text-alert-foreground'];
+const modelChoices = computed(() => {
+  const auto = { id: '', label: 'Automático', detail: 'Corvy elige el mejor para cada tarea', symbol: '✦', tone: MODEL_TONES[0] };
+  const fams = groupFamilies((store.models?.agy || []).filter((m) => m.available));
+  return [auto, ...fams.map(([fam, ms], i) => {
+    const pick = ms.find((m) => /medium/i.test(m.effort || '')) || ms[0];
+    return { id: pick.id, label: fam, detail: pick.label, symbol: fam.replace(/^(Gemini \d+(\.\d+)?|Claude)\s*/i, '').charAt(0).toUpperCase() || fam.charAt(0), tone: MODEL_TONES[(i + 1) % MODEL_TONES.length] };
+  })];
+});
+const currentModel = computed(() => modelChoices.value.find((m) => m.id === selectedEngine.value) || modelChoices.value[0]);
 const draft = ref('');
 const pendingFiles = ref([]);
 const uploading = ref(false);
@@ -843,6 +929,13 @@ async function selectThread(id) {
 }
 
 async function newThread(title) {
+  // Sin título propio, reutiliza un chat nuevo que siga vacío en vez de apilar "Nuevo chat" sin mensajes.
+  const empty = !title && threads.value.find((t) => !t.count && t.title === 'Nuevo chat');
+  if (empty) {
+    await selectThread(empty.id);
+    inputEl.value?.focus();
+    return empty.id;
+  }
   const d = await api('/api/chat/thread', 'POST', { action: 'create', title: typeof title === 'string' && title ? title.slice(0, 60) : 'Nuevo chat' });
   await refreshThreads();
   await selectThread(d.chat.id);
@@ -1087,10 +1180,26 @@ async function stopJob(id) {
 }
 
 function sendQuick(txt) { draft.value = txt; send(); }
+// Tarjetas de la bienvenida: lo que más se pide, más los atajos propios del usuario (data/ui.json).
+const TONES = ['bg-tertiary text-tertiary-foreground', 'bg-soft text-primary', 'bg-soft-cool text-cool'];
+const starters = computed(() => {
+  const list = [
+    { icon: Cpu, title: 'Estado del PC', text: 'CPU, RAM, GPU y si hay algo urgente hoy.', prompt: 'Resume mi PC: CPU, RAM y si hay algo urgente hoy' },
+    { icon: CalendarDays, title: 'Mi semana', text: 'Agenda y pendientes de los próximos días.', prompt: 'Revisa mi agenda y pendientes de esta semana' },
+    featureOn('correo')
+      ? { icon: Mail, title: 'Correos nuevos', text: 'Un resumen rápido de lo no leído en Gmail.', prompt: 'Revisa mis correos nuevos en Gmail' }
+      : { icon: FolderGit2, title: 'Mis proyectos', text: 'Qué cambió en tus repositorios locales.', prompt: 'Revisa mis proyectos activos y dime qué cambió' },
+    ...(store.status?.ui?.quickActions || []).map((q) => ({ icon: Zap, title: q.label, text: q.prompt, prompt: q.prompt }))
+  ];
+  return list.map((s, i) => ({ ...s, tone: TONES[i % TONES.length] }));
+});
 
 async function send() {
   liveStop?.(true);
-  const val = draft.value.trim();
+  const typed = draft.value.trim();
+  // "Buscar en la web" agrega el pedido de buscar en internet con fuentes; se apaga después de enviar.
+  const val = webSearch.value && typed ? `Busca en internet y cita las fuentes con su URL: ${typed}` : typed;
+  webSearch.value = false;
   const attachments = pendingFiles.value.map(f => f.path);
   if (!val && !attachments.length) return;
   const shown = formatShownText(val, attachments);
@@ -1264,8 +1373,12 @@ async function toggleMic() {
   await toggleRecorded();
 }
 
-// Dictado en vivo por tramos (Brave, Firefox o si falla el reconocimiento del navegador): graba ~3,5 s a la vez,
-// cada tramo se transcribe en el PC mientras sigues hablando y el texto aparece en orden. Nunca se corta por silencio.
+// Dictado en vivo por tramos (Brave, Firefox o si falla el reconocimiento del navegador): cada tramo termina en tu
+// próxima pausa (o a los 6 s), se transcribe en el PC mientras sigues hablando y el texto aparece en orden.
+// Las pausas solo cierran el tramo: el dictado sigue hasta que tocas el micrófono otra vez.
+const CHUNK_MIN_MS = 1200;
+const CHUNK_MAX_MS = 6000;
+const PAUSE_MS = 350;
 async function startChunkedLive() {
   micStarting = true;
   recording.value = true;
@@ -1277,29 +1390,96 @@ async function startChunkedLive() {
   let vocab = [];
   api('/api/vocabulario').then((d) => { vocab = d.entries || []; }).catch(() => {});
   const base = draft.value.trim();
-  let text = '';
+  // Un tramo por pedazo de frase, con cuánto duró la pausa después (para la coma o el punto).
+  const pieces = [];
+  let finalized = false;
+  let speechEndAt = 0; // cuándo terminaste de hablar en el último tramo con voz (0 = se cortó mientras hablabas)
   let stopped = false;
   let discarded = false;
   let pending = 0;
   let chain = Promise.resolve();
   let cur = null;
-  const send = (blob) => {
-    if (blob.size < 1200) return; // tramo vacío
+  // Nivel de voz para cortar en pausas. El umbral se adapta al ruido de fondo (ventilador, música baja).
+  let ctx = null, analyser = null, buf = null, floor = 0.01;
+  try {
+    ctx = new AudioContext();
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    buf = new Float32Array(analyser.fftSize);
+    // Brave crea el AudioContext en pausa si no nace del toque: suspendido mide 0 y todo parecería silencio.
+    await ctx.resume().catch(() => {});
+    if (ctx.state !== 'running') analyser = null;
+  } catch { analyser = null; }
+  let heardAny = false; // si el medidor nunca marca nada, no sirve: se vuelve a tramos fijos sin filtrar silencio
+  const level = () => {
+    analyser.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (const v of buf) sum += v * v;
+    return Math.sqrt(sum / buf.length);
+  };
+  const render = () => {
+    if (discarded) return;
+    draft.value = joinText(base, fixTerms(punctuate(pieces, finalized), vocab));
+    autoGrow();
+  };
+  const finalize = () => { finalized = true; transcribing.value = false; render(); };
+  const send = (blob, voiced = true) => {
+    if (blob.size < 1200 || !voiced) return; // tramo vacío o de puro silencio: no se gasta una llamada
+    const prev = pieces[pieces.length - 1];
+    if (prev && prev.pauseAfter == null) prev.pauseAfter = 0; // sin medidor de pausas: se une sin coma
+    const piece = { text: '', pauseAfter: null };
+    pieces.push(piece);
     pending++;
     const req = api('/api/voice-note?mode=dictate&name=tramo.webm', 'POST', blob).then((r) => r.text || '').catch(() => '');
-    chain = chain.then(() => req).then((t) => {
-      if (t && !discarded) { text = joinText(text, t); draft.value = joinText(base, fixTerms(text, vocab)); autoGrow(); }
-    }).finally(() => { if (--pending === 0 && stopped) transcribing.value = false; });
+    chain = chain.then(() => req).then((t) => { piece.text = t; render(); })
+      .finally(() => { if (--pending === 0 && stopped) finalize(); });
   };
   const next = () => {
-    if (stopped) { stream.getTracks().forEach((t) => t.stop()); return; }
+    if (stopped) {
+      stream.getTracks().forEach((t) => t.stop());
+      ctx?.close().catch(() => {});
+      if (!pending) finalize(); // el último tramo era silencio: cierra la oración igual
+      return;
+    }
     const chunks = [];
     const rec = new MediaRecorder(stream);
     cur = rec;
+    const t0 = Date.now();
+    let voiced = !analyser; // sin medidor de nivel, todo tramo cuenta como voz
+    let quietSince = 0;
+    let watch = null;
     rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
-    rec.onstop = () => { send(new Blob(chunks, { type: rec.mimeType || 'audio/webm' })); next(); };
+    rec.onstop = () => {
+      clearInterval(watch);
+      if (voiced) speechEndAt = quietSince; // 0 si se cortó a los 6 s mientras hablabas
+      send(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), voiced);
+      next();
+    };
     rec.start();
-    setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 3500);
+    watch = setInterval(() => {
+      if (rec.state !== 'recording') return clearInterval(watch);
+      const age = Date.now() - t0;
+      const l = analyser ? level() : 0;
+      if (analyser) {
+        if (l > 0) heardAny = true;
+        else if (!heardAny && age >= 1500) { analyser = null; voiced = true; }
+      }
+      if (analyser) {
+        // Ruido de fondo = el nivel más bajo reciente: baja al tiro y sube lento (así lo aprende aunque haya ruido desde el inicio).
+        floor = l < floor ? l : floor + (l - floor) * 0.003;
+        const speaking = l > Math.max(0.012, floor * 2.5);
+        if (speaking && !voiced) {
+          // Primera voz del tramo: ahora se sabe cuánto duró la pausa anterior (coma o punto).
+          const prev = pieces[pieces.length - 1];
+          if (prev && prev.pauseAfter == null) { prev.pauseAfter = speechEndAt ? Date.now() - speechEndAt : 0; render(); }
+        }
+        if (speaking) { voiced = true; quietSince = 0; } else if (!quietSince) quietSince = Date.now();
+        // Corta en la pausa tras haber hablado: el texto aparece apenas haces una pausa.
+        if (voiced && age >= CHUNK_MIN_MS && quietSince && Date.now() - quietSince >= PAUSE_MS) return rec.stop();
+      }
+      if (age >= (analyser ? CHUNK_MAX_MS : 3500)) rec.stop();
+    }, 50);
   };
   liveStop = (discard = false) => {
     stopped = true;
@@ -1308,9 +1488,10 @@ async function startChunkedLive() {
     micStream = null;
     recording.value = false;
     try { if (cur?.state === 'recording') cur.stop(); else stream.getTracks().forEach((t) => t.stop()); } catch {}
-    // El último tramo sigue transcribiéndose: se muestra "transcribiendo" hasta que llegue.
+    // El último tramo sigue transcribiéndose: se muestra "transcribiendo" hasta que llegue (finalize lo apaga).
     if (!discard) transcribing.value = true;
-    chain.finally(() => { if (!pending) transcribing.value = false; inputEl.value?.focus(); });
+    else transcribing.value = false;
+    chain.finally(() => inputEl.value?.focus());
   };
   next();
 }
@@ -1397,6 +1578,8 @@ async function consumePrefill() {
   else { autoGrow(); inputEl.value?.focus(); }
 }
 watch(() => store.chatPrefill, consumePrefill);
+// La lupa de "Conversaciones recientes" del menú lateral abre el cajón con todas.
+watch(() => store.chatDrawer, (open) => { if (open) { sideOpen.value = true; store.chatDrawer = false; } });
 // La APK avisa al terminar de transcribir o si falló la grabación.
 watch(() => store.dictatingToChat, (active) => {
   if (!active) { recording.value = false; transcribing.value = false; }

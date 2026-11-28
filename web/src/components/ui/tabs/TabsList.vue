@@ -1,7 +1,7 @@
 <template>
   <TabsList
     :class="cn(
-      'relative inline-flex items-center gap-1 rounded-2xl bg-black/30 p-1 text-muted-foreground border border-white/10 backdrop-blur-xs select-none',
+      'relative inline-flex items-center gap-1 rounded-2xl bg-muted p-1 text-muted-foreground border border-hairline backdrop-blur-xs select-none',
       props.class
     )"
   >

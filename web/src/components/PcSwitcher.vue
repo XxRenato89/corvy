@@ -6,7 +6,26 @@
     trabajo no tenga acceso al personal (el acceso es en un sentido).
   -->
   <div class="relative min-w-0">
+    <!-- card: tarjeta "espacio" del menú lateral (diseño Corvi); sin card: texto compacto de la barra móvil -->
     <button
+      v-if="card"
+      type="button"
+      class="flex items-center gap-2.5 w-full min-w-0 p-2.5 rounded-lg border border-border bg-surface text-left cursor-pointer text-foreground hover:border-border-strong transition-colors"
+      :aria-expanded="open"
+      aria-haspopup="dialog"
+      @click="toggle"
+    >
+      <span class="grid place-items-center w-8 h-8 shrink-0 rounded-md bg-soft text-primary text-[13px] font-semibold">{{ (currentName || 'P').charAt(0).toUpperCase() }}</span>
+      <span class="min-w-0 flex flex-col">
+        <span class="text-[13px] font-semibold truncate">{{ currentName }}</span>
+        <span class="text-[11px] text-muted-foreground truncate">Tu PC con Corvy</span>
+      </span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" class="ml-auto shrink-0 text-muted-foreground">
+        <path d="M6 9l6 6 6-6" />
+      </svg>
+    </button>
+    <button
+      v-else
       type="button"
       class="flex items-center gap-1.5 min-w-0 max-w-full text-left cursor-pointer bg-transparent border-0 p-0 text-foreground"
       :aria-expanded="open"
@@ -24,15 +43,16 @@
       v-if="open"
       role="dialog"
       aria-label="Elegir PC"
-      class="absolute left-0 top-full mt-2 z-50 w-72 p-3 rounded-lg border border-border-strong bg-surface shadow-xl flex flex-col gap-2"
+      :class="card ? 'left-0 right-0' : 'left-0 w-72'"
+      class="absolute top-full mt-2 z-50 p-2 rounded-xl border border-border bg-surface shadow-2xl flex flex-col gap-1.5"
     >
-      <div class="text-xs text-muted-foreground">PC con Corvy</div>
+      <div class="px-2 pt-1 text-[10px] font-medium tracking-[0.14em] uppercase text-muted-foreground">PC con Corvy</div>
       <ul class="m-0 p-0 list-none flex flex-col gap-1">
         <li v-for="pc in entries" :key="pc.key" class="flex items-center gap-1.5">
           <button
             type="button"
-            class="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-2 rounded-sm border text-ui text-left cursor-pointer"
-            :class="pc.active ? 'border-primary bg-soft text-foreground font-semibold' : 'border-border bg-background text-foreground hover:border-border-strong'"
+            class="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-2 rounded-md border-0 text-ui text-left cursor-pointer"
+            :class="pc.active ? 'bg-soft text-foreground font-semibold' : 'bg-transparent text-foreground hover:bg-muted'"
             :disabled="pc.active"
             @click="go(pc)"
           >
@@ -43,27 +63,27 @@
           <button
             v-if="pc.removable"
             type="button"
-            class="w-8 h-8 shrink-0 rounded-sm border border-border text-muted-foreground cursor-pointer hover:text-bad"
+            class="w-8 h-8 shrink-0 rounded-md border-0 bg-transparent text-muted-foreground cursor-pointer hover:text-bad"
             :aria-label="`Quitar ${pc.name}`"
             @click="remove(pc)"
           >×</button>
         </li>
       </ul>
 
-      <details class="border-t border-border pt-2">
-        <summary class="text-ui cursor-pointer select-none">Agregar PC</summary>
+      <details class="border-t border-border pt-1.5 px-1">
+        <summary class="min-h-8 flex items-center px-1 rounded-md text-ui cursor-pointer select-none hover:bg-muted">Agregar PC</summary>
         <form class="flex flex-col gap-2 mt-2" @submit.prevent="add">
-          <input v-model="form.name" class="w-full bg-background border border-input rounded-sm px-2.5 py-1.5 text-ui" placeholder="Nombre (ej. Trabajo)" maxlength="40" />
-          <input v-model="form.link" class="w-full bg-background border border-input rounded-sm px-2.5 py-1.5 text-ui" placeholder="Enlace de vinculación del otro PC" type="password" autocomplete="off" />
+          <input v-model="form.name" class="w-full bg-field border border-input rounded-md px-2.5 py-1.5 text-ui" placeholder="Nombre (ej. Trabajo)" maxlength="40" />
+          <input v-model="form.link" class="w-full bg-field border border-input rounded-md px-2.5 py-1.5 text-ui" placeholder="Enlace de vinculación del otro PC" type="password" autocomplete="off" />
           <p class="m-0 text-2xs text-muted-foreground">En el otro PC: este mismo menú > "Copiar enlace de este PC". Se guarda solo en este PC.</p>
-          <button type="submit" class="min-h-9 rounded-sm bg-primary text-primary-foreground text-ui font-semibold cursor-pointer disabled:opacity-50" :disabled="busy">Agregar</button>
+          <button type="submit" class="min-h-9 rounded-md bg-primary text-primary-foreground text-ui font-semibold cursor-pointer disabled:opacity-50" :disabled="busy">Agregar</button>
         </form>
       </details>
 
-      <div class="border-t border-border pt-2 flex flex-col gap-1">
+      <div class="border-t border-border pt-2 px-1 pb-1 flex flex-col gap-1.5">
         <button
           type="button"
-          class="min-h-9 rounded-sm border border-border text-ui cursor-pointer disabled:opacity-50"
+          class="min-h-9 rounded-md border border-border bg-transparent text-ui text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
           :disabled="!pairLink"
           @click="copyPairLink"
         >Copiar enlace de este PC</button>
@@ -76,6 +96,7 @@
 </template>
 
 <script setup>
+defineProps({ card: { type: Boolean, default: false } });
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { api, inApp, nativeSend, store, toast } from '@/store';
 

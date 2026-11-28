@@ -3,68 +3,167 @@
 <head>
   <meta charset="UTF-8">
   <title>Corvy</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..700&family=Instrument+Serif:ital@0;1&display=swap">
   <link rel="stylesheet" href="ui.css">
   <style>
     html, body { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
-    .head { padding: 10px 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
-    .head-row { display: flex; align-items: center; gap: 8px; }
-    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; flex: 1; min-width: 0; }
-    .brand .avatar { width: 26px; height: 26px; }
-    .log { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 12px; }
-    .msg { max-width: 92%; padding: 9px 12px; border-radius: 14px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
-    .msg.u { align-self: flex-end; background: var(--accent-soft); border-bottom-right-radius: 4px; }
-    .msg.b { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
-    .meta { font-size: 10.5px; color: var(--sub); margin-top: 5px; font-family: var(--mono); }
-    .msg.u .meta { text-align: right; }
-    .step { font-size: 11.5px; color: var(--cool); margin-top: 6px; font-family: var(--mono); display: flex; align-items: center; gap: 6px; }
+    .head { display: flex; justify-content: space-between; align-items: center; padding: 16px 16px 12px; flex-shrink: 0; }
+    .head-actions { display: flex; align-items: center; gap: 4px; }
+    .head-actions .online { margin-right: 6px; }
+    .tabs { display: flex; align-items: center; gap: 20px; padding: 0 16px; height: 40px; flex-shrink: 0; border-bottom: 1px solid var(--border); }
+    .tab { display: flex; gap: 6px; align-items: center; height: 100%; font-size: 13px; color: var(--sub); position: relative; }
+    .tab.selected { color: var(--ink); font-weight: 600; }
+    .tab.selected::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
+    .tab .count { font-size: 10px; padding: 1px 6px; border-radius: 99px; background: var(--surface-2); color: var(--sub); }
+    .tabs .icon-btn { margin-left: auto; }
+
+    .settings { padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+    .settings label { font-size: 9.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--sub); margin-top: 4px; }
+    .settings small { font-size: 11px; color: var(--sub); }
+
+    .scroll { flex: 1; overflow-y: auto; padding: 16px; min-height: 0; display: flex; flex-direction: column; gap: 14px; }
+
+    .welcome { text-align: center; padding-top: 14px; }
+    .spark { display: grid; place-items: center; width: 50px; height: 50px; border-radius: 15px; background: var(--accent-soft); color: var(--accent); margin: 0 auto 16px; transform: rotate(-7deg); }
+    .spark { overflow: hidden; }
+    .spark img { width: 100%; height: 100%; object-fit: cover; transform: rotate(7deg) scale(1.1); }
+    .welcome h3 { font-size: 24px; font-weight: 500; letter-spacing: -0.035em; line-height: 1.2; margin-top: 12px; }
+    .welcome h3 .serif { font-size: 1.18em; }
+    .welcome > p { font-size: 12.5px; line-height: 1.7; color: var(--sub); margin: 10px 0 20px; }
+    .welcome .hint { display: block; font-size: 11px; color: var(--sub); margin-top: 12px; }
+
+    /* Mensajes */
+    .msg-u { align-self: flex-end; max-width: 92%; padding: 9px 13px; border-radius: 14px 14px 4px 14px; background: var(--accent-soft); font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+    .answer { display: flex; flex-direction: column; gap: 10px; }
+    .answer-label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; }
+    .answer-label img { width: 26px; height: 26px; border-radius: 8px; }
+    .answer-label .meta { font-size: 10.5px; font-weight: 400; color: var(--sub); font-family: var(--mono); }
+    .answer-body { font-size: 13.5px; line-height: 1.75; color: var(--subtle); white-space: pre-wrap; word-break: break-word; }
+    .step { font-size: 11.5px; color: var(--cool); font-family: var(--mono); display: flex; align-items: center; gap: 6px; }
     .step::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--cool); animation: pulse 1.1s ease-in-out infinite; }
     @keyframes pulse { 50% { opacity: 0.35; } }
     @media (prefers-reduced-motion: reduce) { .step::before { animation: none; } }
-    .dl-wrap { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .dl { padding: 5px 10px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 11.5px; font-weight: 600; text-decoration: none; }
-    .foot { padding: 10px 12px 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
-    .ctx { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border); font-size: 11.5px; cursor: pointer; }
-    .ctx input { accent-color: var(--accent); }
-    .ctx .t2 { flex: 1; min-width: 0; }
-    .chips { display: flex; gap: 6px; flex-wrap: wrap; }
-    .chip { padding: 5px 10px; border-radius: 99px; font-size: 11.5px; background: var(--surface); border: 1px solid var(--border); color: var(--sub); }
-    .chip:hover { border-color: var(--accent); color: var(--ink); }
-    .composer { display: flex; gap: 8px; align-items: flex-end; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 8px 8px 8px 12px; }
-    .composer:focus-within { border-color: var(--accent); }
-    textarea { flex: 1; background: transparent; border: none; outline: none; resize: none; font-size: 13px; min-height: 22px; max-height: 120px; padding-top: 5px; }
-    .send { width: 32px; height: 32px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .dl-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+    .dl { padding: 5px 11px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 11.5px; font-weight: 600; text-decoration: none; }
+    .save-note { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 11.5px; color: var(--sub); border: 1px solid var(--border); background: var(--surface); border-radius: 8px; }
+    .save-note:hover:not(:disabled) { color: var(--ink); border-color: var(--border-strong); }
+    .save-note.saved { border-color: transparent; color: var(--ok); }
+
+    /* Notas */
+    .notes h3 { font-family: var(--serif); font-weight: 400; font-size: 34px; line-height: 1.1; margin-top: 8px; color: var(--serif-ink); }
+    .notes > p { font-size: 12.5px; color: var(--sub); margin: 6px 0 18px; }
+    .note { background: var(--note-bg); border: 1px solid var(--note-border); border-radius: 4px 12px 4px 4px; padding: 12px 13px; margin-bottom: 12px; }
+    .note-head { display: flex; align-items: center; gap: 7px; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--note-ink); opacity: 0.8; min-width: 0; }
+    .note-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .note-head .icon-btn { width: 24px; height: 24px; color: var(--note-ink); }
+    .note p { font-size: 13px; line-height: 1.7; color: var(--note-ink); margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .note small { font-size: 10.5px; color: var(--note-ink); opacity: 0.65; display: block; margin-top: 10px; }
+    .note small a { color: inherit; }
+    .note-form { margin-top: 6px; padding: 11px; border: 1px dashed var(--border-strong); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .note-form textarea { width: 100%; min-height: 64px; resize: vertical; font-size: 13px; outline: none; background: transparent; border: 0; line-height: 1.6; }
+    .note-form button { align-self: flex-end; display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; background: var(--accent-soft); color: var(--accent); border-radius: 7px; font-size: 12px; font-weight: 600; }
+    .empty { font-size: 12.5px; color: var(--sub); }
+
+    /* Caja de mensaje */
+    .composer { padding: 10px 14px 8px; flex-shrink: 0; }
+    .composer form { padding: 11px 11px 8px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); }
+    .composer form:focus-within { border-color: var(--border-strong); }
+    .composer textarea { width: 100%; display: block; resize: none; outline: none; border: 0; background: transparent; font-size: 13.5px; line-height: 1.6; min-height: 44px; max-height: 160px; }
+    .composer textarea::placeholder { color: var(--sub); }
+    .composer-bar { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+    .model-btn { display: inline-flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--sub); padding: 4px 6px; border-radius: 6px; max-width: 70%; }
+    .model-btn:hover { color: var(--ink); background: var(--surface-2); }
+    .model-btn .sym { color: var(--serif-ink); font-size: 14px; }
+    .model-btn .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .send { display: grid; place-items: center; width: 32px; height: 32px; background: var(--accent); color: var(--accent-ink); border-radius: 9px; }
+    .privacy { display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 10.5px; color: var(--sub); margin-top: 7px; }
+    .foot { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--border); padding: 9px 16px; font-size: 9.5px; letter-spacing: 0.12em; color: var(--sub); flex-shrink: 0; }
+    .foot .link { letter-spacing: 0; font-size: 11px; }
   </style>
 </head>
 <body>
   <header class="head">
-    <div class="head-row">
-      <div class="brand"><img class="avatar" src="icons/icon48.png" alt=""><span>Corvy</span><span class="dot" id="extDot" title="Conexión con corvyOS"></span></div>
+    <div class="brand"><img src="icons/icon48.png" alt=""><b>corvy<i>.</i></b></div>
+    <div class="head-actions">
+      <span class="online"><span class="dot" id="extDot"></span><span id="extText">Conectando…</span></span>
       <button class="icon-btn" id="btnNew" title="Conversación nueva" aria-label="Conversación nueva">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="icon-btn" id="btnClose" title="Cerrar panel" aria-label="Cerrar panel">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M6 18 18 6"/></svg>
       </button>
     </div>
-    <select id="threadSelect" aria-label="Conversación"></select>
   </header>
 
-  <main class="log" id="log" aria-live="polite"></main>
+  <nav class="tabs" role="tablist" aria-label="Secciones">
+    <button class="tab selected" id="tabChat" role="tab" aria-selected="true">Conversar</button>
+    <button class="tab" id="tabNotes" role="tab" aria-selected="false">Mis notas <span class="count" id="notesCount">0</span></button>
+    <button class="icon-btn" id="btnSettings" aria-label="Conversación y modelo" title="Conversación y modelo" aria-expanded="false">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6M9 15v6"/></svg>
+    </button>
+  </nav>
 
-  <footer class="foot">
-    <label class="ctx">
-      <input type="checkbox" id="chkTab" checked>
-      <span class="t2" id="tabHint">Incluir pestaña activa</span>
-    </label>
-    <div class="chips">
-      <button class="chip" data-q="Analiza esta pestaña y resúmeme lo más importante.">Resumir pestaña</button>
-      <button class="chip" data-q="Revisa mi WhatsApp Web y resúmeme los mensajes recientes.">WhatsApp</button>
-      <button class="chip" data-q="Revisa la configuración actual de esta cuenta y dime qué mejorar en seguridad y privacidad.">Seguridad de la cuenta</button>
+  <div class="settings" id="settings" hidden>
+    <label for="threadSelect">Conversación</label>
+    <select id="threadSelect"></select>
+    <label for="modelSelect">Un aliado para cada idea</label>
+    <select id="modelSelect"><option value="">Automático (Corvy elige)</option></select>
+    <small>El modelo aplica a tus próximos mensajes desde este panel.</small>
+  </div>
+
+  <main class="scroll" id="chatView" aria-live="polite">
+    <div class="context-card">
+      <div class="context-row">
+        <span class="context-icon" id="ctxIcon">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0m0 0h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z"/></svg>
+        </span>
+        <span class="context-txt"><span>En esta pestaña</span><small id="tabHint">—</small></span>
+        <button class="switch on" id="ctxSwitch" role="switch" aria-checked="true" aria-label="Compartir la pestaña con Corvy"><i></i></button>
+      </div>
+      <p id="ctxText">Corvy ve el título y la dirección de esta pestaña, y puede leerla si se lo pides.</p>
     </div>
-    <form class="composer" id="formSend">
-      <textarea id="input" rows="1" placeholder="Pídele algo a Corvy…" aria-label="Mensaje para Corvy"></textarea>
-      <button type="submit" class="send" id="btnSend" title="Enviar" aria-label="Enviar">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-      </button>
+
+    <section class="welcome" id="welcome" hidden>
+      <div class="spark"><img src="icons/icon128.png" alt=""></div>
+      <span class="eyebrow">Una nueva perspectiva, a un clic</span>
+      <h3>Lo que estás viendo.<br><span class="serif">Lo que puedes descubrir.</span></h3>
+      <p>Un artículo, una idea a medias o una pregunta. Hagámosle un poco de espacio.</p>
+      <div class="action-list">
+        <button data-act="summary"><span class="ico lilac"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 5h16M12 5v15m-4 0h8M4 10V5m16 5V5"/></svg></span>Quédate con lo esencial<svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></svg></button>
+        <button data-act="selection"><span class="ico gold"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/></svg></span>Explícame el texto resaltado<svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></svg></button>
+        <button data-act="ideas"><span class="ico cool"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h16v13l-5 5H4V3Zm11 18v-5h5M8 8h8m-8 4h5"/></svg></span>De esta lectura a nuevas ideas<svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></svg></button>
+      </div>
+      <small class="hint" id="ctxHint" hidden>Activa "En esta pestaña" para usar estas acciones.</small>
+    </section>
+
+    <div id="log" class="answer-log" style="display:flex;flex-direction:column;gap:16px"></div>
+  </main>
+
+  <main class="scroll notes" id="notesView" hidden>
+    <span class="eyebrow">Para volver a esa idea</span>
+    <h3>Pequeños hallazgos.</h3>
+    <p>Lo que vale la pena llevar contigo. Se guardan en este navegador.</p>
+    <div id="notesList"></div>
+    <form class="note-form" id="noteForm">
+      <textarea id="noteInput" aria-label="Nueva nota" placeholder="Eso que no quieres olvidar..."></textarea>
+      <button type="submit" id="noteAdd" disabled>+ Añadir nota</button>
     </form>
-  </footer>
+  </main>
+
+  <div class="composer" id="composer">
+    <form id="formSend">
+      <textarea id="input" rows="2" placeholder="¿Qué te da curiosidad?" aria-label="Mensaje para Corvy"></textarea>
+      <div class="composer-bar">
+        <button type="button" class="model-btn" id="modelBtn" title="Elegir modelo"><span class="sym">✳</span><span class="lbl" id="modelLabel">Automático</span></button>
+        <button type="submit" class="send" id="btnSend" title="Enviar" aria-label="Enviar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+        </button>
+      </div>
+    </form>
+    <span class="privacy"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 10h14v11H5V10Zm3 0V6a4 4 0 0 1 8 0v4"/></svg>Tu curiosidad es tuya. Siempre en tu PC.</span>
+  </div>
+  <div class="foot"><span>UN POCO DE IA. MUCHO DE TI.</span><button class="link" id="btnPanel">corvyOS ↗</button></div>
   <script src="local-config.js"></script>
   <script src="sidepanel.js"></script>
 </body>

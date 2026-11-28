@@ -14,7 +14,7 @@
         <!-- 1. Bienvenida y nombre -->
         <section v-if="step === 0" key="0">
           <img :src="LOGO" alt="Logo de Corvy: un cuervo con ojo cian" class="logo-hero w-28 h-28 md:w-36 md:h-36 rounded-2xl" width="144" height="144">
-          <h1 id="setup-title" class="mt-8 m-0 font-display text-[38px] md:text-[56px] leading-[1.05] font-semibold tracking-heading">Hola, soy Corvy.</h1>
+          <h1 id="setup-title" class="mt-8 m-0 font-display headline text-[40px] md:text-[60px]">Hola, soy <em>Corvy.</em></h1>
           <p class="mt-4 max-w-xl text-md md:text-lg text-muted-foreground">Tu asistente para este PC, el celular y el navegador. En un par de minutos dejamos todo conectado: reviso qué motores de IA ya tienes y conecto lo que falte.</p>
           <label for="setup-name" class="block mt-10 text-sm font-medium">¿Cómo te llamo? <span class="font-normal text-muted-foreground">Tu nombre o un alias</span></label>
           <input id="setup-name" ref="nameInput" v-model="name" maxlength="40" autocomplete="given-name" required aria-required="true" :aria-invalid="nameError ? 'true' : undefined" aria-describedby="setup-name-error" class="mt-2 w-full max-w-md min-h-13 px-4 rounded-md border bg-surface text-lg text-foreground focus:border-primary outline-none" :class="nameError ? 'border-bad' : 'border-border'" placeholder="Por ejemplo: Ana o Corvo" @keydown.enter="next" @input="nameError = false">
@@ -23,7 +23,7 @@
 
         <!-- 2. Para qué me usarás -->
         <section v-else-if="step === 1" key="u">
-          <h1 id="setup-title" class="m-0 font-display text-[34px] md:text-[48px] leading-[1.05] font-semibold tracking-heading">¿Para qué me vas a usar{{ name.trim() ? `, ${name.trim()}` : '' }}?</h1>
+          <h1 id="setup-title" class="m-0 font-display headline text-[34px] md:text-[50px]">¿Para qué me vas a usar{{ name.trim() ? `, ${name.trim()}` : '' }}?</h1>
           <p class="mt-4 max-w-xl text-md text-muted-foreground">Elige todo lo que aplique. Con esto parto adaptado a ti y priorizo esos temas; después lo cambias en "Sobre ti".</p>
           <div class="mt-8 grid sm:grid-cols-2 gap-3" role="group" aria-label="Usos de Corvy">
             <button v-for="u in catalog" :key="u.id" type="button" :aria-pressed="uses.includes(u.id)"
@@ -38,7 +38,7 @@
 
         <!-- 3. Motores de IA -->
         <section v-else-if="step === 2" key="1">
-          <h1 id="setup-title" class="m-0 font-display text-[34px] md:text-[48px] leading-[1.05] font-semibold tracking-heading">Conectemos tus modelos de IA</h1>
+          <h1 id="setup-title" class="m-0 font-display headline text-[34px] md:text-[50px]">Conectemos tus <em>modelos de IA</em></h1>
           <p class="mt-4 max-w-xl text-md text-muted-foreground">Uso los que ya tienes en este PC. Basta con uno; con varios, si a uno se le acaba la cuota sigue el siguiente.</p>
           <p v-if="!eng" class="mt-8 text-md" aria-live="polite">Buscando agy, opencode y Ollama en este PC…</p>
           <ul v-else class="m-0 mt-8 p-0 list-none flex flex-col gap-3" aria-live="polite">
@@ -59,7 +59,7 @@
 
         <!-- 4. Navegador -->
         <section v-else-if="step === 3" key="2">
-          <h1 id="setup-title" class="m-0 font-display text-[34px] md:text-[48px] leading-[1.05] font-semibold tracking-heading">Dame acceso a tu navegador</h1>
+          <h1 id="setup-title" class="m-0 font-display headline text-[34px] md:text-[50px]">Dame acceso a <em>tu navegador</em></h1>
           <p class="mt-4 max-w-xl text-md text-muted-foreground">Con la extensión leo páginas, manejo WhatsApp Web y hago clics por ti. Es opcional y nunca toca sitios de bancos ni pagos.</p>
           <p v-if="eng?.extension.connected" class="mt-8 flex items-center gap-3 text-lg text-ok"><span class="w-3 h-3 rounded-full bg-ok shadow-[0_0_10px] shadow-ok/70" aria-hidden="true"></span>Extensión conectada.</p>
           <ol v-else class="mt-8 pl-5 flex flex-col gap-3 text-md">
@@ -74,7 +74,7 @@
 
         <!-- 5. Celular -->
         <section v-else-if="step === 4" key="3">
-          <h1 id="setup-title" class="m-0 font-display text-[34px] md:text-[48px] leading-[1.05] font-semibold tracking-heading">Llévame en el celular</h1>
+          <h1 id="setup-title" class="m-0 font-display headline text-[34px] md:text-[50px]">Llévame en <em>el celular</em></h1>
           <p class="mt-4 max-w-xl text-md text-muted-foreground">Instala la app corvyOS (Android) y escanea un QR: queda vinculada a este PC sin escribir nada. Para usarla fuera de casa te guío con Tailscale. También puedes hacerlo después desde el ícono del teléfono en el panel.</p>
           <Button class="mt-8" variant="secondary" size="lg" @click="openMobileModal()">Vincular ahora</Button>
         </section>
@@ -82,7 +82,7 @@
         <!-- 6. Listo -->
         <section v-else key="4">
           <img :src="LOGO" alt="" class="logo-hero w-20 h-20 rounded-xl" width="80" height="80">
-          <h1 id="setup-title" class="mt-6 m-0 font-display text-[38px] md:text-[56px] leading-[1.05] font-semibold tracking-heading">Todo listo{{ name.trim() ? `, ${name.trim()}` : '' }}.</h1>
+          <h1 id="setup-title" class="mt-6 m-0 font-display headline text-[40px] md:text-[60px]">Todo listo{{ name.trim() ? `, ${name.trim()}` : '' }}.</h1>
           <ul class="mt-8 p-0 list-none grid sm:grid-cols-2 gap-2.5 text-md">
             <li v-for="r in summary" :key="r.label" class="flex items-center gap-3 px-4 py-3 rounded-md border border-border bg-surface/70">
               <span class="w-2.5 h-2.5 rounded-full shrink-0" :class="r.ok ? 'bg-ok' : 'bg-border-strong'" aria-hidden="true"></span>
@@ -117,7 +117,8 @@ import Button from '@/components/ui/Button.vue';
 // Lo sirve el servidor de Corvy (carpeta assets/), no Vite.
 const LOGO = '/assets/corvy.jpg';
 
-const props = defineProps({ ownerName: { type: String, default: '' } });
+// preview: ?setup=nuevo, el asistente como lo ve alguien nuevo; parte vacío y no guarda nada (tus datos quedan intactos).
+const props = defineProps({ ownerName: { type: String, default: '' }, preview: { type: Boolean, default: false } });
 const emit = defineEmits(['done']);
 const STEPS = ['nombre', 'usos', 'motores', 'navegador', 'celular', 'listo'];
 const step = ref(0);
@@ -169,7 +170,7 @@ async function detect() {
     const r = await api('/api/setup?detect=1');
     eng.value = r.engines;
     catalog.value = r.usesCatalog || [];
-    if (!usesLoaded) { uses.value = r.uses || []; usesLoaded = true; }
+    if (!usesLoaded) { uses.value = props.preview ? [] : (r.uses || []); usesLoaded = true; }
   } catch (e) { toast(e.message); } finally { detecting.value = false; }
 }
 
@@ -185,14 +186,15 @@ function next() {
   if (step.value === 0) {
     // El nombre o alias es obligatorio: sin él no se avanza.
     if (!hasName.value) { nameError.value = true; nameInput.value?.focus(); return; }
-    api('/api/setup', 'POST', { ownerName: name.value }).catch(() => {});
+    if (!props.preview) api('/api/setup', 'POST', { ownerName: name.value }).catch(() => {});
   }
-  if (step.value === 1) api('/api/setup', 'POST', { uses: uses.value }).catch(() => {});
+  if (step.value === 1 && !props.preview) api('/api/setup', 'POST', { uses: uses.value }).catch(() => {});
   step.value++;
 }
 
 async function finish() {
   if (!hasName.value) { step.value = 0; nameError.value = true; return; }
+  if (props.preview) { toast('Modo de prueba: no se guardó nada'); emit('done', ''); return; }
   saving.value = true;
   try {
     await api('/api/setup', 'POST', { ownerName: name.value, uses: uses.value, done: true });
@@ -210,14 +212,14 @@ onUnmounted(() => clearInterval(timer));
 </script>
 
 <style scoped>
-/* Brillos con los colores del logo (cian y violeta) sobre el fondo oscuro */
+/* Brillos suaves de la paleta salvia sobre el fondo del tema */
 .setup {
   background:
-    radial-gradient(900px 520px at 12% -10%, rgba(103, 232, 249, 0.10), transparent 60%),
-    radial-gradient(800px 600px at 100% 110%, rgba(139, 92, 246, 0.14), transparent 60%),
+    radial-gradient(900px 520px at 12% -10%, color-mix(in srgb, var(--col-3) 70%, transparent), transparent 60%),
+    radial-gradient(800px 600px at 100% 110%, color-mix(in srgb, var(--color-accent-soft) 80%, transparent), transparent 60%),
     var(--bg);
 }
-.logo-hero { box-shadow: 0 0 0 1px rgba(103, 232, 249, 0.18), 0 20px 60px -10px rgba(103, 232, 249, 0.25), 0 30px 80px -20px rgba(139, 92, 246, 0.35); }
+.logo-hero { box-shadow: 0 0 0 1px var(--border-strong), 0 20px 50px -14px color-mix(in srgb, var(--col-2) 35%, transparent); }
 .step-enter-active, .step-leave-active { transition: opacity 0.28s ease, transform 0.28s cubic-bezier(0.2, 0.7, 0.1, 1); }
 .step-enter-from { opacity: 0; transform: translateY(14px); }
 .step-leave-to { opacity: 0; transform: translateY(-8px); }

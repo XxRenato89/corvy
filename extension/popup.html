@@ -3,64 +3,67 @@
 <head>
   <meta charset="UTF-8">
   <title>Corvy</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..700&family=Instrument+Serif:ital@0;1&display=swap">
   <link rel="stylesheet" href="ui.css">
   <style>
-    body { width: 340px; }
-    .wrap { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
-    .head { display: flex; align-items: center; gap: 10px; }
-    .head .who { flex: 1; min-width: 0; }
-    .head .name { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
-    .status { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--sub); }
-    .tab-card { display: flex; flex-direction: column; gap: 10px; }
-    .tab-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
-    .tab-row .txt { min-width: 0; flex: 1; }
-    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    body { width: 356px; }
+    .wrap { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .head { display: flex; align-items: center; justify-content: space-between; }
+    .head-actions { display: flex; align-items: center; gap: 4px; }
+    .head-actions .online { margin-right: 6px; }
+    .hero h2 { font-size: 21px; font-weight: 500; letter-spacing: -0.035em; line-height: 1.2; margin-top: 8px; }
+    .hero h2 .serif { font-size: 1.16em; }
     .sec-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
-    .sec-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--sub); display: flex; align-items: center; gap: 6px; }
-    .count { font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
-    .list { display: flex; flex-direction: column; gap: 2px; max-height: 210px; overflow-y: auto; }
-    .item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 8px; border-radius: 8px; text-align: left; }
-    .item:hover, .item:focus-visible { background: var(--surface-2); }
+    .count { font-size: 10px; padding: 1px 7px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); letter-spacing: 0; }
+    .list { display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow-y: auto; }
+    .item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 9px; border-radius: 9px; text-align: left; }
+    .item:hover, .item:focus-visible { background: var(--surface); }
     .item .txt { min-width: 0; flex: 1; }
-    .item .live { font-size: 10px; font-weight: 600; color: var(--accent); display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-    .empty { font-size: 12px; color: var(--sub); padding: 10px 8px; line-height: 1.45; }
+    .item .live { font-size: 10.5px; font-weight: 600; color: var(--ok); display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .empty { font-size: 12px; color: var(--sub); padding: 8px 9px; line-height: 1.5; }
     .links { display: flex; gap: 6px; }
+    details { border-top: 1px solid var(--border); padding-top: 10px; }
     details summary { font-size: 12px; color: var(--sub); cursor: pointer; padding: 2px 0; }
     details[open] summary { margin-bottom: 8px; }
     label { display: block; font-size: 11px; color: var(--sub); margin: 8px 0 4px; }
     .save-row { display: flex; justify-content: flex-end; margin-top: 10px; }
+    .foot { display: flex; align-items: center; justify-content: space-between; font-size: 9.5px; letter-spacing: 0.12em; color: var(--sub); }
   </style>
 </head>
 <body>
   <div class="wrap">
     <header class="head">
-      <img class="avatar" src="icons/icon48.png" alt="">
-      <div class="who">
-        <div class="name">Corvy</div>
-        <div class="status"><span class="dot" id="dot"></span><span id="statusText">Conectando…</span></div>
+      <div class="brand"><img src="icons/icon48.png" alt=""><b>corvy<i>.</i></b></div>
+      <div class="head-actions">
+        <span class="online"><span class="dot" id="dot"></span><span id="statusText">Conectando…</span></span>
+        <button class="icon-btn" id="btnPanel" title="Abrir corvyOS" aria-label="Abrir corvyOS">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
+        </button>
       </div>
-      <button class="icon-btn" id="btnPanel" title="Abrir corvyOS" aria-label="Abrir corvyOS">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
-      </button>
     </header>
 
-    <section class="card tab-card">
-      <div class="tab-row">
-        <img class="fav" id="tabFav" alt="">
-        <div class="txt">
-          <div class="t1" id="tabTitle">Pestaña actual</div>
-          <div class="t2" id="tabHost">—</div>
-        </div>
+    <div class="hero">
+      <span class="eyebrow">Tu compañero, un poco más cerca</span>
+      <h2>La web es enorme.<br><span class="serif">Explórala acompañado.</span></h2>
+    </div>
+
+    <div class="context-card">
+      <div class="context-row">
+        <span class="context-icon"><img class="fav" id="tabFav" alt=""></span>
+        <span class="context-txt"><span>En esta pestaña</span><small id="tabTitle">Pestaña actual</small></span>
       </div>
-      <div class="row2">
-        <button class="btn primary" id="btnSide">Preguntar a Corvy</button>
-        <button class="btn" id="btnAnalyze">Resumir página</button>
-      </div>
-    </section>
+      <p id="tabHost">—</p>
+    </div>
+
+    <div class="action-list">
+      <button id="btnSide"><span class="ico lilac"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 4h18v16H3V4Zm11 0v16"/></svg></span>Conversar en el panel lateral<svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></svg></button>
+      <button id="btnAnalyze"><span class="ico gold"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 5h16M12 5v15m-4 0h8M4 10V5m16 5V5"/></svg></span>Quédate con lo esencial<svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></svg></button>
+    </div>
 
     <section>
       <div class="sec-head">
-        <div class="sec-title">Trabajando en <span class="count" id="count">0</span></div>
+        <span class="eyebrow">Trabajando en <span class="count" id="count">0</span></span>
         <div class="links">
           <button class="link" id="btnUngroup" hidden>Desagrupar</button>
           <button class="link danger" id="btnCloseAll" hidden>Cerrar todas</button>
@@ -77,6 +80,8 @@
       <input id="token" type="password" placeholder="panelToken">
       <div class="save-row"><button class="btn" id="btnSave">Guardar y reconectar</button></div>
     </details>
+
+    <div class="foot"><span>UN POCO DE IA. MUCHO DE TI.</span><span>corvyOS</span></div>
   </div>
   <script src="local-config.js"></script>
   <script src="popup.js"></script>

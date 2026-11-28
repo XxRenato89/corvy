@@ -11,7 +11,11 @@ export const fmtMs = (ms) => (!ms ? '—' : ms < 1000 ? `${ms} ms` : `${(ms / 10
 
 export async function api(url, method = 'GET', body = null) {
   const opts = { method, headers: {}, credentials: 'same-origin' };
-  if (body !== null) {
+  if (body instanceof Blob) {
+    // Audio del dictado y otros archivos: van tal cual (JSON.stringify de un Blob es "{}" y llegaban 2 bytes).
+    opts.headers['Content-Type'] = body.type || 'application/octet-stream';
+    opts.body = body;
+  } else if (body !== null) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
@@ -23,7 +27,8 @@ export async function api(url, method = 'GET', body = null) {
 }
 
 export const store = reactive({
-  tab: 'inicio',
+  // ?tab=chat (o cuota, hub, control…) abre esa sección: enlaces directos y la vista de prueba del celular.
+  tab: new URLSearchParams(location.search).get('tab') || 'inicio',
   nativePcs: null, // en la app: PC que conoce el teléfono [{ id, name, active }] (ver PcSwitcher.vue)
   status: null,
   latencyMs: 0,

@@ -1,642 +1,187 @@
 <template>
   <div>
-    <!-- .screen-head -->
-    <div class="flex flex-wrap items-end justify-between gap-3 mb-3.5 md:mb-5 px-1 md:px-0">
-      <div>
-        <div class="text-xs md:text-ui font-medium text-muted-foreground first-letter:uppercase">{{ todayLabel }}</div>
-        <h2 class="m-0 mt-1 font-display text-h3 md:text-[30px] font-semibold tracking-heading leading-heading">
-          {{ greetingLabel }}{{ st?.ownerName ? `, ${st.ownerName}` : '' }}
+    <!-- Saludo del diseño: fecha, titular con tu nombre en itálica, resumen del día y acciones -->
+    <div class="flex flex-wrap items-end justify-between gap-4 mb-3.5 md:mb-7 px-1 md:px-0">
+      <div class="min-w-0">
+        <span class="eyebrow first-letter:uppercase">{{ todayLabel }}</span>
+        <h2 class="m-0 mt-3 font-display headline text-h2 md:text-[44px] text-foreground">
+          {{ greetingLabel }}<em v-if="st?.ownerName">, {{ st.ownerName }}.</em>
         </h2>
+        <p class="m-0 mt-2 text-sm md:text-[15px] text-muted-foreground">{{ daySummary }}</p>
       </div>
-      <div class="hidden md:flex items-center gap-2">
-        <button
-          type="button"
-          class="min-h-10 px-3.5 rounded-sm border border-border bg-surface-2 text-foreground text-ui font-medium cursor-pointer hover:border-border-strong"
-          @click="openInboxModal()"
-        >
-          Avisos ({{ st?.unread ?? 0 }})
+      <div class="flex items-center gap-2">
+        <button type="button" class="relative w-10 h-10 grid place-items-center rounded-md border border-border bg-surface-2 text-foreground cursor-pointer hover:border-border-strong" :aria-label="`Avisos (${st?.unread ?? 0})`" title="Avisos" @click="openInboxModal()">
+          <Bell class="size-4.5" aria-hidden="true" />
+          <span v-if="st?.unread" class="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-primary text-primary-foreground text-2xs font-semibold tabular-nums">{{ st.unread }}</span>
         </button>
         <button
           type="button"
-          class="min-h-10 px-3.5 rounded-sm border text-ui font-medium cursor-pointer"
-          :class="store.recording
-            ? 'border-primary bg-soft text-primary'
-            : 'border-border bg-surface-2 text-foreground hover:border-border-strong'"
+          class="inline-flex items-center gap-2 min-h-10 px-3.5 rounded-md border text-ui font-medium cursor-pointer"
+          :class="store.recording ? 'border-primary bg-soft text-primary' : 'border-border bg-surface-2 text-foreground hover:border-border-strong'"
           @click="toggleVoiceNote()"
-        >
-          {{ store.recording ? 'Detener nota' : 'Nota de voz' }}
-        </button>
-        <button
-          type="button"
-          class="min-h-10 px-4 rounded-sm border border-primary bg-primary text-primary-foreground text-sm font-semibold whitespace-nowrap cursor-pointer"
-          @click="focusTaskInput"
-        >
-          Nueva tarea rápida
+        ><Mic class="size-4" aria-hidden="true" /> {{ store.recording ? 'Detener nota' : 'Nota de voz' }}</button>
+        <button type="button" class="inline-flex items-center gap-2 min-h-10 px-4 rounded-md bg-primary text-primary-foreground text-ui font-semibold whitespace-nowrap cursor-pointer hover:brightness-110" @click="focusTaskInput">
+          <Plus class="size-4" aria-hidden="true" /> Nueva tarea
         </button>
       </div>
     </div>
 
-    <ModelStatus class="mb-3.5 md:mb-5" />
-    <!-- ========================================================= -->
-    <!-- MÓVIL 1: INICIO (estructura de #m-screen-inicio + datos reales) -->
-    <!-- ========================================================= -->
-    <div class="md:hidden flex flex-col gap-3.5">
-      <!-- Card 1: Estado del PC -->
-      <div class="p-3.5 bg-surface text-foreground border border-border rounded-lg">
-        <div class="flex items-baseline justify-between gap-3 mb-2.5">
-          <div>
-            <div class="text-xs text-muted-foreground">Estado del PC · {{ st?.host || 'Windows' }}</div>
-            <div class="font-display text-hero font-medium leading-none tabular-nums mt-0.5" :class="tempClass">
-              {{ gpu?.latest?.tempC != null ? `${Math.round(gpu.latest.tempC)} °C` : (st?.cpuPct != null ? `${st.cpuPct}%` : '—') }}
-            </div>
-          </div>
-          <span class="tabular-nums text-ui" :class="gpuDelta.cls">
-            {{ gpuDelta.short }}
+    <!-- Inicio agrupado (rediseño 2026-11-28), el mismo en PC y celular. El detalle técnico vive en Control y Uso de IA. -->
+    <div class="flex flex-col gap-4 md:gap-5">
+      <!-- Tu día: un solo bloque con lo que importa hoy -->
+      <section class="grid grid-cols-2 xl:grid-cols-4 rounded-xl border border-border bg-surface-2 overflow-hidden" aria-label="Tu día">
+        <button v-for="(d, i) in dayTiles" :key="d.id" type="button"
+          class="flex items-center gap-3 p-4 md:p-5 bg-transparent text-left cursor-pointer hover:bg-muted transition-colors border-border min-w-0"
+          :class="[i > 0 ? 'xl:border-l' : '', i % 2 === 1 ? 'border-l' : '', i > 1 ? 'border-t xl:border-t-0' : '']"
+          @click="d.go()">
+          <span class="grid place-items-center w-11 h-11 shrink-0 rounded-xl" :class="d.tone"><component :is="d.icon" class="size-5" aria-hidden="true" /></span>
+          <span class="min-w-0">
+            <span class="block text-xs text-muted-foreground">{{ d.label }}</span>
+            <span class="block font-display text-xl font-semibold tabular-nums truncate" :class="d.hot ? 'text-primary' : 'text-foreground'">{{ d.value }}</span>
+            <span class="block text-xs text-muted-foreground truncate">{{ d.sub }}</span>
           </span>
-        </div>
-        <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-border">
-          <div class="flex flex-col gap-0.5">
-            <span class="text-xs text-muted-foreground">CPU</span>
-            <span class="text-sm font-semibold tabular-nums">{{ st?.cpuPct != null ? `${st.cpuPct}%` : '—' }}</span>
-          </div>
-          <div class="flex flex-col gap-0.5">
-            <span class="text-xs text-muted-foreground">RAM</span>
-            <span class="text-sm font-semibold tabular-nums">{{ st ? `${st.ramUsedGb} GB` : '—' }}</span>
-          </div>
-          <div class="flex flex-col gap-0.5">
-            <span class="text-xs text-muted-foreground">Ventilador</span>
-            <span class="text-sm font-semibold tabular-nums">{{ gpuFan }}</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Card 2: Resumen Hoy (Agenda, Gmail, Avisos, Cuota IA, Audífono, Celular) -->
-      <div class="p-3.5 bg-surface text-foreground border border-border rounded-lg">
-        <div class="flex items-center justify-between gap-3 mb-2.5">
-          <strong class="text-sm font-semibold">Hoy</strong>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">{{ todayLabel }}</span>
-        </div>
-        <div class="grid grid-cols-3 gap-2">
-          <button v-if="featureOn('agenda')" type="button" class="p-2.5 rounded-sm bg-surface-2 border border-border text-left flex flex-col gap-0.5 cursor-pointer" @click="store.tab = 'agenda'">
-            <span class="text-2xs text-muted-foreground">Agenda</span>
-            <span class="text-sm font-semibold tabular-nums truncate" :class="today.evalNext?.daysLeft <= 2 ? 'text-primary' : ''">
-              {{ today.evalNext ? fmtDays(today.evalNext.daysLeft, today.evalNext.dueIso) : '—' }}
-            </span>
-          </button>
-          <button v-if="featureOn('correo')" type="button" class="p-2.5 rounded-sm bg-surface-2 border border-border text-left flex flex-col gap-0.5 cursor-pointer" @click="goHub('correo')">
-            <span class="text-2xs text-muted-foreground">Gmail</span>
-            <span class="text-sm font-semibold tabular-nums">{{ today.mail ?? '—' }}</span>
-          </button>
-          <button type="button" class="p-2.5 rounded-sm bg-surface-2 border border-border text-left flex flex-col gap-0.5 cursor-pointer" @click="openInboxModal()">
-            <span class="text-2xs text-muted-foreground">Avisos</span>
-            <span class="text-sm font-semibold tabular-nums" :class="st?.unread ? 'text-primary' : ''">{{ st?.unread ?? 0 }}</span>
-          </button>
-          <button type="button" class="p-2.5 rounded-sm bg-surface-2 border border-border text-left flex flex-col gap-0.5 cursor-pointer" @click="store.tab = 'cuota'">
-            <span class="text-2xs text-muted-foreground">Cuota IA</span>
-            <span class="text-sm font-semibold tabular-nums">{{ today.quota ? `${today.quota.pct}%` : '—' }}</span>
-          </button>
-          <div class="p-2.5 rounded-sm bg-surface-2 border border-border text-left flex flex-col gap-0.5">
-            <span class="text-2xs text-muted-foreground">Audífono</span>
-            <span class="text-sm font-semibold tabular-nums">{{ devs.headset?.level != null ? `${devs.headset.level}%` : '—' }}</span>
-          </div>
-          <button type="button" class="p-2.5 rounded-sm bg-surface-2 border border-border text-left flex flex-col gap-0.5 cursor-pointer" @click="store.tab = 'control'">
-            <span class="text-2xs text-muted-foreground">Celular</span>
-            <span class="text-sm font-semibold tabular-nums">{{ devs.phone ? `${devs.phone.level}%` : '—' }}</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Card 3: Acciones rápidas (1 toque) -->
-      <div class="p-3.5 bg-surface text-foreground border border-border rounded-lg">
-        <div class="flex items-center justify-between gap-3 mb-2.5">
-          <strong class="text-sm font-semibold">Acciones rápidas</strong>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">1 toque</span>
-        </div>
-        <div class="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            class="flex items-center gap-2 min-h-11 px-3 rounded-sm border text-ui font-medium text-left cursor-pointer"
-            :class="st?.away
-              ? 'border-primary bg-soft text-primary'
-              : 'border-border bg-surface-2 text-foreground'"
-            @click="powerAction(st?.away ? 'back' : 'away')"
-          >
-            {{ st?.away ? 'Modo ausente (On)' : 'Ahorro energía' }}
-          </button>
-          <button
-            type="button"
-            class="flex items-center gap-2 min-h-11 px-3 rounded-sm border border-border bg-surface-2 text-foreground text-ui font-medium text-left cursor-pointer"
-            @click="powerAction('screenoff')"
-          >
-            Pantallas off
-          </button>
-          <MonitorButtons btn="flex items-center gap-2 min-h-11 px-3 rounded-sm border bg-surface-2 text-ui font-medium text-left cursor-pointer disabled:opacity-60" />
-          <button
-            type="button"
-            class="flex items-center gap-2 min-h-11 px-3 rounded-sm border text-ui font-medium text-left cursor-pointer"
-            :class="hw.rgb?.off
-              ? 'border-primary bg-soft text-primary'
-              : 'border-border bg-surface-2 text-foreground'"
-            :disabled="hwBusy"
-            @click="hwAction(hw.rgb?.off ? 'rgb_on' : 'rgb_off')"
-          >
-            {{ hw.rgb?.off ? 'Encender iCUE' : 'Apagar iCUE' }}
-          </button>
-          <button
-            type="button"
-            class="flex items-center gap-2 min-h-11 px-3 rounded-sm border border-border bg-surface-2 text-foreground text-ui font-medium text-left cursor-pointer"
-            @click="takeScreenshot()"
-          >
-            Captura PC
-          </button>
-          <button
-            type="button"
-            class="flex items-center gap-2 min-h-11 px-3 rounded-sm border border-border bg-surface-2 text-foreground text-ui font-medium text-left cursor-pointer"
-            @click="openClipboardModal()"
-          >
-            Portapapeles
-          </button>
-          <button
-            type="button"
-            class="flex items-center gap-2 min-h-11 px-3 rounded-sm border border-border bg-surface-2 text-foreground text-ui font-medium text-left cursor-pointer"
-            @click="powerAction('lock')"
-          >
-            Bloquear PC
-          </button>
-        </div>
-      </div>
-
-      <!-- Card 4: Pendientes y recordatorios -->
-      <div class="p-3.5 bg-surface text-foreground border border-border rounded-lg">
-        <div class="flex items-center justify-between gap-3 mb-2.5">
-          <strong class="text-sm font-semibold">Pendientes</strong>
-          <button
-            type="button"
-            class="min-h-7.5 px-2.5 rounded-sm border text-xs font-medium cursor-pointer"
-            :class="store.recording ? 'border-primary bg-soft text-primary' : 'border-border bg-surface-2 text-subtle'"
-            @click="toggleVoiceNote()"
-          >{{ store.recording ? 'Detener nota' : 'Nota de voz' }}</button>
-        </div>
-
-        <form class="flex gap-2 mb-2.5" @submit.prevent="addTask">
-          <div class="relative flex-1 flex items-center">
-            <input
-              v-model="newTask"
-              type="text"
-              class="w-full min-h-9.5 pl-3 pr-8 rounded-sm border border-border bg-background text-foreground text-ui focus:border-primary outline-none"
-              placeholder="Nuevo pendiente o recordatorio..."
-              aria-label="Nuevo pendiente"
-            >
-            <button
-              v-if="newTask"
-              type="button"
-              class="absolute right-1.5 w-6 h-6 rounded-xs border-0 bg-transparent text-muted-foreground cursor-pointer"
-              @click="newTask = ''"
-            >×</button>
-          </div>
-          <button
-            type="submit"
-            :disabled="!newTask.trim()"
-            class="min-h-9.5 px-3 rounded-sm border border-primary bg-primary text-primary-foreground text-ui font-semibold cursor-pointer disabled:opacity-50"
-          >Agregar</button>
-        </form>
-
-        <div v-if="taskList.length" class="flex flex-col">
-          <div
-            v-for="t in taskList"
-            :key="t.id"
-            class="flex items-center justify-between gap-2.5 py-2.5 border-b border-border first:pt-0 last:border-b-0 last:pb-0"
-          >
-            <div class="min-w-0">
-              <div class="text-sm font-medium">{{ t.text }}</div>
-              <div v-if="t.when" class="text-xs tabular-nums" :class="t.sentAt ? 'text-primary' : 'text-muted-foreground'">{{ t.when }}</div>
-            </div>
-            <button
-              type="button"
-              class="min-h-8 px-3 rounded-sm border border-border bg-surface-2 text-subtle text-xs font-medium whitespace-nowrap cursor-pointer"
-              @click="doneTask(t)"
-            >Listo</button>
-          </div>
-        </div>
-        <p v-else class="m-0 text-xs text-muted-foreground">Sin pendientes activos.</p>
-      </div>
-
-      <!-- Card 5: Sonido en móvil -->
-      <div class="p-3.5 bg-surface text-foreground border border-border rounded-lg">
-        <div class="flex items-center justify-between gap-3 mb-2">
-          <strong class="text-sm font-semibold">Sonido y multimedia</strong>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">{{ muted ? 'MUTE' : `${vol}%` }}</span>
-        </div>
-        <div class="flex items-center gap-2.5">
-          <button
-            type="button"
-            class="min-h-9 px-2.5 rounded-sm border text-xs font-medium cursor-pointer"
-            :class="muted ? 'border-primary bg-soft text-primary' : 'border-border bg-surface-2 text-foreground'"
-            @click="toggleMute"
-          >{{ muted ? 'Unmute' : 'Mute' }}</button>
-          <input type="range" min="0" max="100" v-model.number="vol" @input="onVolInput" class="fader flex-1" aria-label="Volumen del PC">
-          <button type="button" class="min-h-9 px-2.5 rounded-sm border border-border bg-surface-2 text-xs cursor-pointer" @click="mediaKey('prev')">‹‹</button>
-          <button type="button" class="min-h-9 px-3 rounded-sm border border-primary bg-primary text-primary-foreground text-xs font-semibold cursor-pointer" @click="mediaKey('playpause')">Play</button>
-          <button type="button" class="min-h-9 px-2.5 rounded-sm border border-border bg-surface-2 text-xs cursor-pointer" @click="mediaKey('next')">››</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ============================================================= -->
-    <!-- ESCRITORIO 1: INICIO (estructura de #screen-inicio + datos reales) -->
-    <!-- ============================================================= -->
-    <div class="hidden md:flex flex-col gap-5">
-      <!-- .grid-3: Procesador, Memoria RAM y Disco, Dispositivos & Hoy -->
-      <div class="grid grid-cols-2 xl:grid-cols-3 gap-3">
-        <div class="p-5 bg-surface-2 text-foreground border border-border rounded-lg min-w-0">
-          <div class="flex items-center justify-between gap-3 mb-3">
-            <h3 class="m-0 text-base font-semibold">Procesador</h3>
-            <span class="font-mono tabular-nums text-ui text-ok">
-              {{ st ? `${st.uptimeHours} h activo` : 'Conectando…' }}
-            </span>
-          </div>
-          <div class="font-display tabular-nums text-h1 font-semibold tracking-heading leading-heading">
-            {{ st?.cpuPct != null ? `${st.cpuPct}%` : '—' }}
-          </div>
-          <div class="mt-1 text-ui text-muted-foreground truncate">
-            {{ st?.cpuModel || st?.host || 'Estación Windows' }}
-          </div>
-        </div>
-
-        <div class="p-5 bg-surface-2 text-foreground border border-border rounded-lg min-w-0">
-          <div class="flex items-center justify-between gap-3 mb-3">
-            <h3 class="m-0 text-base font-semibold">Memoria RAM y Disco</h3>
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">
-              {{ st ? `${st.ramTotalGb} GB` : '—' }}
-            </span>
-          </div>
-          <div class="font-display tabular-nums text-h1 font-semibold tracking-heading leading-heading">
-            {{ st ? `${st.ramUsedGb} GB` : '—' }}
-          </div>
-          <div class="mt-1 text-ui text-muted-foreground font-mono tabular-nums truncate">
-            {{ st?.ramPct ?? '--' }}% RAM · Disco {{ st?.diskFreeGb ?? '--' }} GB libres ({{ st?.diskPct ?? '--' }}%)
-          </div>
-        </div>
-
-        <div class="p-5 bg-surface-2 text-foreground border border-border rounded-lg min-w-0">
-          <div class="flex items-center justify-between gap-3 mb-3">
-            <h3 class="m-0 text-base font-semibold">Celular y audífono</h3>
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">
-              {{ devs.phone?.charging ? 'Cargando' : 'Tailscale' }}
-            </span>
-          </div>
-          <div class="font-display tabular-nums text-h1 font-semibold tracking-heading leading-heading">
-            {{ devs.phone ? `${devs.phone.level}%` : (devs.headset?.level != null ? `${devs.headset.level}%` : '—') }}
-          </div>
-          <div class="mt-1 text-ui text-muted-foreground truncate">
-            Audífono: {{ devs.headset?.level != null ? `${devs.headset.level}%` : 'sin lectura' }}
-            · Celular: {{ !devs.phone ? 'abre la app' : `hace ${agoMin(devs.phone.at)}` }}
-          </div>
-        </div>
-      </div>
-
-      <!-- Tira de estado Hoy (Agenda, Gmail, Avisos, Cuota IA) -->
-      <div class="grid grid-cols-2 xl:grid-cols-4 gap-3">
-        <button v-if="featureOn('agenda')"
-          type="button"
-          class="p-4 bg-surface-2 text-foreground border border-border hover:border-border-strong rounded-lg text-left flex flex-col gap-1 cursor-pointer"
-          @click="store.tab = 'agenda'"
-        >
-          <div class="flex items-center justify-between w-full">
-            <span class="text-ui font-medium text-muted-foreground">Agenda</span>
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">Próximo</span>
-          </div>
-          <div class="font-display tabular-nums text-xl font-semibold tracking-title" :class="today.evalNext?.daysLeft <= 2 ? 'text-primary' : ''">
-            {{ today.evalNext ? fmtDays(today.evalNext.daysLeft, today.evalNext.dueIso) : '—' }}
-          </div>
-          <div class="text-xs text-muted-foreground truncate w-full">
-            {{ today.evalNext ? today.evalNext.summary : 'Sin compromisos próximos' }}
-          </div>
         </button>
+      </section>
 
-        <button v-if="featureOn('correo')"
-          type="button"
-          class="p-4 bg-surface-2 text-foreground border border-border hover:border-border-strong rounded-lg text-left flex flex-col gap-1 cursor-pointer"
-          @click="goHub('correo')"
-        >
-          <div class="flex items-center justify-between w-full">
-            <span class="text-ui font-medium text-muted-foreground">Gmail</span>
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">Inbox</span>
-          </div>
-          <div class="font-display tabular-nums text-xl font-semibold tracking-title">
-            {{ today.mail ?? '—' }}
-          </div>
-          <div class="text-xs text-muted-foreground truncate w-full">
-            {{ today.mail == null ? 'Sin datos' : today.mail === 1 ? 'correo sin leer' : 'correos sin leer' }}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          class="p-4 bg-surface-2 text-foreground border border-border hover:border-border-strong rounded-lg text-left flex flex-col gap-1 cursor-pointer"
-          @click="openInboxModal()"
-        >
-          <div class="flex items-center justify-between w-full">
-            <span class="text-ui font-medium text-muted-foreground">Avisos</span>
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">Push</span>
-          </div>
-          <div class="font-display tabular-nums text-xl font-semibold tracking-title" :class="st?.unread ? 'text-primary' : ''">
-            {{ st?.unread ?? 0 }}
-          </div>
-          <div class="text-xs text-muted-foreground truncate w-full">
-            {{ st?.unread ? 'sin leer' : 'Todo leído' }}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          class="p-4 bg-surface-2 text-foreground border border-border hover:border-border-strong rounded-lg text-left flex flex-col gap-1 cursor-pointer"
-          @click="store.tab = 'cuota'"
-        >
-          <div class="flex items-center justify-between w-full">
-            <span class="text-ui font-medium text-muted-foreground">Cuota IA</span>
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">agy</span>
-          </div>
-          <div class="font-display tabular-nums text-xl font-semibold tracking-title">
-            {{ today.quota ? `${today.quota.pct}%` : '—' }}
-          </div>
-          <div class="text-xs text-muted-foreground truncate w-full">
-            {{ today.quota ? `${groupLabel(today.quota.group)} · ${bucketLabel(today.quota.label)}` : 'Consultando…' }}
-          </div>
-        </button>
-      </div>
-
-      <!-- .grid-2: GPU RX 570 + Pendientes de hoy -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <!-- Panel GPU RX 570 -->
-        <div class="p-5 bg-surface-2 text-foreground border border-border rounded-lg min-w-0 flex flex-col gap-3">
+      <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-5 items-start">
+        <!-- Pendientes y lo que Corvy aprendió -->
+        <section class="p-4 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4 min-w-0" aria-labelledby="ini-tasks">
           <div class="flex items-center justify-between gap-3">
-            <div class="min-w-0">
-              <h3 class="m-0 text-base font-semibold truncate">{{ gpu?.latest?.name || 'Tarjeta de video' }}</h3>
-              <div class="mt-0.5 text-ui text-muted-foreground">
-                {{ gpuState.label }}{{ gpu?.latest ? ` · ${Math.round(gpu.latest.load)}% de uso` : '' }}
-              </div>
-            </div>
-            <div class="flex gap-1" role="tablist" aria-label="Curva de GPU">
-              <button
-                v-for="tab in [{ id: 'tempC', label: 'Temp' }, { id: 'load', label: 'Uso' }]"
-                :key="tab.id"
-                type="button"
-                class="min-h-7 px-3 rounded-sm border text-xs whitespace-nowrap cursor-pointer"
-                :class="chartMode === tab.id
-                  ? 'bg-soft-cool border-cool text-foreground'
-                  : 'bg-transparent border-border text-muted-foreground'"
-                @click="chartMode = tab.id"
-              >{{ tab.label }}</button>
-            </div>
+            <h3 id="ini-tasks" class="m-0 font-display text-xl font-medium tracking-[-0.02em]">Pendientes de hoy</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-muted text-2xs font-semibold tabular-nums text-muted-foreground">{{ taskList.length }} · {{ shortDateLabel }}</span>
           </div>
-
-          <div class="flex items-baseline justify-between gap-3 flex-wrap">
-            <div class="flex items-baseline gap-2.5">
-              <span class="font-display tabular-nums text-h1 font-semibold tracking-heading leading-heading" :class="tempClass">
-                {{ chartMode === 'load' ? (gpu?.latest?.load != null ? `${Math.round(gpu.latest.load)}%` : '—') : (gpu?.latest?.tempC != null ? `${Math.round(gpu.latest.tempC)} °C` : '—') }}
-              </span>
-              <span class="tabular-nums text-ui" :class="gpuDelta.cls">
-                {{ gpuDelta.long }}
-              </span>
-            </div>
-            <div class="font-mono tabular-nums text-xs text-muted-foreground">
-              Fan {{ gpuFan }} · {{ gpu?.latest?.powerW != null ? `${Math.round(gpu.latest.powerW)}W` : '—' }} · {{ gpu?.latest?.coreMhz != null ? `${Math.round(gpu.latest.coreMhz)} MHz` : '—' }} · VRAM {{ vramTxt }}
-            </div>
-          </div>
-
-          <!-- El gráfico ocupa todo el ancho y el alto libre de la tarjeta (antes quedaba chico y centrado). -->
-          <div class="relative pt-1 flex-1 min-h-27.5">
-            <svg class="absolute inset-0 w-full h-full block" viewBox="0 0 320 100" preserveAspectRatio="none" role="img" aria-label="Historial de GPU últimos 5 minutos">
-              <line x1="0" :y1="chartSvg.baseY" x2="320" :y2="chartSvg.baseY" stroke="var(--border-strong)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" />
-              <polyline v-if="chartSvg.points" fill="none" stroke="var(--cool)" stroke-width="2" :points="chartSvg.points" vector-effect="non-scaling-stroke" stroke-linejoin="round" />
-            </svg>
-            <!-- Punto final en HTML: dentro del SVG estirado se vería como un óvalo. -->
-            <span
-              v-if="chartSvg.hasPoints"
-              class="absolute size-2 rounded-full -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-              :style="{ left: `${(chartSvg.dotX / 320) * 100}%`, top: `${(chartSvg.dotY / 100) * 100}%`, background: 'var(--col-2)' }"
-            />
-          </div>
-
-          <!-- Procesos GPU -->
-          <div v-if="gpu?.latest?.top?.length" class="flex flex-col pt-1 border-t border-border">
-            <div v-for="p in gpu.latest.top.slice(0, 3)" :key="p.name" class="flex justify-between gap-2 py-1 text-xs">
-              <span class="truncate text-muted-foreground">{{ p.name }}</span>
-              <span class="font-mono tabular-nums text-cool">{{ p.pct }}%</span>
-            </div>
-          </div>
-
-          <!-- Controles hardware GPU + iCUE + Alerta °C -->
-          <div class="flex items-center justify-between flex-wrap gap-2 pt-2.5 border-t border-border mt-auto">
-            <div class="flex items-center flex-wrap gap-1.5">
-              <button
-                type="button"
-                class="min-h-8 px-3 rounded-sm border text-xs font-medium cursor-pointer"
-                :class="hw.gpu?.isDefault ? 'border-primary bg-soft text-primary' : 'border-border bg-background text-foreground'"
-                :disabled="hwBusy"
-                @click="hwAction('gpu_default')"
-              >GPU Default</button>
-              <button
-                type="button"
-                class="min-h-8 px-3 rounded-sm border text-xs font-medium cursor-pointer"
-                :class="hw.gpu && !hw.gpu.isDefault ? 'border-primary bg-soft text-primary' : 'border-border bg-background text-foreground'"
-                :disabled="hwBusy"
-                @click="hwAction('gpu_apply', 'gpu_settings.xml')"
-              >Perfil XML</button>
-              <button
-                type="button"
-                class="min-h-8 px-3 rounded-sm border text-xs font-medium cursor-pointer"
-                :class="hw.rgb?.off ? 'border-primary bg-soft text-primary' : 'border-border bg-background text-foreground'"
-                :disabled="hwBusy"
-                @click="hwAction(hw.rgb?.off ? 'rgb_on' : 'rgb_off')"
-              >{{ hw.rgb?.off ? 'Encender iCUE' : 'Apagar iCUE' }}</button>
-            </div>
-            <label class="text-xs flex items-center gap-1.5 text-muted-foreground">
-              Avisar &gt;
-              <input
-                v-model.number="gpuAlertC"
-                type="number"
-                min="0"
-                max="110"
-                placeholder="°C"
-                class="w-14 min-h-7.5 px-1.5 rounded-sm border border-border bg-background text-foreground font-mono tabular-nums text-center text-xs"
-              >
-              <button
-                type="button"
-                class="min-h-7.5 px-2.5 rounded-sm border border-border bg-background text-foreground text-xs cursor-pointer"
-                @click="saveGpuAlert"
-              >Guardar</button>
-            </label>
-          </div>
-        </div>
-
-        <!-- Panel Pendientes de hoy + Para ti ahora -->
-        <div class="p-5 bg-surface-2 text-foreground border border-border rounded-lg min-w-0 flex flex-col gap-3">
-          <div class="flex items-center justify-between gap-3">
-            <h3 class="m-0 text-base font-semibold">Pendientes de hoy</h3>
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">{{ shortDateLabel }}</span>
-          </div>
-
           <form class="flex gap-2" @submit.prevent="addTask">
-            <div class="relative flex-1 flex items-center">
-              <input
-                ref="taskInputEl"
-                v-model="newTask"
-                type="text"
-                class="w-full min-h-10 pl-3 pr-9 rounded-sm border border-border bg-background text-foreground text-sm focus:border-primary outline-none"
-                placeholder="Comprar tinta · recuérdame a las 6 llamar a mamá"
-                aria-label="Nuevo pendiente"
-              >
-              <button
-                v-if="newTask"
-                type="button"
-                class="absolute right-1.5 w-7 h-7 rounded-sm border-0 bg-transparent text-muted-foreground hover:text-foreground cursor-pointer"
-                aria-label="Limpiar texto"
-                @click="newTask = ''; taskInputEl?.focus()"
-              >×</button>
-            </div>
-            <button
-              type="submit"
-              :disabled="!newTask.trim()"
-              class="min-h-10 px-4 rounded-sm border border-border bg-surface text-foreground text-sm font-medium whitespace-nowrap cursor-pointer disabled:opacity-50"
-            >
-              Agregar
-            </button>
+            <label class="flex-1 flex items-center gap-2 min-h-11 px-3.5 rounded-lg border border-border bg-field text-muted-foreground focus-within:border-primary">
+              <Plus class="size-4 shrink-0" aria-hidden="true" />
+              <input ref="taskInputEl" v-model="newTask" type="text" class="w-full bg-transparent border-0 outline-none text-sm text-foreground" placeholder="Comprar tinta · recuérdame a las 6 llamar a mamá" aria-label="Nuevo pendiente">
+            </label>
+            <button type="submit" :disabled="!newTask.trim()" class="min-h-11 px-4 rounded-lg bg-primary text-primary-foreground text-sm font-semibold cursor-pointer disabled:opacity-40">Agregar</button>
           </form>
-
-          <div v-if="taskList.length" class="flex flex-col">
-            <div
-              v-for="t in taskList"
-              :key="t.id"
-              class="flex items-center justify-between gap-3 py-2.5 border-b border-border last:border-b-0 text-sm"
-            >
-              <button
-                type="button"
-                class="flex items-center gap-2.5 min-w-0 flex-1 text-left bg-transparent border-0 text-foreground cursor-pointer group"
-                @click="doneTask(t)"
-              >
-                <span class="w-4 h-4 rounded-xs border border-primary group-hover:bg-soft shrink-0"></span>
-                <span class="truncate">{{ t.text }}</span>
-              </button>
-              <span v-if="t.when" class="font-mono tabular-nums text-ui shrink-0" :class="t.sentAt ? 'text-primary' : 'text-cool'">
-                {{ t.when }}
-              </span>
+          <div v-if="taskList.length" class="flex flex-col -mx-2">
+            <div v-for="t in taskList" :key="t.id" class="group flex items-center gap-3 px-2 py-2.5 rounded-lg hover:bg-muted">
+              <button type="button" class="w-5 h-5 shrink-0 grid place-items-center rounded-md border border-border-strong bg-transparent text-transparent cursor-pointer hover:border-primary hover:text-primary" :aria-label="`Marcar hecho: ${t.text}`" @click="doneTask(t)"><Check class="size-3.5" aria-hidden="true" /></button>
+              <span class="flex-1 min-w-0 text-sm truncate" :title="t.text">{{ t.text }}</span>
+              <span v-if="t.when" class="shrink-0 px-2 py-0.5 rounded-md font-mono tabular-nums text-xs" :class="t.sentAt ? 'bg-soft text-primary' : 'bg-soft-cool text-cool'">{{ t.when }}</span>
             </div>
           </div>
-          <p v-else class="m-0 text-ui text-muted-foreground">
-            Sin pendientes. También puedes decirle al chat "recuérdame mañana a las 9 …".
-          </p>
+          <p v-else class="m-0 text-ui text-muted-foreground">Sin pendientes. También puedes decirle al chat "recuérdame mañana a las 9…".</p>
 
-          <!-- Corvy aprendió (Para ti ahora) -->
-          <div v-if="learn.forNow.length || learn.ideas.length" class="pt-3 border-t border-border flex flex-col gap-2 mt-auto">
+          <div v-if="learn.forNow.length || learn.ideas.length" class="flex flex-col gap-3 pt-4 border-t border-border">
             <div class="flex items-baseline justify-between">
-              <span class="text-ui font-semibold">Para ti ahora</span>
+              <span class="flex items-center gap-2 text-sm font-semibold"><Sparkles class="size-4 text-primary" aria-hidden="true" /> Para ti ahora</span>
               <span class="text-2xs text-muted-foreground">Aprendido de lo que haces</span>
             </div>
-            <div v-if="learn.forNow.length" class="flex flex-wrap gap-1.5">
-              <button
-                v-for="s in learn.forNow"
-                :key="s.label"
-                type="button"
-                class="min-h-8 px-3 rounded-sm border border-border bg-background text-foreground text-xs font-medium cursor-pointer hover:border-primary"
-                @click="runSuggestion(s)"
-              >{{ s.label }}</button>
+            <div v-if="learn.forNow.length" class="flex flex-wrap gap-2">
+              <button v-for="sg in learn.forNow" :key="sg.label" type="button" class="min-h-9 px-3.5 rounded-full border border-border bg-surface text-foreground text-xs font-medium cursor-pointer hover:border-primary" @click="runSuggestion(sg)">{{ sg.label }}</button>
             </div>
-            <div v-for="i in learn.ideas" :key="i.id" class="p-3 rounded-md bg-background border border-border flex flex-col gap-2">
-              <p class="m-0 text-ui">{{ i.text }}</p>
-              <div class="flex gap-2 justify-end">
-                <button type="button" class="min-h-8 px-3 rounded-sm border border-border bg-surface-2 text-xs cursor-pointer" @click="answerIdea(i, false)">No, gracias</button>
-                <button type="button" class="min-h-8 px-3 rounded-sm border border-primary bg-primary text-primary-foreground text-xs font-semibold cursor-pointer" @click="answerIdea(i, true)">
-                  {{ i.type === 'routine' ? `Sí, a las ${i.time}` : 'Sí, crear botón' }}
-                </button>
+            <div v-for="i in learn.ideas" :key="i.id" class="flex flex-wrap items-center gap-3 p-3 rounded-lg bg-surface border border-border">
+              <p class="flex-1 min-w-48 m-0 text-ui">{{ i.text }}</p>
+              <button type="button" class="min-h-8 px-3 rounded-md border-0 bg-transparent text-muted-foreground text-xs cursor-pointer hover:text-foreground" @click="answerIdea(i, false)">No, gracias</button>
+              <button type="button" class="min-h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold cursor-pointer" @click="answerIdea(i, true)">{{ i.type === 'routine' ? `Sí, a las ${i.time}` : 'Sí, crear botón' }}</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="flex flex-col gap-5 min-w-0">
+          <!-- Tu PC: medidores en una tarjeta; los ajustes de GPU y luces van en el menú ··· -->
+          <section class="p-4 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-labelledby="ini-pc">
+            <div class="flex items-center gap-3">
+              <span class="grid place-items-center w-10 h-10 shrink-0 rounded-xl bg-soft text-primary"><Monitor class="size-5" aria-hidden="true" /></span>
+              <div class="min-w-0 flex-1">
+                <h3 id="ini-pc" class="m-0 font-display text-lg font-semibold truncate">{{ st?.host || 'Tu PC' }}</h3>
+                <span class="text-xs text-muted-foreground">{{ st ? `${st.uptimeHours} h encendido · ${gpuState.label.toLowerCase()}` : 'Conectando…' }}</span>
+              </div>
+              <KebabMenu label="Ajustes de GPU y luces">
+                <template #default="{ close }">
+                  <button type="button" role="menuitem" :class="MENU_ITEM" :disabled="hwBusy" @click="hwAction('gpu_default'); close()"><Cpu class="size-4" aria-hidden="true" /> GPU en Default {{ hw.gpu?.isDefault ? '(activo)' : '' }}</button>
+                  <button type="button" role="menuitem" :class="MENU_ITEM" :disabled="hwBusy" @click="hwAction('gpu_apply', 'gpu_settings.xml'); close()"><Cpu class="size-4" aria-hidden="true" /> GPU con perfil XML {{ hw.gpu && !hw.gpu.isDefault ? '(activo)' : '' }}</button>
+                  <button type="button" role="menuitem" :class="MENU_ITEM" :disabled="hwBusy" @click="hwAction(hw.rgb?.off ? 'rgb_on' : 'rgb_off'); close()"><Lightbulb class="size-4" aria-hidden="true" /> {{ hw.rgb?.off ? 'Encender luces iCUE' : 'Apagar luces iCUE' }}</button>
+                  <form class="flex items-center gap-2 px-2.5 py-2 mt-1 border-t border-border text-[13px]" @submit.prevent="saveGpuAlert(); close()">
+                    <Thermometer class="size-4 shrink-0" aria-hidden="true" /> Avisar sobre
+                    <input v-model.number="gpuAlertC" type="number" min="0" max="110" placeholder="°C" class="w-16 min-h-8 px-2 rounded-md border border-border bg-field text-right tabular-nums" aria-label="Temperatura de aviso en grados">
+                    <button type="submit" class="min-h-8 px-2.5 rounded-md bg-primary text-primary-foreground text-xs font-semibold cursor-pointer">OK</button>
+                  </form>
+                </template>
+              </KebabMenu>
+            </div>
+            <div class="flex flex-col gap-3.5">
+              <div v-for="m in pcMeters" :key="m.label">
+                <div class="flex items-baseline justify-between gap-2 text-xs">
+                  <span class="text-muted-foreground">{{ m.label }}</span>
+                  <span class="font-semibold tabular-nums text-foreground">{{ m.value }}</span>
+                </div>
+                <div class="mt-1.5 h-1.5 rounded-full bg-muted overflow-hidden">
+                  <span class="block h-full rounded-full transition-[width]" :class="m.pct >= 85 ? 'bg-meter-bad' : m.pct >= 65 ? 'bg-meter-warn' : 'bg-primary'" :style="{ width: `${m.pct || 0}%` }"></span>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
-      </div>
+            <div class="grid grid-cols-2 gap-2.5 pt-4 border-t border-border">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <Smartphone class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span class="min-w-0"><span class="block text-xs text-muted-foreground">Celular</span><span class="block text-sm font-semibold tabular-nums truncate">{{ devs.phone ? `${devs.phone.level}%${devs.phone.charging ? ' · cargando' : ''}` : 'abre la app' }}</span></span>
+              </div>
+              <div class="flex items-center gap-2.5 min-w-0">
+                <Headphones class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span class="min-w-0"><span class="block text-xs text-muted-foreground">Audífono</span><span class="block text-sm font-semibold tabular-nums truncate">{{ devs.headset?.level != null ? `${devs.headset.level}%` : 'sin lectura' }}</span></span>
+              </div>
+            </div>
+            <button type="button" class="self-start inline-flex items-center gap-1.5 text-xs font-medium text-primary bg-transparent border-0 cursor-pointer hover:underline" @click="store.tab = 'control'">Más en Control <ArrowRight class="size-3.5" aria-hidden="true" /></button>
+          </section>
 
-      <!-- Fila inferior escritorio: Un toque + Sonido y Energía -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <!-- Un toque -->
-        <div class="p-5 bg-surface-2 text-foreground border border-border rounded-lg">
-          <div class="flex items-center justify-between gap-3 mb-3">
-            <h3 class="m-0 text-base font-semibold">Un toque</h3>
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">
-              {{ st?.queued > 0 ? `${st.queued} en cola` : (st?.activeDesc || 'Cola libre') }}
+          <!-- IA: quién responde ahora y la cuota más ajustada -->
+          <button type="button" class="flex items-center gap-3.5 p-5 rounded-xl border border-border bg-surface-2 text-left cursor-pointer hover:border-border-strong" @click="store.tab = 'cuota'">
+            <span class="grid place-items-center w-10 h-10 shrink-0 rounded-xl bg-soft-cool text-cool"><Sparkles class="size-5" aria-hidden="true" /></span>
+            <span class="min-w-0 flex-1">
+              <span class="block text-xs text-muted-foreground">Responde ahora</span>
+              <span class="block text-sm font-semibold truncate">{{ ladderNow ? ladderNow.label : 'Revisando modelos…' }}</span>
+              <span class="block text-xs text-muted-foreground truncate">{{ today.quota ? `Cuota más baja: ${today.quota.pct}% · ${groupLabel(today.quota.group)}` : 'Cuota: consultando…' }}</span>
             </span>
-          </div>
-          <div class="grid grid-cols-3 gap-2">
-            <button type="button" class="min-h-10.5 px-3 rounded-sm border border-border bg-background hover:border-border-strong text-ui font-medium text-left cursor-pointer" @click="takeScreenshot()">Captura</button>
-            <button type="button" class="min-h-10.5 px-3 rounded-sm border border-border bg-background hover:border-border-strong text-ui font-medium text-left cursor-pointer" @click="openClipboardModal()">Portapapeles</button>
-            <button type="button" class="min-h-10.5 px-3 rounded-sm border border-border bg-background hover:border-border-strong text-ui font-medium text-left cursor-pointer" @click="powerAction('lock')">Bloquear</button>
-            <button type="button" class="min-h-10.5 px-3 rounded-sm border border-border bg-background hover:border-border-strong text-ui font-medium text-left cursor-pointer" @click="powerAction('screenoff')">Pantalla off</button>
-            <MonitorButtons btn="min-h-10.5 px-3 rounded-sm border bg-background hover:border-border-strong text-ui font-medium text-left cursor-pointer disabled:opacity-60" />
-            <button type="button" class="min-h-10.5 px-3 rounded-sm border border-border bg-background hover:border-border-strong text-ui font-medium text-left cursor-pointer" @click="store.tab = 'consola'">Terminal</button>
-            <button type="button" class="min-h-10.5 px-3 rounded-sm border border-border bg-background hover:border-border-strong text-ui font-medium text-left cursor-pointer" @click="openFolder('proyectos')">Proyectos</button>
-          </div>
-        </div>
-
-        <!-- Sonido y Energía -->
-        <div class="p-5 bg-surface-2 text-foreground border border-border rounded-lg flex flex-col justify-between gap-3">
-          <div class="flex items-center justify-between gap-3">
-            <h3 class="m-0 text-base font-semibold">Sonido y Energía</h3>
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">{{ muted ? 'MUTE' : `${vol}%` }}</span>
-          </div>
-
-          <div class="flex items-center gap-2.5">
-            <button
-              type="button"
-              class="min-h-9 px-3 rounded-sm border text-xs font-medium cursor-pointer"
-              :class="muted ? 'border-primary bg-soft text-primary' : 'border-border bg-background text-foreground'"
-              @click="toggleMute"
-            >{{ muted ? 'Silenciado' : 'Volumen' }}</button>
-            <input type="range" min="0" max="100" v-model.number="vol" @input="onVolInput" class="fader flex-1" aria-label="Volumen del PC">
-            <div class="flex gap-1">
-              <button type="button" class="min-h-8.5 px-2.5 rounded-sm border border-border bg-background text-xs cursor-pointer" @click="mediaKey('prev')">‹‹</button>
-              <button type="button" class="min-h-8.5 px-3 rounded-sm border border-primary bg-primary text-primary-foreground text-xs font-semibold cursor-pointer" @click="mediaKey('playpause')">Play</button>
-              <button type="button" class="min-h-8.5 px-2.5 rounded-sm border border-border bg-background text-xs cursor-pointer" @click="mediaKey('next')">››</button>
-            </div>
-          </div>
-
-          <div class="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-border">
-            <div v-if="powerPlans.length" class="flex gap-1 flex-wrap">
-              <button
-                v-for="p in powerPlans"
-                :key="p.guid"
-                type="button"
-                class="min-h-7.5 px-2.5 rounded-sm border text-xs cursor-pointer"
-                :class="p.active ? 'border-primary bg-soft text-foreground font-semibold' : 'border-border bg-background text-muted-foreground'"
-                @click="powerAction('plan', p.guid)"
-              >{{ p.name }}</button>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <button
-                type="button"
-                class="min-h-7.5 px-2.5 rounded-sm border text-xs cursor-pointer"
-                :class="st?.away ? 'border-primary bg-primary text-primary-foreground font-semibold' : 'border-border bg-background text-foreground'"
-                @click="powerAction(st?.away ? 'back' : 'away')"
-              >{{ st?.away ? 'Ausente: Activo' : 'Modo ausente' }}</button>
-              <button
-                type="button"
-                class="min-h-7.5 px-2.5 rounded-sm border text-xs cursor-pointer"
-                :class="st?.autoEcoMinutes ? 'border-cool bg-soft-cool text-foreground' : 'border-border bg-background text-muted-foreground'"
-                @click="powerAction('autoeco', st?.autoEcoMinutes ? 0 : 60)"
-              >{{ st?.autoEcoMinutes ? `AutoEco ${st.autoEcoMinutes}m` : 'AutoEco Off' }}</button>
-            </div>
-          </div>
+            <ArrowRight class="size-4 text-muted-foreground" aria-hidden="true" />
+          </button>
         </div>
       </div>
+
+      <!-- Atajos del PC: un toque, sonido y energía en un solo bloque -->
+      <section class="p-4 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-5" aria-labelledby="ini-quick">
+        <div class="flex items-center justify-between gap-3">
+          <h3 id="ini-quick" class="m-0 font-display text-xl font-medium tracking-[-0.02em]">Atajos del PC</h3>
+          <span class="px-2.5 py-0.5 rounded-full bg-muted text-2xs font-semibold text-muted-foreground">{{ st?.queued > 0 ? `${st.queued} en cola` : (st?.activeDesc || 'Cola libre') }}</span>
+        </div>
+        <div class="grid grid-cols-3 sm:grid-cols-4 xl:grid-cols-8 gap-2.5">
+          <button v-for="q in quickTiles" :key="q.label" type="button" :class="TILE" @click="q.run()"><component :is="q.icon" class="size-5" aria-hidden="true" />{{ q.label }}</button>
+          <MonitorButtons icon :btn="TILE" />
+        </div>
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-3 pt-5 border-t border-border">
+          <div class="flex items-center gap-2 md:gap-2.5 flex-1 min-w-0 w-full md:w-auto md:min-w-72">
+            <button type="button" class="w-9 h-9 grid place-items-center rounded-full border cursor-pointer" :class="muted ? 'border-primary bg-soft text-primary' : 'border-border bg-surface text-foreground'" :aria-label="muted ? 'Quitar silencio' : 'Silenciar'" @click="toggleMute"><component :is="muted ? VolumeX : Volume2" class="size-4" aria-hidden="true" /></button>
+            <input type="range" min="0" max="100" v-model.number="vol" @input="onVolInput" class="fader flex-1" aria-label="Volumen del PC">
+            <span class="w-10 text-right text-xs tabular-nums text-muted-foreground">{{ muted ? 'Mute' : `${vol}%` }}</span>
+            <button type="button" class="w-9 h-9 grid place-items-center rounded-full border border-border bg-surface cursor-pointer" aria-label="Anterior" @click="mediaKey('prev')"><SkipBack class="size-4" aria-hidden="true" /></button>
+            <button type="button" class="w-10 h-10 grid place-items-center rounded-full border-0 bg-primary text-primary-foreground cursor-pointer" aria-label="Reproducir o pausar" @click="mediaKey('playpause')"><Play class="size-4" aria-hidden="true" /></button>
+            <button type="button" class="w-9 h-9 grid place-items-center rounded-full border border-border bg-surface cursor-pointer" aria-label="Siguiente" @click="mediaKey('next')"><SkipForward class="size-4" aria-hidden="true" /></button>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button v-for="p in powerPlans" :key="p.guid" type="button" class="min-h-8 px-3 rounded-full border text-xs cursor-pointer" :class="p.active ? 'border-primary bg-soft text-foreground font-semibold' : 'border-border bg-transparent text-muted-foreground hover:text-foreground'" @click="powerAction('plan', p.guid)">{{ p.name }}</button>
+            <span class="w-px h-5 mx-1 bg-border" aria-hidden="true"></span>
+            <button type="button" class="min-h-8 px-3 rounded-full border text-xs cursor-pointer" :class="st?.away ? 'border-primary bg-primary text-primary-foreground font-semibold' : 'border-border bg-transparent text-muted-foreground hover:text-foreground'" @click="powerAction(st?.away ? 'back' : 'away')">{{ st?.away ? 'Ausente: activo' : 'Modo ausente' }}</button>
+            <button type="button" class="min-h-8 px-3 rounded-full border text-xs cursor-pointer" :class="st?.autoEcoMinutes ? 'border-cool bg-soft-cool text-foreground' : 'border-border bg-transparent text-muted-foreground hover:text-foreground'" @click="powerAction('autoeco', st?.autoEcoMinutes ? 0 : 60)">{{ st?.autoEcoMinutes ? `AutoEco ${st.autoEcoMinutes} min` : 'AutoEco apagado' }}</button>
+          </div>
+        </div>
+      </section>
     </div>
   </div>
 </template>
 
 <script setup>
-import ModelStatus from './ModelStatus.vue';
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { api, loadStatus, openClipboardModal, openInboxModal, store, takeScreenshot, toast, toggleVoiceNote, LOCALE, featureOn } from '@/store';
 import { bucketLabel, groupLabel } from '@/lib/quota';
 import MonitorButtons from '@/components/MonitorButtons.vue';
+import KebabMenu from '@/components/ui/KebabMenu.vue';
+import { ArrowRight, Bell, CalendarDays, Camera, Check, ClipboardList, Cpu, FolderGit2, Headphones, Lightbulb, ListTodo, Lock, Mail, Mic, Monitor, MonitorOff, Play, Plus, SkipBack, SkipForward, Smartphone, Sparkles, SquareTerminal, Thermometer, Volume2, VolumeX } from 'lucide-vue-next';
+
+const TILE = 'flex flex-col items-start gap-2 min-h-20 p-3 rounded-lg border border-border bg-surface text-left text-ui font-medium text-foreground cursor-pointer hover:border-border-strong transition-colors disabled:opacity-60';
+const MENU_ITEM = 'flex items-center gap-2.5 w-full min-h-9 px-2.5 rounded-md border-0 bg-transparent text-left text-[13px] text-foreground cursor-pointer hover:bg-muted disabled:opacity-40';
 
 const greetingLabel = computed(() => {
   const h = new Date().getHours();
@@ -711,6 +256,48 @@ async function loadToday() {
 }
 
 const st = computed(() => store.status);
+
+// "Tu día": pendientes, agenda, correo y avisos en un solo bloque (agenda y correo solo si están prendidos).
+const dayTiles = computed(() => [
+  { id: 'tasks', icon: ListTodo, tone: 'bg-soft text-primary', label: 'Pendientes', value: String(taskList.value.length), sub: taskList.value.length ? 'para hoy' : 'Todo al día', go: focusTaskInput },
+  ...(featureOn('agenda') ? [{ id: 'agenda', icon: CalendarDays, tone: 'bg-soft-cool text-cool', label: 'Próximo en la agenda', value: today.evalNext ? fmtDays(today.evalNext.daysLeft, today.evalNext.dueIso) : '—', sub: today.evalNext ? today.evalNext.summary : 'Sin compromisos próximos', hot: today.evalNext?.daysLeft <= 2, go: () => { store.tab = 'agenda'; } }] : []),
+  ...(featureOn('correo') ? [{ id: 'mail', icon: Mail, tone: 'bg-tertiary text-tertiary-foreground', label: 'Correo', value: today.mail == null ? '—' : String(today.mail), sub: today.mail == null ? 'Sin datos' : today.mail === 1 ? 'sin leer' : 'sin leer', go: () => goHub('correo') }] : []),
+  { id: 'inbox', icon: Bell, tone: 'bg-soft text-primary', label: 'Avisos', value: String(st.value?.unread ?? 0), sub: st.value?.unread ? 'sin leer' : 'Todo leído', hot: !!st.value?.unread, go: () => openInboxModal() }
+]);
+const daySummary = computed(() => {
+  const parts = [];
+  const n = taskList.value.length;
+  parts.push(n ? `${n} ${n === 1 ? 'pendiente' : 'pendientes'}` : 'sin pendientes');
+  if (st.value?.unread) parts.push(`${st.value.unread} ${st.value.unread === 1 ? 'aviso' : 'avisos'}`);
+  return `Hoy tienes ${parts.join(' y ')}. Tu PC está ${gpuState.value.label === 'Al máximo' ? 'trabajando fuerte' : 'tranquilo'}.`;
+});
+const pcMeters = computed(() => {
+  const g = gpu.value?.latest;
+  return [
+    { label: 'Procesador', value: st.value?.cpuPct != null ? `${st.value.cpuPct}%` : '—', pct: st.value?.cpuPct },
+    { label: 'Memoria RAM', value: st.value ? `${st.value.ramUsedGb} de ${st.value.ramTotalGb} GB` : '—', pct: st.value?.ramPct },
+    { label: 'Disco', value: st.value ? `${st.value.diskFreeGb} GB libres` : '—', pct: st.value?.diskPct },
+    { label: 'Tarjeta de video', value: g ? `${Math.round(g.tempC ?? 0)} °C · ${Math.round(g.load ?? 0)}% uso` : '—', pct: g?.tempC != null ? Math.min(100, Math.round(g.tempC)) : 0 }
+  ];
+});
+const quickTiles = [
+  { icon: Camera, label: 'Captura', run: () => takeScreenshot() },
+  { icon: ClipboardList, label: 'Portapapeles', run: () => openClipboardModal() },
+  { icon: Lock, label: 'Bloquear', run: () => powerAction('lock') },
+  { icon: MonitorOff, label: 'Pantalla off', run: () => powerAction('screenoff') },
+  { icon: SquareTerminal, label: 'Terminal', run: () => { store.tab = 'consola'; } },
+  { icon: FolderGit2, label: 'Proyectos', run: () => openFolder('proyectos') }
+];
+// Quién responde ahora: el primer escalón listo y activo de la escalera de modelos.
+const ladderNow = ref(null);
+async function loadLadderNow() {
+  try {
+    const d = await api('/api/ladder');
+    const t = (d.status || []).find((x) => x.ready && x.enabled !== false);
+    const tier = t && (d.tiers || []).find((x) => x.id === t.id);
+    ladderNow.value = t ? { label: `${tier?.label || t.id}${t.model ? ` · ${t.model}` : ''}` } : null;
+  } catch {}
+}
 // Windows puede tener dos planes de energía con el mismo nombre (otro GUID): se muestra uno, el activo si lo hay.
 const powerPlans = computed(() => {
   const byName = new Map();
@@ -799,7 +386,7 @@ async function powerAction(type, value) { const r = await api('/api/action', 'PO
 async function openFolder(value) { const r = await api('/api/action', 'POST', { type: 'open_folder', value }); toast(r.message); }
 
 onMounted(() => {
-  loadAudio(); loadGpu(); loadHardware(); loadToday(); loadLearn(); loadTasks(); loadDevices();
+  loadAudio(); loadGpu(); loadHardware(); loadToday(); loadLearn(); loadTasks(); loadDevices(); loadLadderNow();
   gpuTimer = setInterval(() => {
     if (document.hidden || store.tab !== 'inicio') return;
     loadGpu();

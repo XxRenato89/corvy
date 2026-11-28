@@ -1,47 +1,94 @@
-/* Mismos tokens que el panel (web/src/styles/theme.css): pizarra, acento índigo, cian secundario. */
+/*
+ * Extensión de Corvy, rediseño 2026-11-28 (diseño "Corvi", src.zip BrowserExtension): estructura y letras del
+ * diseño (DM Sans + itálica Instrument Serif) con la paleta oscura de Corvy, la misma de web/src/styles/theme.css.
+ */
 :root {
   --bg: #0f172a;
   --surface: #172036;
   --surface-2: #1e293b;
+  --field: #0b1222;
   --border: #2a3850;
   --border-strong: #475569;
   --ink: #f1f5f9;
   --sub: #94a3b8;
+  --subtle: #cbd5e1;
   --accent: #818cf8;
   --accent-ink: #0f172a;
   --accent-soft: #272d5e;
+  --serif-ink: #a5b4fc;
   --cool: #67e8f9;
+  --cool-soft: #123444;
   --ok: #4ade80;
   --bad: #f87171;
-  --font: 'Host Grotesk', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --note-bg: #2a2618;
+  --note-border: #4a4128;
+  --note-ink: #e8dcae;
+  --font: 'DM Sans', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --serif: 'Instrument Serif', Georgia, serif;
   --mono: 'Atkinson Hyperlegible Mono', 'Cascadia Code', ui-monospace, monospace;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { background: var(--bg); color: var(--ink); font: 13px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
+html, body { background: var(--bg); color: var(--ink); font: 13px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: none; background: none; }
-button:disabled { opacity: 0.5; cursor: default; }
+button:disabled { opacity: 0.45; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+[hidden] { display: none !important; }
 
-.avatar { width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid var(--accent); flex-shrink: 0; }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bad); flex-shrink: 0; }
+/* Marca: logo + "corvy." */
+.brand { display: flex; align-items: center; gap: 7px; color: var(--ink); }
+.brand img { width: 26px; height: 26px; border-radius: 7px; }
+.brand b { font-size: 24px; font-weight: 700; letter-spacing: -0.065em; line-height: 1; }
+.brand b i { font-style: normal; color: var(--serif-ink); }
+
+/* Estado de la conexión con corvyOS */
+.online { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--sub); }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--bad); flex-shrink: 0; }
 .dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.15); }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
-.fav { width: 16px; height: 16px; border-radius: 3px; flex-shrink: 0; background: var(--surface-2); }
-.t1 { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.t2 { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.icon-btn { width: 30px; height: 30px; display: inline-grid; place-items: center; border-radius: 7px; color: var(--sub); flex-shrink: 0; }
+.icon-btn:hover, .icon-btn.selected { color: var(--ink); background: var(--surface-2); }
+
+.eyebrow { display: inline-flex; align-items: center; gap: 7px; font-size: 9.5px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--sub); }
+.serif { font-family: var(--serif); font-weight: 400; font-style: italic; color: var(--serif-ink); }
+
+/* Tarjeta "En esta pestaña" con interruptor de contexto */
+.context-card { border: 1px solid var(--border); background: var(--surface); border-radius: 12px; padding: 11px 12px; }
+.context-row { display: flex; align-items: center; gap: 10px; }
+.context-icon { display: grid; place-items: center; width: 34px; height: 34px; background: var(--cool-soft); border-radius: 9px; color: var(--cool); flex-shrink: 0; overflow: hidden; }
+.context-icon img { width: 18px; height: 18px; }
+.context-txt { flex: 1; min-width: 0; }
+.context-txt span { display: block; font-size: 9.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--sub); }
+.context-txt small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.context-card > p { font-size: 11px; color: var(--sub); border-top: 1px solid var(--border); padding-top: 8px; margin-top: 10px; }
+.switch { width: 34px; height: 20px; border-radius: 20px; background: var(--border-strong); padding: 2px; display: flex; transition: background 0.2s; flex-shrink: 0; }
+.switch > i { display: block; width: 16px; height: 16px; background: var(--ink); border-radius: 50%; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); }
+.switch.on { background: var(--accent); justify-content: flex-end; }
+.switch.on > i { background: var(--accent-ink); }
+
+/* Lista de acciones con ícono de color */
+.action-list { display: flex; flex-direction: column; gap: 8px; }
+.action-list > button { display: flex; align-items: center; gap: 11px; padding: 10px 11px; font-size: 13px; font-weight: 500; color: var(--ink); border: 1px solid var(--border); background: var(--surface); border-radius: 10px; text-align: left; transition: transform 0.15s, border-color 0.15s; }
+.action-list > button:hover:not(:disabled) { border-color: var(--border-strong); transform: translateX(2px); }
+.action-list > button > .ico { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0; }
+.action-list > button > .chev { margin-left: auto; color: var(--sub); flex-shrink: 0; }
+.ico.lilac { background: var(--accent-soft); color: var(--accent); }
+.ico.cool { background: var(--cool-soft); color: var(--cool); }
+.ico.gold { background: var(--note-bg); color: var(--note-ink); }
+@media (prefers-reduced-motion: reduce) { .action-list > button { transition: none; } .action-list > button:hover { transform: none; } }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 12px; border-radius: 9px; font-size: 12.5px; font-weight: 600; background: var(--surface-2); border: 1px solid var(--border); }
 .btn:hover { border-color: var(--border-strong); }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-.btn.primary:hover { filter: brightness(1.08); }
-.icon-btn { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; color: var(--sub); border: 1px solid transparent; flex-shrink: 0; }
-.icon-btn:hover { color: var(--ink); background: var(--surface-2); border-color: var(--border); }
 .link { font-size: 11.5px; font-weight: 600; color: var(--cool); padding: 2px 4px; border-radius: 6px; }
 .link:hover { text-decoration: underline; }
 .link.danger { color: var(--bad); }
-input[type="text"], input[type="password"], select { width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; font-size: 12.5px; outline: none; }
+input[type="text"], input[type="password"], select { width: 100%; background: var(--field); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; font-size: 12.5px; outline: none; }
 input:focus, select:focus { border-color: var(--accent); }
 select option { background: var(--surface-2); }
+.fav { width: 16px; height: 16px; border-radius: 3px; flex-shrink: 0; background: var(--surface-2); }
+.t1 { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t2 { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -34,8 +34,9 @@ const RULES = [
   ['code', /\b(codigo|programa(r|me)?|script|funcion|bug|error de|arregla|depura|refactor|commit|repo(sitorio)?|npm|node|python|react|expo|vercel|deploy|compila|api|endpoint|html|css|javascript|typescript)\b/, 2],
   // Entregas (skill local): documento largo + PPT + revisión contra rúbrica.
   ['heavy', /(^|\s)\/entrega\b/, 6],
-  // Forja (diseño de interfaces) necesita criterio visual y varios archivos: mismo modelo que código.
-  ['code', /(^|\s)\/forja\b|\bcon forja\b|\bdisena(r|me)? (una |la |el |un )?(interfaz|pantalla|landing|web|pagina|app|dashboard|logo)\b/, 4],
+  // Forja (diseño de interfaces) necesita criterio visual y varios archivos: mismo modelo que código y sin el tope
+  // de 10 min de media, aunque el pedido también nombre WhatsApp o un audio ("revisa el audio y rediseña en forja").
+  ['code', /\bforja\b|\b(re)?disen(a|ar|ame|amos|emos|o)\b.{0,40}\b(interfaz|pantalla|landing|web|pagina|app|dashboard|logo)\b/, 5],
   ['research', /\b(busca en (internet|google|la web)|investiga|noticias|que se sabe de|precio de|cotiza|ultima version de|en la web)\b/, 3],
   ['summary', /\b(resume(lo|me)?|resumen|sintetiza|lee (el|la|este|esta)|de que trata|puntos clave|explicame (el|este) (documento|pdf|archivo))\b/, 5],
   ['files', /\b(pasame|mandame|enviame|entregame|necesito|dame|busca(me)?|encuentra|donde (esta|quedo)|abre)\b.{0,40}\b(archivo|documento|pdf|word|docx|excel|xlsx|ppt|pptx|presentacion|informe|foto|imagen|carpeta|zip|apk)\b/, 3],
@@ -193,6 +194,10 @@ if (require.main === module) {
   assert.strictEqual(classify('planifica mi semana de estudio a fondo'), 'heavy');
   assert.strictEqual(classify('', { attachments: ['C:/a/nota.ogg'] }), 'media');
   assert.strictEqual(classify('', { attachments: ['C:/a/guia.pdf'] }), 'summary');
+  // Pedido real del 2026-11-27: se cortó a los 10 min por quedar como media.
+  assert.strictEqual(classify('Oye Corvy mira mandaron un audio al WhatsApp Necesito que lo descargues y mandaron un link cuando los descargues el audio lo transcribas y veas lo que quieren Necesito que hagamos eso para la página de arrienda tu departamento ya es una previsualización Ojalá en forja así puedo verlo en el teléfono'), 'code');
+  assert.strictEqual(classify('rediseña la landing de la clínica'), 'code');
+  assert.strictEqual(classify('revisa el whatsapp de ana'), 'media');
 
   const avail = ['gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-pro-orchestrator-neon', 'gemini-4-neon-medium'];
   assert.strictEqual(explicitModel('hazlo con hidrógeno alto', avail), 'gemini-4-hydrogen-high');

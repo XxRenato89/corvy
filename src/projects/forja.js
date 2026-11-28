@@ -1,5 +1,5 @@
 /**
- * Corvy — Forja Studio: arranca o cierra el visor de diseños de la skill forja (workspace/.agents/skills/forja).
+ * Corvy — Forge Studio (antes Forja Studio): arranca o cierra el visor de diseños de la skill forja (workspace/.agents/skills/forja).
  *   node src/forja.js start ["<carpeta .designs>"] [--tunnel]   imprime LOCAL_URL y TAILSCALE_URL
  *   node src/forja.js stop
  * En el chat: "abre forja" / "cierra forja" (0 tokens, ver matchIntent).
@@ -10,7 +10,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const STUDIO = path.join(__dirname, '..', '..', 'workspace', '.agents', 'skills', 'forja', 'scripts', 'studio-server.js');
+const STUDIO = path.join(__dirname, '..', '..', 'workspace', '.agents', 'skills', 'forja', 'scripts', 'studio-server.cjs');
 const DEFAULT_DIR = path.join(__dirname, '..', '..', '.designs');
 const PORT = 4321;
 
@@ -43,13 +43,14 @@ async function start(dir = DEFAULT_DIR, { tunnel = false } = {}) {
     if (process.platform === 'win32') {
       // Escapa del Job Object de subprocesos para no morir al cerrar la terminal invocadora
       const cmdLine = [process.execPath, ...args].map((a) => `"${String(a).replace(/"/g, '\\"')}"`).join(' ');
-      const ps = `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${cmdLine.replace(/'/g, "''")}' } | Out-Null`;
+      // ShowWindow = 0: node arranca sin ventana de consola (antes quedaba visible en la barra de tareas).
+      const ps = `$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }; Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${cmdLine.replace(/'/g, "''")}'; ProcessStartupInformation = $si } | Out-Null`;
       spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { stdio: 'ignore', windowsHide: true });
     } else {
       spawn(process.execPath, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     }
     for (let i = 0; i < 16 && !(await isUp()); i++) await new Promise((r) => setTimeout(r, 500));
-    if (!(await isUp())) throw new Error('Forja Studio no respondió en 8 s.');
+    if (!(await isUp())) throw new Error('Forge Studio no respondió en 8 s.');
   }
   return links();
 }
@@ -67,14 +68,14 @@ const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-
 function matchIntent(text) {
   if (!fs.existsSync(STUDIO)) return null; // Forja es una skill local opcional: sin ella, "abre forja" va al modelo
   const t = norm(text).replace(/[.!?¡¿]/g, '');
-  if (/^(abre|abrir|inicia|iniciar|levanta|prende|enciende)( el)? forja( studio)?$|^forja studio$/.test(t)) return { type: 'start' };
-  if (/^(cierra|cerrar|apaga|deten|detener|para)( el)? forja( studio)?$/.test(t)) return { type: 'stop' };
+  if (/^(abre|abrir|inicia|iniciar|levanta|prende|enciende)( el)? (forja|forge)( studio)?$|^(forja|forge) studio$/.test(t)) return { type: 'start' };
+  if (/^(cierra|cerrar|apaga|deten|detener|para)( el)? (forja|forge)( studio)?$/.test(t)) return { type: 'stop' };
   return null;
 }
 
 function describe(l) {
   return [
-    'Forja Studio está abierto.',
+    'Forge Studio está abierto.',
     `PC: ${l.local}`,
     l.tailscale ? `Teléfono (Tailscale): ${l.tailscale}` : 'Tailscale no está activo en el PC, solo lo puedes abrir aquí.'
   ].join('\n');
@@ -90,12 +91,13 @@ if (require.main === module) {
       assert.deepStrictEqual(matchIntent('Abre Forja'), { type: 'start' });
       assert.deepStrictEqual(matchIntent('cierra forja studio.'), { type: 'stop' });
       assert.strictEqual(matchIntent('abre forja y diseña una landing'), null);
+      assert.deepStrictEqual(matchIntent('Abre Forge Studio'), { type: 'start' }, 'nombre nuevo');
     } else {
       assert.strictEqual(matchIntent('Abre Forja'), null, 'sin la skill forja no se intercepta el pedido');
     }
     console.log('OK forja.js');
   } else if (cmd === 'stop') {
-    console.log(stop() ? 'Forja Studio cerrado.' : 'Forja Studio no estaba corriendo.');
+    console.log(stop() ? 'Forge Studio cerrado.' : 'Forge Studio no estaba corriendo.');
   } else {
     const dir = rest.find((a) => !a.startsWith('--')) || DEFAULT_DIR;
     start(path.resolve(dir), { tunnel: rest.includes('--tunnel') })

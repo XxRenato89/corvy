@@ -513,6 +513,25 @@ function corvySpentToday(now = Date.now()) {
   return { byModel, byTask };
 }
 
+// Pedidos y tokens por día (lunes a domingo, hora local) de esta semana y la anterior: el gráfico de Uso de IA.
+function weekBuckets(rows, now = Date.now()) {
+  const monday = new Date(now); monday.setHours(0, 0, 0, 0);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const empty = () => Array.from({ length: 7 }, () => ({ calls: 0, tokens: 0 }));
+  const out = { thisWeek: empty(), lastWeek: empty() };
+  for (const r of rows) {
+    const t = Date.parse(r.t);
+    if (!Number.isFinite(t)) continue;
+    const day = Math.floor((t - monday.getTime()) / 86400000);
+    const slot = day >= 0 && day < 7 ? out.thisWeek[day] : day >= -7 && day < 0 ? out.lastWeek[day + 7] : null;
+    if (!slot) continue;
+    slot.calls += 1;
+    slot.tokens += (r.in || 0) + (r.out || 0);
+  }
+  return out;
+}
+const usageByWeek = (now = Date.now()) => weekBuckets(readUsageRows(now - 15 * 86400000), now);
+
 function corvyLatency(now = Date.now()) {
   let lines = [];
   try { lines = fs.readFileSync(USAGE_PATH, 'utf8').split('\n').filter(Boolean).slice(-400); } catch {}
@@ -744,7 +763,7 @@ function discoverSkills(dirs = []) {
 module.exports = {
   lowQuotaAlerts, dropIdle, parseSkillFile, discoverSkills,
   AGY_BIN, MODELS_PATH, splitLabel, parseModelList, mergeCatalog, loadCatalog, refreshModels, catalogView,
-  run, prewarm, poolInfo, shutdown, markSessionSeq, dropChatSessions, stopChat, usageStats, fetchQuota, parseQuotaJson, corvySpentToday, setSessionMaxTurns, writeAgent, AGENT_PATH
+  run, prewarm, poolInfo, shutdown, markSessionSeq, dropChatSessions, stopChat, usageStats, usageByWeek, weekBuckets, fetchQuota, parseQuotaJson, corvySpentToday, setSessionMaxTurns, writeAgent, AGENT_PATH
 };
 
 if (require.main === module) {
@@ -810,5 +829,10 @@ if (require.main === module) {
   assert.strictEqual(foundSkills[1].description, 'Beta sin frontmatter');
   assert.strictEqual(foundSkills[2].description, 'Gamma suelta');
   fs.rmSync(tmpSkills, { recursive: true, force: true });
+  // Uso por semana: jueves 2026-11-26 cae en esta semana (lunes 23), el viernes 20 en la anterior.
+  const wkNow = new Date(2026, 10, 26, 12).getTime();
+  const wk = weekBuckets([{ t: new Date(2026, 10, 26, 9).toISOString(), in: 10, out: 5 }, { t: new Date(2026, 10, 20, 9).toISOString(), in: 1 }, { t: new Date(2026, 10, 1).toISOString() }], wkNow);
+  assert.deepStrictEqual([wk.thisWeek[3].calls, wk.thisWeek[3].tokens, wk.lastWeek[4].calls], [1, 15, 1]);
+  assert.strictEqual(wk.thisWeek.reduce((n, d) => n + d.calls, 0) + wk.lastWeek.reduce((n, d) => n + d.calls, 0), 2, 'lo de hace un mes no cuenta');
   console.log('OK agy.js');
 }

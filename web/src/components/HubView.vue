@@ -6,7 +6,12 @@
         type="button"
         class="min-h-8 px-3 rounded-sm border border-primary bg-soft text-primary text-xs font-medium whitespace-nowrap cursor-pointer"
         @click="store.tab = 'hub'"
-      >Hub</button>
+      >Mis archivos</button>
+      <button
+        type="button"
+        class="min-h-8 px-3 rounded-sm border border-border bg-surface text-subtle text-xs font-medium whitespace-nowrap cursor-pointer"
+        @click="store.tab = 'herramientas'"
+      >Herramientas</button>
       <button
         type="button"
         class="min-h-8 px-3 rounded-sm border border-border bg-surface text-subtle text-xs font-medium whitespace-nowrap cursor-pointer"
@@ -29,26 +34,24 @@
       >Sobre ti</button>
     </div>
 
-    <!-- Cabecera y selector de sub-vista (Correo · Archivos · Sistema) -->
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <div class="text-xs text-muted-foreground">{{ SUBS.map((s) => s.label).join(' · ') }}</div>
-        <h2 class="m-0 font-display text-h3 md:text-[30px] font-semibold tracking-heading leading-heading">
-          Hub de proyectos y archivos
-        </h2>
+    <!-- Pantalla "Mis archivos" del diseño Corvi -->
+    <div class="flex items-start justify-between gap-6">
+      <div class="min-w-0">
+        <span class="eyebrow">Tu espacio de trabajo</span>
+        <h2 class="m-0 mt-4 font-display headline text-[32px] md:text-[42px] text-foreground">Todo lo tuyo.<br><em>A mano.</em></h2>
+        <p class="m-0 mt-3 text-sm md:text-[15px] text-muted-foreground">El contexto que necesitas, listo para tu próxima conversación.</p>
       </div>
-      <div class="flex gap-1.5">
-        <button
-          v-for="s in SUBS"
-          :key="s.id"
-          type="button"
-          class="min-h-9 px-3.5 rounded-sm border text-ui font-medium cursor-pointer"
-          :class="sub === s.id
-            ? 'border-primary bg-soft text-foreground font-semibold'
-            : 'border-border bg-surface md:bg-surface-2 text-subtle'"
-          @click="setSub(s.id)"
-        >{{ s.label }}</button>
-      </div>
+      <span class="hidden md:grid place-items-center w-16 h-16 shrink-0 rounded-2xl bg-soft-cool text-cool -rotate-6"><Folder class="size-8" aria-hidden="true" /></span>
+    </div>
+    <div class="flex gap-1.5 overflow-x-auto">
+      <button
+        v-for="s in SUBS"
+        :key="s.id"
+        type="button"
+        class="min-h-9 px-4 rounded-full border text-ui font-medium whitespace-nowrap cursor-pointer transition-colors"
+        :class="sub === s.id ? 'border-primary bg-soft text-foreground font-semibold' : 'border-border bg-transparent text-subtle hover:text-foreground'"
+        @click="setSub(s.id)"
+      >{{ s.label }}</button>
     </div>
 
     <!-- =========================================================== -->
@@ -83,6 +86,92 @@
     <!-- SUB 2: ARCHIVOS (Vigilante + Explorador & FFmpeg)           -->
     <!-- =========================================================== -->
     <div v-if="sub === 'archivos'" class="flex flex-col gap-3.5 md:gap-4">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <label class="flex-1 min-w-56 flex items-center gap-2.5 min-h-11 px-3.5 rounded-lg border border-border bg-field text-muted-foreground focus-within:border-border-strong">
+          <Search class="size-4.5 shrink-0" aria-hidden="true" />
+          <input v-model="fileSearch" type="text" placeholder="Buscar en tus archivos..." class="w-full bg-transparent border-0 outline-none text-sm text-foreground">
+        </label>
+        <button type="button" class="inline-flex items-center gap-2 min-h-11 px-4 rounded-lg bg-primary text-primary-foreground text-ui font-semibold cursor-pointer hover:brightness-110 disabled:opacity-60" :disabled="uploading" @click="fileInput?.click()">
+          <Plus class="size-4.5" aria-hidden="true" /> {{ uploading ? 'Subiendo…' : 'Subir archivo' }}
+        </button>
+        <input ref="fileInput" type="file" multiple hidden @change="onPick">
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex gap-1.5 overflow-x-auto">
+          <button
+            v-for="d in [{ id: 'corvy', label: 'Corvy' }, { id: 'proyectos', label: 'Proyectos' }, { id: 'downloads', label: 'Descargas' }]"
+            :key="d.id"
+            type="button"
+            class="min-h-8 px-3 rounded-md border border-border bg-transparent text-xs font-medium text-subtle cursor-pointer hover:border-border-strong hover:text-foreground"
+            @click="loadFiles(d.id)"
+          >{{ d.label }}</button>
+        </div>
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="font-mono text-2xs text-muted-foreground truncate max-w-80" :title="filesDir">{{ filesDir }}</span>
+          <button v-if="inApp" type="button" class="min-h-8 px-3 rounded-md border border-border bg-transparent text-xs font-medium cursor-pointer" @click="nativeSend({ type: 'scan' })">Escanear PDF</button>
+          <button type="button" class="min-h-8 px-3 rounded-md border border-border bg-transparent text-xs font-medium cursor-pointer hover:border-border-strong" @click="openFolder">Abrir en el PC</button>
+        </div>
+      </div>
+
+      <div class="rounded-xl border border-border bg-surface-2 overflow-hidden">
+        <div class="hidden md:grid grid-cols-[1fr_96px_110px_20px] gap-5 px-5 py-3 border-b border-border text-[10px] font-semibold tracking-[0.14em] uppercase text-muted-foreground">
+          <span>Nombre del archivo</span><span>Tamaño</span><span>Añadido</span><span></span>
+        </div>
+        <component
+          :is="e.isDir ? 'button' : 'a'"
+          v-for="(e, i) in filteredFiles"
+          :key="e.path"
+          :type="e.isDir ? 'button' : undefined"
+          :href="e.isDir ? undefined : downloadHref(e.path)"
+          :download="e.isDir ? undefined : e.name"
+          class="group w-full grid grid-cols-[1fr_auto] md:grid-cols-[1fr_96px_110px_20px] items-center gap-5 px-5 py-3.5 border-0 border-b border-border last:border-b-0 bg-transparent text-left text-foreground no-underline cursor-pointer hover:bg-muted transition-colors"
+          @click="e.isDir && loadFiles(e.path)"
+        >
+          <span class="flex items-center gap-3.5 min-w-0">
+            <span class="grid place-items-center w-10 h-10 shrink-0 rounded-lg" :class="e.isDir ? 'bg-soft-cool text-cool' : FILE_TONES[i % FILE_TONES.length]">
+              <component :is="e.isDir ? Folder : FileText" class="size-5" aria-hidden="true" />
+            </span>
+            <span class="min-w-0 flex flex-col">
+              <strong class="text-sm font-semibold truncate">{{ e.name }}</strong>
+              <small class="text-xs text-muted-foreground truncate">{{ e.isDir ? 'Carpeta' : `${extOf(e.name) || 'Archivo'} · ${e.kind}` }}</small>
+            </span>
+            <span v-if="e.formats?.length" class="hidden lg:flex gap-1.5 ml-auto pl-3">
+              <button
+                v-for="fmt in e.formats.slice(0, 2)"
+                :key="fmt.id"
+                type="button"
+                class="min-h-7 px-2.5 rounded-md border border-border bg-surface text-2xs font-mono cursor-pointer hover:border-border-strong"
+                :title="`Convertir a ${fmt.label}`"
+                @click.prevent.stop="convertFile(e.path, fmt.id)"
+              >{{ fmt.label }}</button>
+            </span>
+          </span>
+          <span class="hidden md:block text-ui text-muted-foreground tabular-nums">{{ e.isDir ? '—' : fmtSize(e.size) }}</span>
+          <span class="text-ui text-muted-foreground tabular-nums">{{ fmtWhen(e.mtime) }}</span>
+          <ChevronRight class="hidden md:block size-4 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+        </component>
+        <div v-if="!filteredFiles.length" class="px-5 py-8 text-center text-ui text-muted-foreground">
+          {{ fileSearch ? 'No hay archivos con ese nombre. Prueba otra búsqueda.' : 'Carpeta vacía.' }}
+        </div>
+      </div>
+
+      <button
+        type="button"
+        class="flex flex-col items-center gap-1.5 w-full py-8 px-5 rounded-xl border border-dashed border-border-strong bg-transparent text-center cursor-pointer hover:bg-muted transition-colors"
+        :class="dragging ? 'border-primary bg-soft' : ''"
+        :disabled="uploading"
+        @click="fileInput?.click()"
+        @dragover.prevent="dragging = true"
+        @dragleave.prevent="dragging = false"
+        @drop.prevent="onDrop"
+      >
+        <Plus class="size-6 text-muted-foreground" aria-hidden="true" />
+        <strong class="text-sm font-semibold text-foreground">Un poco más de contexto hace la diferencia.</strong>
+        <span class="text-xs text-muted-foreground">Haz clic o arrastra archivos aquí · PDF, TXT, MD, imágenes y más</span>
+        <small class="text-2xs text-muted-foreground">Se guardan en la carpeta Subidas de Corvy, en tu PC.</small>
+      </button>
+
       <div class="p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
         <div>
           <h3 class="m-0 text-base font-semibold">Vigilante de archivos</h3>
@@ -114,89 +203,6 @@
           </label>
         </div>
       </div>
-
-      <div class="p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
-        <div class="flex items-center justify-between flex-wrap gap-2">
-          <div class="min-w-0">
-            <div class="text-xs text-muted-foreground">Explorador &amp; FFmpeg</div>
-            <div class="font-mono tabular-nums text-ui truncate">{{ filesDir }}</div>
-          </div>
-          <div class="flex gap-2">
-            <button
-              v-if="inApp"
-              type="button"
-              class="min-h-9 px-3 rounded-sm border border-border bg-surface-2 text-xs font-medium cursor-pointer"
-              @click="nativeSend({ type: 'scan' })"
-            >Escanear PDF</button>
-            <button
-              type="button"
-              class="min-h-9 px-3.5 rounded-sm border border-border bg-surface-2 md:bg-background text-foreground text-ui font-medium cursor-pointer"
-              @click="openFolder"
-            >Abrir en el PC</button>
-          </div>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex gap-1.5 overflow-x-auto">
-            <button
-              v-for="d in [{ id: 'corvy', label: 'Corvy' }, { id: 'proyectos', label: 'Proyectos' }, { id: 'downloads', label: 'Descargas' }]"
-              :key="d.id"
-              type="button"
-              class="min-h-8 px-3 rounded-sm border border-border bg-surface-2 md:bg-background text-xs font-medium cursor-pointer hover:border-primary"
-              @click="loadFiles(d.id)"
-            >{{ d.label }}</button>
-          </div>
-          <div class="relative flex items-center w-full sm:w-64">
-            <input
-              v-model="fileSearch"
-              type="text"
-              placeholder="Filtrar archivos..."
-              class="w-full min-h-8.5 pl-3 pr-8 rounded-sm border border-border bg-background text-foreground text-xs focus:border-primary outline-none"
-            >
-            <button
-              v-if="fileSearch"
-              type="button"
-              class="absolute right-1.5 w-6 h-6 rounded-xs border-0 bg-transparent text-muted-foreground cursor-pointer"
-              @click="fileSearch = ''"
-            >×</button>
-          </div>
-        </div>
-
-        <div class="flex flex-col">
-          <div
-            v-for="e in filteredFiles"
-            :key="e.path"
-            class="flex items-center justify-between gap-3 py-2.5 border-b border-border first:pt-0 last:border-b-0 last:pb-0"
-          >
-            <div
-              class="flex items-center gap-2.5 min-w-0 flex-1"
-              :class="{ 'cursor-pointer': e.isDir }"
-              @click="e.isDir && loadFiles(e.path)"
-            >
-              <span
-                class="w-9 h-8 shrink-0 rounded-sm flex items-center justify-center font-mono tabular-nums text-3xs font-bold border"
-                :class="e.isDir ? 'bg-background border-border text-cool' : 'bg-soft border-primary text-primary'"
-              >{{ e.isDir ? 'DIR' : extOf(e.name) }}</span>
-              <div class="min-w-0 flex-1">
-                <div class="text-ui md:text-sm font-medium truncate">{{ e.name }}</div>
-                <div class="text-2xs font-mono text-muted-foreground tabular-nums">
-                  {{ e.isDir ? 'Abrir carpeta' : `${Math.round(e.size / 1024)} KB · ${e.kind}` }}
-                </div>
-              </div>
-            </div>
-            <div class="flex gap-1.5 shrink-0">
-              <button
-                v-for="fmt in (e.formats || []).slice(0, 2)"
-                :key="fmt.id"
-                type="button"
-                class="min-h-7.5 px-2.5 rounded-sm border border-border bg-surface-2 md:bg-background text-2xs font-mono tabular-nums cursor-pointer"
-                @click="convertFile(e.path, fmt.id)"
-              >{{ fmt.label }}</button>
-            </div>
-          </div>
-          <div v-if="!filteredFiles.length" class="text-ui text-muted-foreground py-2">Carpeta vacía.</div>
-        </div>
-      </div>
     </div>
 
     <!-- =========================================================== -->
@@ -218,7 +224,7 @@
         <div class="flex flex-col">
           <div v-if="cloud.forjaUrl" class="flex items-center justify-between gap-2.5 py-2.5 border-b border-border">
             <div class="min-w-0 flex-1">
-              <div class="text-sm font-medium">Forja Studio Tunnel</div>
+              <div class="text-sm font-medium">Forge Studio</div>
               <div class="text-2xs font-mono tabular-nums text-muted-foreground truncate">{{ cloud.forjaUrl }}</div>
             </div>
             <a :href="cloud.forjaUrl" target="_blank" class="min-h-7.5 px-3 rounded-sm border border-border bg-background text-foreground text-xs inline-flex items-center no-underline">Abrir</a>
@@ -276,14 +282,15 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { api, inApp, nativeSend, openMobileModal, store, toast, featureOn } from '@/store';
+import { ChevronRight, FileText, Folder, Plus, Search } from 'lucide-vue-next';
+import { api, inApp, nativeSend, openMobileModal, store, toast, featureOn, LOCALE } from '@/store';
 
 const SUBS = computed(() => [
-  ...(featureOn('correo') ? [{ id: 'correo', label: 'Correo' }] : []),
   { id: 'archivos', label: 'Archivos' },
-  { id: 'cloud', label: 'Sistema' }
+  ...(featureOn('correo') ? [{ id: 'correo', label: 'Correo' }] : []),
+  { id: 'cloud', label: 'Proyectos y sistema' }
 ]);
-const sub = ref(featureOn('correo') ? 'correo' : 'archivos');
+const sub = ref('archivos'); // la pantalla del diseño abre en los archivos
 const gmailItems = ref([]);
 const gmailEmptyText = ref('Sin correos nuevos sin leer.');
 const filesDir = ref('corvy');
@@ -307,6 +314,38 @@ function setSub(s) {
   if (s === 'cloud') { loadCloud(false); loadProcs(); }
 }
 
+const FILE_TONES = ['bg-soft text-primary', 'bg-tertiary text-tertiary-foreground', 'bg-soft-cool text-cool'];
+const fmtSize = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1000))} KB`);
+function fmtWhen(ms) {
+  if (!ms) return '—';
+  const d = new Date(ms);
+  const days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86400000);
+  return days <= 0 ? 'Hoy' : days === 1 ? 'Ayer' : d.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' });
+}
+const downloadHref = (p) => `/api/download?path=${encodeURIComponent(p)}`;
+const fileInput = ref(null);
+const uploading = ref(false);
+const dragging = ref(false);
+// Subir: el mismo /api/upload del chat (queda en Subidas); luego muestra esa carpeta.
+async function uploadFiles(list) {
+  const files = Array.from(list || []);
+  if (!files.length) return;
+  uploading.value = true;
+  let last = '';
+  try {
+    for (const file of files) {
+      try {
+        const r = await fetch(`/api/upload?name=${encodeURIComponent(file.name || 'archivo')}`, { method: 'POST', credentials: 'same-origin', body: file });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.message || `HTTP ${r.status}`);
+        last = d.path;
+      } catch (err) { toast(`No se subió ${file.name}: ${err.message}`); }
+    }
+    if (last) { toast(files.length === 1 ? 'Archivo subido' : 'Archivos subidos'); await loadFiles(last.replace(/[\\/][^\\/]+$/, '')); }
+  } finally { uploading.value = false; }
+}
+const onPick = (e) => { uploadFiles(e.target.files); e.target.value = ''; };
+const onDrop = (e) => { dragging.value = false; uploadFiles(e.dataTransfer?.files); };
 const extOf = (name) => (String(name).split('.').pop() || '').slice(0, 4).toUpperCase();
 
 async function loadGmail() {

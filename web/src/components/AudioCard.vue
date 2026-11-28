@@ -29,7 +29,7 @@
           :key="i"
           :style="{ height: `${h}px` }"
           class="flex-1 max-w-1 rounded-sm transition-colors"
-          :class="i / bars.length < progress ? 'bg-primary' : 'bg-white/25'"
+          :class="i / bars.length < progress ? 'bg-primary' : 'bg-border-strong'"
         ></span>
       </div>
       <span class="text-xs text-muted-foreground min-w-9 text-right font-mono tabular-nums">{{ timeLabel }}</span>

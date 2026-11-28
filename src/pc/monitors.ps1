@@ -52,15 +52,21 @@ function Wait-MonitorCount([int]$Want) {
   return $false
 }
 
+# Monitor 2 apagado por Corvy: Windows ya no lo cuenta, así que se anota para seguir ofreciendo "Encender monitor 2".
+$Mon2Flag = Join-Path $PSScriptRoot '..\..\data\monitor2-off.flag'
+
+# Solo los monitores que existen: el 1 si responde a DDC/CI, el 2 si está conectado (o lo apagó Corvy).
 function Write-Status([string]$Message = '') {
   $p = [CorvyMonitors]::ReadPower()
+  $count = [CorvyMonitors]::Count()
+  if ($count -ge 2 -and (Test-Path $Mon2Flag)) { Remove-Item $Mon2Flag -Force -ErrorAction SilentlyContinue }
+  $list = @()
+  if ($p -ge 0) { $list += [pscustomobject]@{ id = 1; on = ($p -eq 1) } }
+  if ($count -ge 2 -or (Test-Path $Mon2Flag)) { $list += [pscustomobject]@{ id = 2; on = ($count -ge 2) } }
   [pscustomobject]@{
     ok = $true
     message = $Message
-    monitors = @(
-      [pscustomobject]@{ id = 1; on = $(if ($p -lt 0) { $null } else { $p -eq 1 }) },
-      [pscustomobject]@{ id = 2; on = ([CorvyMonitors]::Count() -ge 2) }
-    )
+    monitors = $list
   } | ConvertTo-Json -Compress -Depth 4
 }
 
@@ -76,6 +82,7 @@ try {
       & "$env:WINDIR\System32\DisplaySwitch.exe" /extend
       if (-not (Wait-MonitorCount 2)) { throw 'Windows no volvió a activar el monitor 2.' }
     }
+    Remove-Item $Mon2Flag -Force -ErrorAction SilentlyContinue
   } elseif ([CorvyMonitors]::Count() -ge 2) {
     $primary = [CorvyMonitors]::PrimarySize()
     & "$env:WINDIR\System32\DisplaySwitch.exe" /internal
@@ -85,6 +92,7 @@ try {
       & "$env:WINDIR\System32\DisplaySwitch.exe" /extend
       throw 'Windows no apagó el monitor correcto; dejé ambos encendidos.'
     }
+    Set-Content -Path $Mon2Flag -Value (Get-Date -Format o) -Encoding ASCII
   }
   Write-Status "Monitor $Id $(if ($turnOn) { 'encendido' } else { 'apagado' })."
 } catch {

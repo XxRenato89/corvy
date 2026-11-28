@@ -27,8 +27,8 @@
     <!-- Cabecera y selector de shell -->
     <div class="flex flex-wrap items-center justify-between gap-3 shrink-0">
       <div>
-        <h2 class="m-0 font-display text-h3 md:text-[30px] font-semibold tracking-heading leading-heading">
-          Consola del PC
+        <h2 class="m-0 font-display headline text-h2 md:text-[36px]">
+          Consola <em>del PC</em>
         </h2>
         <div class="text-xs font-mono tabular-nums text-muted-foreground truncate mt-0.5">{{ cwd }}</div>
       </div>
