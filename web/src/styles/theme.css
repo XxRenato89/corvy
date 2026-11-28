@@ -182,3 +182,7 @@ input[type="range"].fader::-webkit-slider-thumb {
 .caret::after { content: '▍'; animation: blink 1s steps(2) infinite; opacity: .7; }
 .caret-md > :last-child::after { content: '▍'; animation: blink 1s steps(2) infinite; opacity: .7; }
 @keyframes blink { 50% { opacity: 0; } }
+/* Texto de "Pensando…" con un brillo que avanza (se queda quieto si se pide menos movimiento). */
+.shimmer-text { background: linear-gradient(90deg, var(--color-muted-foreground) 30%, var(--color-foreground) 50%, var(--color-muted-foreground) 70%); background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 2.2s linear infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+@media (prefers-reduced-motion: reduce) { .shimmer-text { animation: none; color: var(--color-foreground); background: none; } }

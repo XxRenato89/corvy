@@ -675,14 +675,15 @@ function refreshAgyQuota() {
   return agyQuotaInFlight;
 }
 
-// Cuota baja: buckets en o bajo el umbral que aún no se avisaron en su ciclo de reinicio (seen guarda las claves).
+// Cuota baja: avisa una vez por bucket y no repite hasta que esa cuota vuelva a subir del umbral (se reinició).
+// La clave no usa resetAt: se calcula desde "se reinicia en 4d 18h" y cambia en cada lectura.
 function lowQuotaAlerts(quota, thresholdPct, seen) {
   if (!thresholdPct || !Array.isArray(quota?.groups)) return [];
   const out = [];
   for (const g of quota.groups) {
     for (const b of g.buckets || []) {
-      if (b.pct > thresholdPct) continue;
-      const key = `${g.name}|${b.id}|${b.resetAt || ''}`;
+      const key = `${g.name}|${b.id}`;
+      if (b.pct > thresholdPct) { seen.delete(key); continue; }
       if (seen.has(key)) continue;
       seen.add(key);
       out.push({ title: `Cuota baja: ${g.name}`, body: `${b.label}: quedan ${b.pct}%${b.resetIn ? ` · se reinicia en ${b.resetIn}` : ''}.` });
@@ -813,7 +814,11 @@ if (require.main === module) {
   assert.ok(firstQ[0].body.includes('quedan 12%') && firstQ[0].body.includes('1h 48m'));
   assert.strictEqual(lowQuotaAlerts(lowQ, 15, seenQ).length, 0, 'no repite en el mismo ciclo');
   lowQ.groups[0].buckets[0].resetAt = 'r3';
-  assert.strictEqual(lowQuotaAlerts(lowQ, 15, seenQ).length, 1, 'avisa de nuevo tras el reinicio de cuota');
+  assert.strictEqual(lowQuotaAlerts(lowQ, 15, seenQ).length, 0, 'un resetAt recalculado no repite el aviso');
+  lowQ.groups[0].buckets[0].pct = 90;
+  lowQuotaAlerts(lowQ, 15, seenQ);
+  lowQ.groups[0].buckets[0].pct = 10;
+  assert.strictEqual(lowQuotaAlerts(lowQ, 15, seenQ).length, 1, 'avisa de nuevo cuando la cuota se recuperó y volvió a bajar');
   assert.strictEqual(lowQuotaAlerts(lowQ, 0, new Set()).length, 0, '0 = apagado');
   const tmpSkills = fs.mkdtempSync(path.join(os.tmpdir(), 'corvy-skills-'));
   fs.mkdirSync(path.join(tmpSkills, 'alpha'), { recursive: true });

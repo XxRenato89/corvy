@@ -228,7 +228,7 @@ export function initRealtime() {
   }
   if (window.ReactNativeWebView) {
     api('/api/tunnel').then((t) => {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'endpoints', tunnelUrl: t.tunnelUrl, tailscaleUrl: t.tailscaleUrl }));
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'endpoints', tunnelUrl: t.tunnelUrl, tailscaleUrl: t.tailscaleUrl, lanUrl: t.lanUrl }));
     }).catch(() => {});
   }
   const connect = () => {

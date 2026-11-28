@@ -11,6 +11,15 @@ const visionTools = require('../media/vision-tools');
 const fcm = require('../notifications/fcm');
 const { buildChatPush } = require('../notifications/chat-push');
 // Al terminar una tarea del chat: aviso al teléfono con opciones para responder desde la notificación.
+// IP del PC en la red de la casa (192.168.x, 10.x o 172.16-31.x); la de Tailscale (100.x) no cuenta.
+function lanAddress() {
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list || []) {
+      if (a.family === 'IPv4' && !a.internal && /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)) return a.address;
+    }
+  }
+  return null;
+}
 const pushChatDone = (chatId, chatTitle, reply) => fcm.sendPushToAll({ ...buildChatPush({ chatId, chatTitle, reply }), dataOnly: true }).catch(() => {});
 const downloadsWatcher = require('../pc/downloads-watcher');
 const meeting = require('../meetings/meeting');
@@ -847,10 +856,12 @@ self.addEventListener('notificationclick', (e) => {
     if (req.method === 'GET' && pathname === '/api/tunnel') {
       const tUrl = typeof getTunnelUrl === 'function' ? getTunnelUrl() : null;
       const tailscaleIp = await tailscale.ip();
+      const lanIp = lanAddress();
       return sendJson(res, 200, {
         ok: true,
         tunnelUrl: tUrl,
         tailscaleUrl: tailscaleIp ? `http://${tailscaleIp}:4322` : null,
+        lanUrl: lanIp ? `http://${lanIp}:4322` : null,
         token: config.panelToken
       });
     }

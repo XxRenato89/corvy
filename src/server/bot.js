@@ -31,6 +31,7 @@ const agy = require('../ai/agy');
 const router = require('../ai/router');
 const ladder = require('../ai/ladder');
 const opencode = require('../ai/opencode');
+const claudeCode = require('../ai/claude');
 const gpu = require('../pc/gpu');
 const notify = require('../notifications/notify');
 const fcm = require('../notifications/fcm');
@@ -323,6 +324,13 @@ async function executeWithEngine(engine, prompt, workDir = PROYECTOS_DIR, hooks 
   const text = `${flattenPrompt(prompt)}
 
 ${pick.kind === 'opencode' ? OPENCODE_NOTE : EXTERNAL_NOTE}`;
+  if (pick.kind === 'claude') {
+    // Solo edita dentro de una carpeta de proyecto concreta; en la raíz de Proyectos únicamente lee.
+    const inProject = workDir !== PROYECTOS_DIR;
+    const r = await claudeCode.run({ mode: inProject ? 'trabajo' : 'consulta', cwd: inProject ? workDir : WORK_DIR, prompt: text });
+    if (!r.ok && /limit|usage|quota/i.test(r.text)) ladder.markExhausted(pick.tier);
+    return r.text;
+  }
   if (pick.kind === 'ollama') return runOllama(text, pick.model.slice('ollama:'.length));
   const ocOpts = { cwd: workDir === PROYECTOS_DIR ? WORK_DIR : workDir, chatId: hooks.chatId || null };
   const r = await opencode.run(pick.model, text, ocOpts);
@@ -823,13 +831,17 @@ syncAgent();
 // Alerta de temperatura de GPU al buzón del panel (config.gpuAlertC, 0 = apagada; requiere LibreHardwareMonitor).
 gpu.watch(() => config.gpuAlertC || 0, (msg) => notify.add('alert', 'GPU caliente', msg));
 // Aviso de cuota baja de Antigravity (config.quotaAlertPct, 15 por defecto, 0 = apagado). /usage no gasta tokens.
-// shortcut: las claves avisadas viven en memoria; tras reiniciar Corvy puede repetir un aviso una vez por ciclo.
-const quotaSeen = new Set();
+// Lo ya avisado se guarda en disco: Corvy se reinicia seguido y no debe repetir el aviso. Solo familias encendidas en la escalera.
+const QUOTA_SEEN_FILE = path.join(__dirname, '..', '..', 'data', 'quota-alerts-seen.json');
+const quotaSeen = new Set((() => { try { return JSON.parse(fs.readFileSync(QUOTA_SEEN_FILE, 'utf8')); } catch { return []; } })());
 setInterval(async () => {
   const pct = config.quotaAlertPct ?? 15;
   if (!pct || isLight()) return;
   const q = await agy.fetchQuota().catch(() => null);
-  for (const a of agy.lowQuotaAlerts(q, pct, quotaSeen)) notify.add('alert', a.title, a.body);
+  const off = new Set(ladder.load().tiers.filter((t) => t.enabled === false && t.quotaGroup).map((t) => t.quotaGroup));
+  const alerts = agy.lowQuotaAlerts(q && { ...q, groups: (q.groups || []).filter((g) => !off.has(g.name)) }, pct, quotaSeen);
+  try { fs.writeFileSync(QUOTA_SEEN_FILE, JSON.stringify([...quotaSeen])); } catch {}
+  for (const a of alerts) notify.add('alert', a.title, a.body);
 }, 15 * 60 * 1000);
 // Modo de carga: con un juego en primer plano o CPU alta sostenida, Corvy cede el procesador.
 const perfMon = perf.createPerfMonitor();
@@ -868,17 +880,24 @@ const dlWatcher = downloadsWatcher.startDownloadsWatcher({
     notify.add('file', `Descarga pesada (${sizeMb} MB)`, name);
   }
 });
+// Al celular solo llega lo que pide atención; el resto (descargas pesadas, ideas, archivos) queda en el buzón del panel.
+const PHONE_KINDS = new Set(['alert', 'reminder', 'inacap', 'morning']);
+// Sección del panel que abre cada aviso al tocarlo en el celular.
+const tabForNotice = (n) => (n.kind === 'alert' ? (/cuota/i.test(n.title || '') ? 'cuota' : 'control')
+  : n.kind === 'reminder' || n.kind === 'inacap' ? 'agenda' : 'inicio');
 // Reenvío opcional a ntfy y FCM nativo (si está configurado); durante Gaming se retiene lo no crítico.
 notify.onAdd((n) => {
   if (gamingTracker.snapshot().active && n.kind !== 'alert' && n.kind !== 'reminder') {
     gamingTracker.recordHeld(n);
     return;
   }
-  fcm.sendPushToAll({
-    title: n.title || 'corvyOS',
-    body: n.body || '',
-    data: { kind: String(n.kind || 'system') }
-  }).catch(() => {});
+  if (PHONE_KINDS.has(n.kind)) {
+    fcm.sendPushToAll({
+      title: n.title || 'corvyOS',
+      body: n.body || '',
+      data: { kind: String(n.kind || 'system'), tab: tabForNotice(n) }
+    }).catch(() => {});
+  }
   const url = String(config.ntfyUrl || '').trim();
   if (!/^https?:\/\//i.test(url)) return;
   fetch(url, {
@@ -948,6 +967,7 @@ if (!process.env.CORVY_NO_TUNNEL) {
   tunnelState = startCloudflareTunnel(4322, (url) => {
     const magicUrl = `${url}/?token=${config.panelToken}`;
     try { fs.writeFileSync(TUNNEL_PATH, JSON.stringify({ url, magicUrl, updatedAt: new Date().toISOString() }, null, 2), 'utf8'); } catch {}
+    fcm.sendPushToAll({ title: 'corvyOS', body: '', data: { action: 'endpoints', tunnelUrl: url }, dataOnly: true }).catch(() => {});
     console.log(`CORVY_MOBILE_URL=${magicUrl}`);
   });
   const stopTunnel = () => { try { tunnelState?.proc?.kill(); } catch {} };

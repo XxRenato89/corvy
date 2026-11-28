@@ -36,6 +36,11 @@ const DEFAULT = {
     { id: 'opencode', label: 'opencode', kind: 'opencode', match: '^(?!openrouter/)', browser: true },
     { id: 'openrouter', label: 'OpenRouter', kind: 'opencode', match: '^openrouter/', browser: true },
     { id: 'ollama', label: 'Ollama', kind: 'ollama', browser: false },
+    // Suscripción de Claude Code (la misma que usa el usuario): último recurso y con mínimo alto para no comérsela.
+    {
+      id: 'claudecode', label: 'Claude Code', kind: 'claude', quotaGroup: 'Claude Code', browser: false,
+      minPct: { weekly: 50, '5h': 50 },
+    },
   ],
 };
 
@@ -74,6 +79,7 @@ const markExhausted = (tierId, ms = 15 * 60 * 1000, now = Date.now()) => exhaust
 
 function tierOf(model, ladder = load()) {
   if (!model) return null;
+  if (model === 'claude-code') return ladder.tiers.find((t) => t.kind === 'claude') || null;
   if (model.startsWith('ollama:')) return ladder.tiers.find((t) => t.kind === 'ollama') || null;
   if (/\//.test(model)) return ladder.tiers.find((t) => t.kind === 'opencode' && new RegExp(t.match || '').test(model)) || null;
   return ladder.tiers.find((t) => t.kind === 'agy' && new RegExp(t.match || '^$').test(model)) || null;
@@ -101,6 +107,7 @@ function modelFor(tier, task, { available = [], externalModels = [], ollamaModel
     return available.find((id) => re.test(id) && id.endsWith('-medium')) || available.find((id) => re.test(id)) || null;
   }
   if (tier.kind === 'opencode') return (tier.models?.length ? tier.models : externalModels.filter((m) => new RegExp(tier.match || '').test(m)))[0] || null;
+  if (tier.kind === 'claude') return 'claude-code';
   if (tier.kind === 'ollama') {
     const list = tier.models?.length ? tier.models : ollamaModels;
     return list[0] ? `ollama:${list[0]}` : null;
@@ -192,6 +199,14 @@ if (require.main === module) {
   // Ollama queda al final y con prefijo.
   p = choose({ ...base, externalModels: [], wanted: '', task: 'summary', quota: q(0, 0, 0, 0) });
   assert.deepStrictEqual([p.kind, p.model], ['ollama', 'ollama:qwen3:8b']);
+  // Claude Code va al final: solo si todo lo anterior falla y su cuota supera el mínimo (50 %).
+  const cc = (pct) => ({ groups: [...q(0, 0, 0, 0).groups, { name: 'Claude Code', buckets: [{ label: 'Weekly limit', pct }, { label: '5h limit', pct }] }] });
+  const none = { ...base, externalModels: [], ollamaModels: [] };
+  p = choose({ ...none, wanted: '', task: 'code', quota: cc(80) });
+  assert.deepStrictEqual([p.kind, p.model], ['claude', 'claude-code']);
+  assert.strictEqual(choose({ ...none, wanted: '', task: 'code', quota: cc(40) }).kind, null);
+  assert.strictEqual(choose({ ...none, wanted: '', task: 'media', quota: cc(80) }).kind, null);
+  assert.strictEqual(tierOf('claude-code', ladder).id, 'claudecode');
   // Sin datos de cuota (otro PC sin agy): se respeta lo pedido; sin modelos de agy, baja a opencode.
   p = choose({ ...base, available: [], wanted: 'gemini-4-hydrogen-medium', task: 'code', quota: null });
   assert.strictEqual(p.kind, 'opencode');

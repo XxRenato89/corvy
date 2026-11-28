@@ -338,6 +338,8 @@ onMounted(() => {
     store.chatPrefill = { text, files, newThread: true, title: files.length ? `Compartido: ${files[0].name}` : 'Compartido', send: false };
     store.tab = 'chat';
   };
+  // La APK lo llama al tocar una alerta (cuota, agenda...): abre esa sección.
+  window.corvyOpenTab = (tab) => { if (tab) store.tab = String(tab); };
   // La APK lo llama al tocar una notificación de un chat.
   window.corvyOpenChat = (id) => {
     if (!id) return;

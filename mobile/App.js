@@ -66,7 +66,7 @@ async function corvyPost(pathname, body) {
   let conn = {};
   try { conn = JSON.parse((await AsyncStorage.getItem(STORAGE_KEY)) || '{}'); } catch {}
   const tok = String(conn.token || DEFAULT_TOKEN).trim();
-  for (const base of [conn.serverUrl || DEFAULT_URL, conn.fallbackUrl].filter(Boolean).map(normalizeBaseUrl)) {
+  for (const base of routesOf(conn)) {
     try {
       const r = await fetch(`${base}${pathname}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-corvy-token': tok }, body: JSON.stringify(body) });
       if (r.ok) return true;
@@ -93,7 +93,9 @@ function categoryFor(options) {
   return `corvychat${h.toString(36)}`;
 }
 
-function chatPushData(payload) {
+function chatPushData(payload) { return pushData(payload, 'chat_done'); }
+
+function pushData(payload, action) {
   // Con la app cerrada llega como data.dataString (JSON, documentado en SDK 58).
   // shortcut: las demás formas no están documentadas para FCM directo en Android; se prueban las conocidas.
   let fromString = null;
@@ -101,8 +103,8 @@ function chatPushData(payload) {
   const candidates = [fromString, payload?.data, payload?.notification?.request?.content?.data, payload?.notification?.data, payload];
   for (const c of candidates) {
     if (!c || typeof c !== 'object') continue;
-    if (c.action === 'chat_done') return c;
-    if (typeof c.body === 'string' && c.body.includes('chat_done')) { try { const p = JSON.parse(c.body); if (p.action === 'chat_done') return p; } catch {} }
+    if (c.action === action) return c;
+    if (typeof c.body === 'string' && c.body.includes(action)) { try { const p = JSON.parse(c.body); if (p.action === action) return p; } catch {} }
   }
   return null;
 }
@@ -145,11 +147,37 @@ async function answerFromNotification(response) {
   return true;
 }
 
+// Guarda las rutas al PC que informa Corvy (túnel y Wi-Fi de casa) sin tocar la principal ni el token.
+async function saveEndpoints(ep) {
+  let conn = {};
+  try { conn = JSON.parse((await AsyncStorage.getItem(STORAGE_KEY)) || '{}'); } catch {}
+  const next = { ...conn };
+  if (/^https:\/\//.test(String(ep.tunnelUrl || ''))) next.fallbackUrl = ep.tunnelUrl;
+  if (/^http:\/\//.test(String(ep.lanUrl || ''))) next.lanUrl = ep.lanUrl;
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  return next;
+}
+
+// Rutas al PC en orden: Tailscale (o la que configuraste), el Wi-Fi de la casa y el túnel de Cloudflare.
+function routesOf({ serverUrl, lanUrl, fallbackUrl }) {
+  const seen = new Set();
+  return [serverUrl || DEFAULT_URL, lanUrl, fallbackUrl].filter(Boolean).map(normalizeBaseUrl)
+    .filter((u) => !seen.has(u) && seen.add(u));
+}
+function routeLabel(url) {
+  if (/^http:\/\/100\./.test(url)) return 'Tailscale';
+  if (/^http:\/\/(192\.168|10\.|172\.)/.test(url)) return 'Wi-Fi de casa';
+  if (/^https:\/\//.test(url)) return 'túnel';
+  return 'el PC';
+}
+
 // Corre con la app cerrada o en segundo plano: arma la notificación al llegar el aviso y envía lo que toques.
 TaskManager.defineTask(CHAT_PUSH_TASK, async ({ data, error }) => {
   if (error || !data) return;
   try {
     if ('actionIdentifier' in data) { await answerFromNotification(data); return; }
+    const ep = pushData(data, 'endpoints');
+    if (ep) { await saveEndpoints(ep); return; }
     const d = chatPushData(data);
     if (d) await showChatNotification(d);
   } catch {}
@@ -200,7 +228,12 @@ export default function App() {
   const [reloadNonce, setReloadNonce] = useState(0);
   // Último túnel HTTPS que informó el panel: respaldo si Tailscale no responde.
   const [fallbackUrl, setFallbackUrl] = useState('');
-  const [usingFallback, setUsingFallback] = useState(false);
+  const [lanUrl, setLanUrl] = useState('');
+  // Ruta en uso (índice en routes) y si ya se probó cuál responde antes de cargar el panel.
+  const [routeIdx, setRouteIdx] = useState(0);
+  const [probed, setProbed] = useState(false);
+  const [probeNonce, setProbeNonce] = useState(0);
+  const [routeNote, setRouteNote] = useState('');
   const [pcs, setPcs] = useState([]);
   const savePcs = (list) => { setPcs(list); AsyncStorage.setItem(PCS_KEY, JSON.stringify(list)).catch(() => {}); return list; };
   /** Conecta la app a otro PC (vinculación por QR o selector del panel). */
@@ -208,9 +241,9 @@ export default function App() {
     setServerUrl(url); setDraftUrl(url);
     setToken(tok); setDraftToken(tok);
     setFallbackUrl(fb);
-    setUsingFallback(false);
+    setLanUrl('');
     setConnError('');
-    setReloadNonce((n) => n + 1);
+    setProbed(false); setProbeNonce((n) => n + 1);
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ serverUrl: url, token: tok, fallbackUrl: fb })).catch(() => {});
   }
 
@@ -221,6 +254,7 @@ export default function App() {
         if (parsed.serverUrl) { setServerUrl(parsed.serverUrl); setDraftUrl(parsed.serverUrl); }
         if (parsed.token) { setToken(parsed.token); setDraftToken(parsed.token); }
         if (parsed.fallbackUrl) setFallbackUrl(parsed.fallbackUrl);
+        if (parsed.lanUrl) setLanUrl(parsed.lanUrl);
         let list = [];
         try { list = JSON.parse(rawPcs || '[]'); } catch {}
         // Antes del selector la app conocía un solo PC: ese queda como el primero de la lista.
@@ -278,7 +312,30 @@ export default function App() {
     return () => sub.remove();
   }, [canGoBack, settingsOpen]);
 
-  const activeBase = usingFallback && fallbackUrl ? normalizeBaseUrl(fallbackUrl) : normalizeBaseUrl(serverUrl);
+  const routes = routesOf({ serverUrl, lanUrl, fallbackUrl });
+  const activeBase = routes[Math.min(routeIdx, routes.length - 1)] || normalizeBaseUrl(serverUrl);
+
+  // Antes de cargar el panel, prueba cada ruta (2,5 s) y usa la primera que contesta: sin Tailscale no espera
+  // el largo tiempo de espera del WebView. Cualquier respuesta HTTP, incluso 401, significa que el PC está ahí.
+  useEffect(() => {
+    if (!ready) return undefined;
+    let cancelled = false;
+    (async () => {
+      let pick = 0;
+      for (let i = 0; i < routes.length; i++) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 2500);
+        try { await fetch(`${routes[i]}/api/tunnel`, { signal: ctrl.signal }); pick = i; clearTimeout(timer); break; } catch { clearTimeout(timer); }
+        pick = i + 1;
+      }
+      if (cancelled) return;
+      if (pick >= routes.length) { setConnError('El PC no respondió por ninguna ruta'); setLoading(false); pick = 0; }
+      setRouteIdx(pick);
+      setReloadNonce((n) => n + 1);
+      setProbed(true);
+    })();
+    return () => { cancelled = true; };
+  }, [ready, probeNonce]); // eslint-disable-line react-hooks/exhaustive-deps -- solo al abrir o reintentar; una ruta nueva no reinicia el panel
   const targetUri = `${activeBase}/?token=${encodeURIComponent(token.trim())}&r=${reloadNonce}`;
   const registeredPushKeyRef = useRef('');
 
@@ -315,10 +372,14 @@ export default function App() {
 
   useEffect(() => {
     const openFromResponse = (response) => {
-      const chatId = response?.notification?.request?.content?.data?.chatId;
+      const raw = response?.notification?.request?.content?.data || {};
+      let data = raw;
+      try { if (raw.dataString) data = { ...raw, ...JSON.parse(raw.dataString) }; } catch {}
       const action = response?.actionIdentifier;
-      if (!chatId || (action && action !== Notifications.DEFAULT_ACTION_IDENTIFIER)) return false;
-      pendingChatRef.current = String(chatId);
+      if (action && action !== Notifications.DEFAULT_ACTION_IDENTIFIER) return false;
+      if (data.chatId) pendingChatRef.current = { fn: 'corvyOpenChat', arg: String(data.chatId) };
+      else if (data.tab) pendingChatRef.current = { fn: 'corvyOpenTab', arg: String(data.tab) };
+      else return false;
       flushOpenChat();
       return true;
     };
@@ -341,6 +402,8 @@ export default function App() {
         }, 500);
       } else if (data.action === 'open_url' && data.url) {
         Linking.openURL(data.url).catch(() => {});
+      } else if (data.action === 'endpoints') {
+        saveEndpoints(data).then((c) => { if (c.fallbackUrl) setFallbackUrl(c.fallbackUrl); }).catch(() => {});
       }
     });
     return () => {
@@ -524,11 +587,12 @@ export default function App() {
   }
 
   function flushOpenChat() {
-    const id = pendingChatRef.current;
-    if (!id || !webLoadedRef.current || !webRef.current) return;
+    const req = pendingChatRef.current;
+    if (!req || !webLoadedRef.current || !webRef.current) return;
     pendingChatRef.current = '';
-    // Reintenta hasta que la app Vue haya definido window.corvyOpenChat.
-    webRef.current.injectJavaScript(`(function t(n){ if (window.corvyOpenChat) window.corvyOpenChat(${JSON.stringify(id)}); else if (n < 40) setTimeout(function(){ t(n + 1); }, 250); })(0); true;`);
+    const fn = req.fn === 'corvyOpenTab' ? 'corvyOpenTab' : 'corvyOpenChat';
+    // Reintenta hasta 20 s a que la app Vue defina la función (con red lenta tarda en cargar).
+    webRef.current.injectJavaScript(`(function t(n){ if (window.${fn}) window.${fn}(${JSON.stringify(req.arg)}); else if (n < 80) setTimeout(function(){ t(n + 1); }, 250); })(0); true;`);
   }
 
   useEffect(() => {
@@ -557,7 +621,7 @@ export default function App() {
   }, [ready, hasShareIntent]);
 
   function persist(extra = {}) {
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ serverUrl, token, fallbackUrl, ...extra })).catch(() => {});
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ serverUrl, token, fallbackUrl, lanUrl, ...extra })).catch(() => {});
   }
 
   async function saveSettings() {
@@ -568,18 +632,16 @@ export default function App() {
     setConnError('');
     setLoading(true);
     setSettingsOpen(false);
-    setReloadNonce((n) => n + 1);
+    setProbed(false); setProbeNonce((n) => n + 1);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    setUsingFallback(false);
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ serverUrl: cleanUrl, token: cleanTok, fallbackUrl })).catch(() => {});
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ serverUrl: cleanUrl, token: cleanTok, fallbackUrl, lanUrl })).catch(() => {});
   }
 
   function retryConnect() {
     Haptics.selectionAsync().catch(() => {});
     setConnError('');
     setLoading(true);
-    setUsingFallback(false);
-    setReloadNonce((n) => n + 1);
+    setProbed(false); setProbeNonce((n) => n + 1);
   }
 
   if (!ready) {
@@ -600,7 +662,7 @@ export default function App() {
           <Image source={require('./assets/icon.png')} style={styles.logo} />
           <Text style={styles.title}>corvyOS sin conexión</Text>
           <Text style={styles.sub}>
-            No pude conectar a {serverUrl}. Verifica que Tailscale esté activo en tu teléfono y el daemon encendido en tu PC.
+            Probé {routes.map(routeLabel).join(', ')} y el PC no respondió. Puede estar apagado o con Corvy cerrado. «Encender PC» funciona desde el Wi-Fi de tu casa.
           </Text>
           <Text style={styles.errMono}>{connError}</Text>
           <View style={styles.btnRow}>
@@ -618,6 +680,8 @@ export default function App() {
           )}
           {!!wolMsg && <Text style={[styles.sub, { marginTop: 12 }]}>{wolMsg}</Text>}
         </View>
+      ) : !probed ? (
+        <View style={styles.center}><ActivityIndicator size="large" color="#818cf8" /></View>
       ) : (
         <WebView
           ref={webRef}
@@ -637,11 +701,15 @@ export default function App() {
           overScrollMode="never"
           onNavigationStateChange={(nav) => setCanGoBack(nav.canGoBack)}
           onLoadStart={() => { webLoadedRef.current = false; overlayOpenRef.current = false; setConnError(''); setLoading(true); }}
-          onLoadEnd={() => { webLoadedRef.current = true; setLoading(false); syncPushToken(activeBase, token); flushShare(); flushOpenChat(); refreshWol(); }}
+          onLoadEnd={() => {
+            webLoadedRef.current = true; setLoading(false); syncPushToken(activeBase, token); flushShare(); flushOpenChat(); refreshWol();
+            // Si no entró por Tailscale, avisa un momento por dónde va.
+            if (routeIdx > 0) { setRouteNote(`Conectado por ${routeLabel(activeBase)}`); setTimeout(() => setRouteNote(''), 3500); }
+          }}
           onError={(e) => {
-            // Tailscale caído: prueba una vez el túnel HTTPS antes de mostrar el error.
-            if (!usingFallback && fallbackUrl && normalizeBaseUrl(fallbackUrl) !== normalizeBaseUrl(serverUrl)) {
-              setUsingFallback(true);
+            // La ruta se cayó a mitad: pasa a la siguiente (Wi-Fi de casa, túnel) antes de mostrar el error.
+            if (routeIdx + 1 < routes.length) {
+              setRouteIdx((i) => i + 1);
               setReloadNonce((n) => n + 1);
               return;
             }
@@ -690,9 +758,12 @@ export default function App() {
                 sendPcs(savePcs(pcs.filter((x) => x.id !== msg.id || normalizeBaseUrl(x.serverUrl) === normalizeBaseUrl(serverUrl))));
                 return;
               }
-              if (msg.type === 'endpoints' && msg.tunnelUrl && msg.tunnelUrl !== fallbackUrl) {
-                setFallbackUrl(msg.tunnelUrl);
-                persist({ fallbackUrl: msg.tunnelUrl });
+              if (msg.type === 'endpoints' && ((msg.tunnelUrl && msg.tunnelUrl !== fallbackUrl) || (msg.lanUrl && msg.lanUrl !== lanUrl))) {
+                const fb = msg.tunnelUrl || fallbackUrl;
+                const lan = msg.lanUrl || lanUrl;
+                setFallbackUrl(fb);
+                setLanUrl(lan);
+                persist({ fallbackUrl: fb, lanUrl: lan });
               }
             } catch {}
           }}
@@ -715,7 +786,13 @@ export default function App() {
       {loading && !connError && !shareMsg && (
         <View pointerEvents="none" style={styles.loadingPill}>
           <ActivityIndicator size="small" color="#818cf8" />
-          <Text style={styles.loadingTxt}>{usingFallback ? 'Tailscale no responde, usando túnel…' : 'Conectando por Tailscale…'}</Text>
+          <Text style={styles.loadingTxt}>{probed ? `Conectando por ${routeLabel(activeBase)}…` : 'Buscando el PC…'}</Text>
+        </View>
+      )}
+
+      {!!routeNote && !loading && (
+        <View pointerEvents="none" style={styles.loadingPill}>
+          <Text style={styles.loadingTxt}>{routeNote}</Text>
         </View>
       )}
 

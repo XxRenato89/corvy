@@ -16,7 +16,7 @@ const props = defineProps({
 const blocks = computed(() => parseBlocks(props.text));
 
 function inlineNode(node, key) {
-  if (node.type === 'code') return h('code', { key, class: 'px-1 py-0.5 rounded-xs bg-surface border border-border font-mono text-[0.9em]' }, node.value);
+  if (node.type === 'code') return h('code', { key, class: 'px-1.5 py-0.5 rounded-md bg-primary/10 text-primary font-mono text-[0.88em]' }, node.value);
   if (node.type === 'bold') return h('strong', { key, class: 'font-semibold' }, inline(node.children));
   if (node.type === 'italic') return h('em', { key }, inline(node.children));
   if (node.type === 'link') return h('a', { key, href: node.href, target: '_blank', rel: 'noopener noreferrer', class: 'text-primary underline underline-offset-2 break-all' }, node.label);
@@ -38,24 +38,24 @@ const HEADING_CLASS = {
 function blockNode(block, key) {
   if (block.type === 'heading') return h(`h${block.level + 1}`, { key, class: `m-0 font-display ${HEADING_CLASS[block.level]}` }, inline(block.children));
   if (block.type === 'rule') return h('hr', { key, class: 'w-full border-0 border-t border-border my-1' });
-  if (block.type === 'quote') return h('blockquote', { key, class: 'm-0 pl-3 border-l-2 border-primary text-muted-foreground whitespace-pre-wrap' }, inline(block.children));
+  if (block.type === 'quote') return h('blockquote', { key, class: 'm-0 px-3.5 py-2 rounded-r-xl border-l-2 border-primary bg-primary/5 text-muted-foreground whitespace-pre-wrap' }, inline(block.children));
   if (block.type === 'ul' || block.type === 'ol') {
     const list = block.type === 'ul' ? 'list-disc' : 'list-decimal';
     return h(block.type, { key, start: block.type === 'ol' ? block.start : undefined, class: `m-0 pl-5 ${list} flex flex-col gap-1 marker:text-muted-foreground` },
       block.items.map((item, i) => h('li', { key: i, class: 'pl-0.5 whitespace-pre-wrap' }, inline(item))));
   }
   if (block.type === 'code') {
-    return h('div', { key, class: 'min-w-0 rounded-md border border-border bg-surface overflow-hidden' }, [
-      h('div', { class: 'flex items-center justify-between gap-2 pl-3 pr-1 py-0.5 border-b border-border text-2xs text-muted-foreground font-mono' }, [
+    return h('div', { key, class: 'min-w-0 rounded-xl border border-border bg-surface overflow-hidden' }, [
+      h('div', { class: 'flex items-center justify-between gap-2 pl-3.5 pr-1 py-1 border-b border-border bg-surface-2/60 text-2xs text-muted-foreground font-mono' }, [
         h('span', { class: 'truncate' }, block.lang || 'código'),
         h('button', {
           type: 'button',
-          class: 'inline-flex items-center gap-1 min-h-7 px-2 rounded-sm bg-transparent border-0 text-muted-foreground hover:text-foreground cursor-pointer',
+          class: 'inline-flex items-center gap-1 min-h-7 px-2.5 rounded-full bg-transparent border-0 text-muted-foreground hover:text-foreground hover:bg-surface cursor-pointer',
           'aria-label': 'Copiar código',
           onClick: () => copyCode(block.value)
         }, [h(Copy, { class: 'size-3.5', 'aria-hidden': 'true' }), 'Copiar'])
       ]),
-      h('pre', { class: 'm-0 p-3 overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre [overflow-wrap:normal]' }, h('code', block.value))
+      h('pre', { class: 'm-0 p-3.5 overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre [overflow-wrap:normal]' }, h('code', block.value))
     ]);
   }
   return h('p', { key, class: 'm-0 whitespace-pre-wrap' }, inline(block.children));

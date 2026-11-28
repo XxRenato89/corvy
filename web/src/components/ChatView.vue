@@ -154,41 +154,56 @@
       <div
         v-for="(m, idx) in displayedMessages"
         :key="msgKey(m, idx)"
-        class="group shrink-0 min-w-0 rounded-lg text-sm leading-relaxed [overflow-wrap:anywhere]"
-        :class="m.role === 'user'
-          ? 'self-end max-w-[92%] md:max-w-[78%] px-4 py-2.5 bg-soft border border-border text-foreground'
-          : 'self-start w-full px-1 py-0.5 text-foreground'"
+        class="group shrink-0 min-w-0 text-sm leading-relaxed [overflow-wrap:anywhere]"
+        :class="m.role === 'user' ? 'self-end flex flex-col items-end max-w-[88%] md:max-w-[72%]' : 'self-start w-full flex gap-3'"
       >
-        <ChatMarkdown v-if="m.role === 'bot'" :text="m.displayText" :streaming="m.streaming" />
-        <template v-else-if="m.displayText">
-          <div
-            class="whitespace-pre-wrap"
-            :class="isLong(m) && !expanded.has(msgKey(m, idx)) && 'max-h-44 overflow-hidden [mask-image:linear-gradient(to_bottom,black_65%,transparent)]'"
-          >{{ m.displayText }}</div>
-          <button
-            v-if="isLong(m)"
-            type="button"
-            class="mt-1 min-h-7 px-0 bg-transparent border-0 text-xs font-semibold text-primary cursor-pointer"
-            :aria-expanded="expanded.has(msgKey(m, idx))"
-            @click="toggleExpanded(msgKey(m, idx))"
-          >{{ expanded.has(msgKey(m, idx)) ? 'Ver menos' : 'Ver más' }}</button>
-        </template>
+        <img v-if="m.role === 'bot'" :src="LOGO" alt="" class="size-8 shrink-0 rounded-full object-cover ring-1 ring-border mt-0.5" :class="m.streaming && 'ring-2 ring-primary/60'">
+        <div class="min-w-0" :class="m.role === 'bot' ? 'flex-1' : 'flex flex-col items-end'">
+        <!-- Cabecera de Corvy: nombre, modelo y tipo de trabajo -->
+        <div v-if="m.role === 'bot'" class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1.5 text-xs">
+          <span class="font-semibold text-foreground">Corvy</span>
+          <span v-if="metaModel(m)" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-2xs font-medium">
+            <Sparkles class="size-3" aria-hidden="true" />{{ metaModel(m) }}
+          </span>
+          <span v-if="metaTask(m)" class="text-2xs text-muted-foreground">{{ metaTask(m) }}</span>
+        </div>
 
-        <!-- Una sola línea: los comandos largos no deben estirar la burbuja mientras corre -->
-        <div v-if="m.step" class="mt-2 flex w-fit max-w-full items-center gap-2 px-2.5 py-1 rounded-sm text-xs font-mono tabular-nums bg-soft border border-primary text-primary" :title="m.step">
-          <span v-if="m.streaming" class="w-3 h-3 shrink-0 rounded-full border-2 border-current border-t-transparent animate-spin" aria-hidden="true"></span>
-          <span class="min-w-0 truncate">{{ m.step }}</span>
+        <div v-if="m.role === 'user' && (m.displayText || imagesOf(m).length || chipFiles(m).length)" class="rounded-2xl rounded-br-md px-4 py-3 bg-primary/15 border border-primary/25 text-foreground">
+          <template v-if="m.displayText">
+            <div
+              class="whitespace-pre-wrap"
+              :class="isLong(m) && !expanded.has(msgKey(m, idx)) && 'max-h-44 overflow-hidden [mask-image:linear-gradient(to_bottom,black_65%,transparent)]'"
+            >{{ m.displayText }}</div>
+            <button
+              v-if="isLong(m)"
+              type="button"
+              class="mt-1 min-h-7 px-0 bg-transparent border-0 text-xs font-semibold text-primary cursor-pointer"
+              :aria-expanded="expanded.has(msgKey(m, idx))"
+              @click="toggleExpanded(msgKey(m, idx))"
+            >{{ expanded.has(msgKey(m, idx)) ? 'Ver menos' : 'Ver más' }}</button>
+          </template>
+        </div>
+        <ChatMarkdown v-if="m.role === 'bot' && m.displayText" :text="m.displayText" :streaming="m.streaming" />
+
+        <!-- Estado mientras trabaja: una sola línea para que los comandos largos no estiren el mensaje -->
+        <div v-if="m.step" class="mt-2 inline-flex w-fit max-w-full items-center gap-2.5 pl-2.5 pr-1.5 py-1.5 rounded-full bg-surface border border-border text-xs" :title="m.step" role="status">
+          <span class="relative flex size-3 shrink-0 items-center justify-center" aria-hidden="true">
+            <span v-if="m.jobStatus === 'running'" class="absolute inset-0 rounded-full bg-primary/40 motion-safe:animate-ping"></span>
+            <span class="relative size-2 rounded-full" :class="m.jobStatus === 'running' ? 'bg-primary' : 'bg-muted-foreground'"></span>
+          </span>
+          <span class="min-w-0 truncate font-medium" :class="m.jobStatus === 'running' && 'shimmer-text'">{{ stepParts(m.step)[0] }}</span>
+          <span v-if="stepParts(m.step)[1]" class="shrink-0 tabular-nums text-muted-foreground">{{ stepParts(m.step)[1] }}</span>
           <button
             v-if="m.jobId && m.jobStatus === 'queued'"
             type="button"
-            class="shrink-0 ml-1 px-2 py-0.5 rounded-sm bg-background text-bad text-2xs font-semibold border-0 cursor-pointer"
+            class="shrink-0 min-h-7 px-3 rounded-full bg-surface-2 text-muted-foreground hover:text-foreground text-2xs font-semibold border-0 cursor-pointer"
             @click="cancelJob(m.jobId)"
           >Cancelar</button>
           <button
             v-if="m.jobId && m.jobStatus === 'running'"
             type="button"
-            class="shrink-0 ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-2xs font-semibold border-0 cursor-pointer disabled:opacity-60"
-            :class="stopConfirm === m.jobId ? 'bg-bad text-background' : 'bg-background text-bad'"
+            class="shrink-0 min-h-7 inline-flex items-center gap-1.5 px-3 rounded-full text-2xs font-semibold border-0 cursor-pointer disabled:opacity-60 transition-colors"
+            :class="stopConfirm === m.jobId ? 'bg-bad text-background' : 'bg-bad/10 text-bad hover:bg-bad/20'"
             :disabled="stoppingId === m.jobId"
             @click="stopJob(m.jobId)"
           >
@@ -198,36 +213,39 @@
         </div>
 
         <div v-if="imagesOf(m).length" class="mt-2.5 grid gap-2 whitespace-normal" :class="imagesOf(m).length > 1 ? 'grid-cols-2' : 'grid-cols-1 max-w-105'">
-          <a v-for="f in imagesOf(m)" :key="f" :href="imageHref(f)" target="_blank" class="block rounded-md overflow-hidden border border-border bg-background" :aria-label="`Ver imagen ${baseName(f)}`" @click.prevent="openViewer(f)">
+          <a v-for="f in imagesOf(m)" :key="f" :href="imageHref(f)" target="_blank" class="block rounded-xl overflow-hidden border border-border bg-background" :aria-label="`Ver imagen ${baseName(f)}`" @click.prevent="openViewer(f)">
             <img :src="imageHref(f)" :alt="baseName(f)" loading="lazy" class="w-full max-h-[45dvh] object-contain">
           </a>
         </div>
 
         <AudioCard v-for="a in (m.streaming ? [] : m.audios || [])" :key="a.path" :path="a.path" :quote="a.quote" />
 
-        <div v-if="chipFiles(m).length" class="flex flex-wrap gap-1.5 mt-2.5">
+        <div v-if="chipFiles(m).length" class="flex flex-wrap gap-2 mt-2.5" :class="m.role === 'user' && 'justify-end'">
           <a
             v-for="f in chipFiles(m)"
             :key="f"
             :href="downloadHref(f)"
             :download="baseName(f)"
-            class="inline-flex max-w-full min-w-0 items-center gap-1.5 px-2.5 py-1.5 rounded-sm border border-border-strong bg-surface-2 text-xs text-foreground no-underline"
+            class="inline-flex max-w-full min-w-0 items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 rounded-xl border border-border bg-surface hover:border-primary/50 text-foreground no-underline transition-colors"
             :aria-label="`Descargar ${baseName(f)}`"
             :title="`Descargar ${baseName(f)}`"
           >
-            <Download class="size-3.5 shrink-0" aria-hidden="true" />
-            <span class="truncate">{{ baseName(f) }}</span>
+            <span class="size-8 shrink-0 inline-flex items-center justify-center rounded-lg bg-primary/10 text-primary"><FileText class="size-4" aria-hidden="true" /></span>
+            <span class="min-w-0 flex flex-col leading-tight">
+              <span class="truncate text-xs font-medium">{{ baseName(f) }}</span>
+              <span class="text-2xs text-muted-foreground inline-flex items-center gap-1"><Download class="size-3" aria-hidden="true" />Descargar</span>
+            </span>
           </a>
           <button
             v-for="f in (inApp ? chipFiles(m) : [])"
             :key="`s-${f}`"
             type="button"
-            class="inline-flex max-w-full min-w-0 items-center gap-1.5 px-2.5 py-1.5 rounded-sm border border-border bg-surface text-xs text-foreground cursor-pointer"
+            class="inline-flex max-w-full min-w-0 items-center gap-1.5 px-3 min-h-11 rounded-xl border border-border bg-surface text-xs text-foreground cursor-pointer"
             :aria-label="`Compartir ${baseName(f)}`"
             @click="shareToPhone(f)"
           >
             <Share2 class="size-3.5 shrink-0" aria-hidden="true" />
-            <span class="truncate">{{ baseName(f) }}</span>
+            <span class="truncate">Compartir</span>
           </button>
         </div>
 
@@ -236,50 +254,53 @@
             v-for="o in m.options"
             :key="o.url"
             type="button"
-            class="text-left rounded-md overflow-hidden border bg-surface cursor-pointer"
-            :class="o.chosen ? 'col-span-2 sm:col-span-3 border-primary' : 'border-border'"
+            class="text-left rounded-xl overflow-hidden border bg-surface cursor-pointer hover:border-primary/50 transition-colors"
+            :class="o.chosen ? 'col-span-2 sm:col-span-3 border-primary ring-1 ring-primary/40' : 'border-border'"
             :disabled="o.opening"
             @click="playOption(o)"
           >
             <span class="relative block aspect-video bg-black/40">
               <img v-if="o.thumb" :src="o.thumb" alt="" loading="lazy" class="w-full h-full object-cover">
             </span>
-            <span class="block p-2">
+            <span class="block p-2.5">
               <span class="block text-xs font-semibold line-clamp-2">{{ o.title }}</span>
               <span v-if="o.detail" class="block text-2xs text-muted-foreground truncate mt-0.5">{{ o.detail }}</span>
             </span>
           </button>
         </div>
 
-        <div v-if="m.role === 'user' && m.links?.length" class="flex flex-wrap gap-2 mt-2">
+        <div v-if="m.role === 'user' && m.links?.length" class="flex flex-wrap justify-end gap-2 mt-2">
           <a v-for="u in m.links" :key="u" :href="u" target="_blank" class="text-primary underline text-xs break-all">{{ u }}</a>
         </div>
 
         <!-- Grill-me: preguntas con opciones -->
         <div
           v-if="m.questions?.length && !m.streaming"
-          class="mt-3 flex flex-col gap-3 p-3 rounded-md border border-border bg-surface whitespace-normal"
+          class="mt-3 flex flex-col gap-4 p-4 rounded-2xl border border-primary/30 bg-surface whitespace-normal"
         >
-          <div v-for="(qq, qi) in m.questions" :key="qi" class="flex flex-col gap-2">
-            <div class="text-sm font-semibold">{{ qq.q }}</div>
-            <div class="flex flex-wrap gap-1.5">
+          <span class="eyebrow">{{ qLocked(m, idx) ? 'Respondido' : 'Corvy necesita saber' }}</span>
+          <div v-for="(qq, qi) in m.questions" :key="qi" class="flex flex-col gap-2.5">
+            <div class="text-[15px] font-semibold leading-snug">{{ qq.q }}<span v-if="qq.multi" class="ml-1.5 text-2xs font-normal text-muted-foreground">puedes elegir varias</span></div>
+            <div class="flex flex-wrap gap-2">
               <button
                 v-for="o in qq.options"
                 :key="o.label"
                 type="button"
-                class="min-h-9 px-3 rounded-sm text-sm font-medium border cursor-pointer"
+                class="inline-flex items-center gap-1.5 min-h-9 px-3.5 rounded-full text-sm border cursor-pointer transition-colors disabled:cursor-default"
                 :class="m.answers[qi].picked.includes(o.label)
                   ? 'bg-primary text-primary-foreground border-primary font-semibold'
-                  : 'bg-surface-2 border-border text-foreground'"
+                  : 'bg-surface-2 border-border text-foreground hover:border-primary/50'"
                 :disabled="qLocked(m, idx)"
                 @click="pickOption(m, idx, qi, o.label)"
-              >{{ o.label }}</button>
+              >
+                <Check v-if="m.answers[qi].picked.includes(o.label)" class="size-3.5" aria-hidden="true" />{{ o.label }}
+              </button>
             </div>
             <input
               v-if="!qLocked(m, idx)"
               v-model="m.answers[qi].other"
               type="text"
-              class="min-h-9 px-3 rounded-sm border border-border bg-background text-foreground text-sm"
+              class="min-h-10 px-3.5 rounded-xl border border-border bg-field text-foreground text-sm"
               :placeholder="qq.multi ? 'Otra cosa (opcional)…' : 'Otra respuesta…'"
               @input="!qq.multi && m.answers[qi].other && (m.answers[qi].picked = [])"
               @keydown.enter.prevent="answerQuestions(m, idx)"
@@ -289,26 +310,30 @@
             <button
               type="button"
               :disabled="!canAnswer(m)"
-              class="min-h-9 px-4 rounded-sm border border-primary bg-primary text-primary-foreground text-sm font-semibold cursor-pointer disabled:opacity-50"
+              class="inline-flex items-center gap-1.5 min-h-10 px-5 rounded-full border-0 bg-primary text-primary-foreground text-sm font-semibold cursor-pointer disabled:opacity-50"
               @click="answerQuestions(m, idx)"
-            >Responder</button>
+            >Responder <ArrowUp class="size-3.5" aria-hidden="true" /></button>
           </div>
         </div>
 
-        <details v-if="m.actions?.length" class="mt-2 font-mono tabular-nums text-2xs bg-surface border border-border rounded-sm px-2.5 py-1.5">
-          <summary class="cursor-pointer font-semibold text-primary">{{ m.actions.length }} acción{{ m.actions.length > 1 ? 'es' : '' }} ejecutadas</summary>
-          <ul class="mt-1 pl-4 max-h-40 overflow-y-auto list-disc whitespace-normal space-y-0.5 text-muted-foreground">
-            <li v-for="(a, i) in m.actions" :key="i">{{ a }}</li>
+        <details v-if="m.actions?.length" class="group/acc mt-2.5 w-fit max-w-full rounded-xl border border-border bg-surface/60 text-xs">
+          <summary class="list-none [&::-webkit-details-marker]:hidden flex items-center gap-2 min-h-9 px-3 cursor-pointer text-muted-foreground hover:text-foreground">
+            <Zap class="size-3.5 text-primary" aria-hidden="true" />
+            <span class="font-medium">{{ m.actions.length }} acci{{ m.actions.length > 1 ? 'ones' : 'ón' }} en tu PC</span>
+            <ChevronDown class="size-3.5 transition-transform group-open/acc:rotate-180" aria-hidden="true" />
+          </summary>
+          <ul class="m-0 px-3 pb-2.5 pt-0.5 max-h-40 overflow-y-auto list-none flex flex-col gap-1 font-mono text-2xs text-muted-foreground whitespace-normal">
+            <li v-for="(a, i) in m.actions" :key="i" class="flex gap-2"><span class="text-primary/70">›</span><span class="min-w-0 break-all">{{ a }}</span></li>
           </ul>
         </details>
 
-        <div class="mt-1.5 font-mono tabular-nums text-2xs text-muted-foreground flex items-center justify-between gap-3">
-          <span class="min-w-0 truncate">{{ m.meta }}</span>
+        <div class="mt-1.5 text-2xs text-muted-foreground flex items-center gap-2" :class="m.role === 'user' ? 'flex-row-reverse' : 'justify-between'">
+          <span v-if="m.role === 'user'" class="tabular-nums px-1">{{ m.meta }}</span>
           <span v-if="!m.streaming" class="shrink-0 inline-flex items-center gap-0.5 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
             <button
               v-if="m.role === 'user' && m.displayText"
               type="button"
-              class="size-8 inline-flex items-center justify-center rounded-sm bg-transparent border-0 text-muted-foreground hover:text-foreground cursor-pointer"
+              :class="ICON_BTN"
               aria-label="Editar y volver a enviar"
               title="Editar y volver a enviar"
               @click="reuseMessage(m)"
@@ -317,7 +342,7 @@
             </button>
             <button
               type="button"
-              class="size-8 inline-flex items-center justify-center rounded-sm bg-transparent border-0 text-muted-foreground hover:text-foreground cursor-pointer"
+              :class="ICON_BTN"
               :aria-label="m.role === 'bot' ? 'Copiar respuesta' : 'Copiar mensaje'"
               title="Copiar"
               @click="copyText(m.role === 'bot' ? m.raw : m.displayText)"
@@ -329,8 +354,7 @@
                 v-for="r in ['up', 'down']"
                 :key="r"
                 type="button"
-                class="size-8 inline-flex items-center justify-center rounded-sm bg-transparent border-0 hover:text-foreground cursor-pointer"
-                :class="m.rating === r ? (r === 'up' ? 'text-primary' : 'text-bad') : 'text-muted-foreground'"
+                :class="[ICON_BTN, m.rating === r && (r === 'up' ? '!text-primary' : '!text-bad')]"
                 :aria-label="r === 'up' ? 'Buena respuesta' : 'Mala respuesta'"
                 :title="r === 'up' ? 'Buena respuesta' : 'Mala respuesta'"
                 :aria-pressed="m.rating === r"
@@ -346,15 +370,16 @@
             v-model="m.note"
             type="text"
             maxlength="500"
-            class="flex-1 min-w-0 min-h-9 px-2.5 rounded-sm border border-border bg-surface text-foreground text-ui"
+            class="flex-1 min-w-0 min-h-10 px-3.5 rounded-full border border-border bg-field text-foreground text-ui"
             placeholder="¿Qué falló? (opcional, Corvy lo aprende)"
             aria-label="Qué falló en esta respuesta"
           >
-          <button type="submit" class="min-h-9 px-3 rounded-sm border border-primary bg-primary text-primary-foreground text-xs font-semibold cursor-pointer">Guardar</button>
-          <button type="button" class="size-9 inline-flex items-center justify-center rounded-sm bg-transparent border-0 text-muted-foreground cursor-pointer" aria-label="Cerrar" title="Cerrar" @click="m.noteOpen = false">
+          <button type="submit" class="min-h-10 px-4 rounded-full border-0 bg-primary text-primary-foreground text-xs font-semibold cursor-pointer">Guardar</button>
+          <button type="button" :class="ICON_BTN" aria-label="Cerrar" title="Cerrar" @click="m.noteOpen = false">
             <X class="size-3.5" aria-hidden="true" />
           </button>
         </form>
+        </div>
       </div>
     </div>
     </div>
@@ -561,7 +586,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, ChevronDown, Globe, ChevronLeft, ChevronRight, Copy, Cpu, FolderGit2, Mail, Zap, Download, FileText, Info, ListPlus, Menu, Mic, Paperclip, Pencil, Share2, Square, SquarePen, ThumbsDown, ThumbsUp, Volume2, VolumeX, X } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, ChevronDown, Globe, ChevronLeft, ChevronRight, Copy, Sparkles, Cpu, FolderGit2, Mail, Zap, Download, FileText, Info, ListPlus, Menu, Mic, Paperclip, Pencil, Share2, Square, SquarePen, ThumbsDown, ThumbsUp, Volume2, VolumeX, X } from 'lucide-vue-next';
 import { api, copyToClipboard, groupFamilies, inApp, nativeSend, showOsNotification, store, toast, LOCALE, featureOn, loadStatus } from '@/store';
 import { answersToText, parseOptions, parseQuestions } from '@/questions';
 import { FATAL_SPEECH, fixTerms, joinText, mergeResults, punctuate } from '@/dictation';
@@ -580,6 +605,20 @@ const liveJobs = reactive(new Map()); // jobId -> { id, chatId, chatTitle, text,
 const nowTick = ref(Date.now());
 // Lo sirve el servidor de Corvy (carpeta assets/), no Vite.
 const LOGO = '/assets/corvy.jpg';
+const ICON_BTN = 'size-8 inline-flex items-center justify-center rounded-full bg-transparent border-0 text-muted-foreground hover:text-foreground hover:bg-surface-2 cursor-pointer transition-colors';
+// "gemini-4-hydrogen-medium · code" -> modelo legible y tipo de trabajo en palabras.
+const TASK_NAMES = { chat: 'Charla', code: 'Código', media: 'Multimedia', pc: 'Tu PC', files: 'Archivos', research: 'Investigación', summary: 'Resumen', heavy: 'Trabajo pesado' };
+function prettyModel(id) {
+  const s = String(id || '').split('/').pop().replace(/^ollama:/, '').replace(/-(low|medium|high)$/, '');
+  if (!s || s === 'Corvy') return '';
+  return s.replace(/(\d)-(?=\d)/g, '$1.').split(/[-_]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+const metaModel = (m) => prettyModel(String(m.meta || '').split(' · ')[0]);
+const metaTask = (m) => TASK_NAMES[String(m.meta || '').split(' · ')[1]] || '';
+// "Pensando… · 0:03" -> ['Pensando…', '0:03']
+const stepParts = (s) => { const i = String(s).lastIndexOf(' · '); return i < 0 ? [s, ''] : [s.slice(0, i), s.slice(i + 3)]; };
+// ?demo=chat: muestra todos los tipos de mensaje en un chat de ejemplo (no se guarda nada).
+const DEMO = new URLSearchParams(location.search).get('demo') === 'chat';
 const selectedEngine = ref('');
 const modelOpen = ref(false);
 const webSearch = ref(false);
@@ -657,6 +696,7 @@ function threadCounts(chatId) {
 }
 
 const displayedMessages = computed(() => {
+  if (DEMO) return (demoMessages ||= reactive(buildDemo()));
   const list = [...persistedMessages.value];
   for (const j of activeThreadJobs.value) {
     const u = makeMsg('user', j.shownText || j.text || '', j.status === 'queued' ? 'En cola' : 'Ahora', [], j.attachments || []);
@@ -720,6 +760,37 @@ function makeMsg(role, raw, meta = '', actions = [], attachPaths = []) {
     questions, answers: questions.map(() => ({ picked: [], other: '' })), answered: false,
     options: options.map((o) => ({ ...o, opening: false }))
   };
+}
+
+let demoMessages = null;
+function buildDemo() {
+  const at = (m, extra) => Object.assign(m, extra);
+  return [
+    at(makeMsg('user', 'volvamos al rediseño de la página de Mirador', '14:02'), { key: 'd1' }),
+    at(makeMsg('bot', `## Retomemos Mirador
+Tengo **6 versiones** guardadas. La última (\`v6\`) usa la paleta cálida y la tipografía editorial.
+
+- Portada con buscador grande
+- Fichas de departamento con fotos
+- Contacto por WhatsApp
+
+> Abrí Forge Studio para que las compares lado a lado.
+
+\`\`\`css
+.hero { font-family: 'Instrument Serif'; }
+\`\`\`
+Más detalles en https://ejemplo.cl/mirador`, 'gemini-4-hydrogen-medium · code', ['read_file: Mirador/.designs/meta.json', 'run_command: node forja.js start', 'browser open http://127.0.0.1:4321']), { key: 'd2', seq: 0 }),
+    at(makeMsg('user', 'te paso el brief nuevo', '14:05', [], ['C:\\Proyectos\\Mirador\\brief-mirador.pdf']), { key: 'd3' }),
+    at(makeMsg('bot', `Leí el brief. Antes de seguir:
+[PREGUNTA] ¿Qué dirección seguimos? | (Recomendado) Editorial cálida | Minimal oscuro | Mantener la actual
+[PREGUNTA+] ¿Qué secciones cambio? | Portada | Departamentos | Contacto`, 'claude-sonnet-5-5-medium · chat'), { key: 'd4' }),
+    at(makeMsg('bot', `Listo, dejé la versión 7 con la portada nueva.
+[ARCHIVO: C:\\Proyectos\\Mirador\\v7-portada.html]`, 'gemini-pro-orchestrator-neon · heavy'), { key: 'd5' }),
+    at(makeMsg('user', 'perfecto, ahora adáptalo a celular', 'Ahora'), { key: 'd6' }),
+    at(makeMsg('bot', 'Revisando la versión 7 a 390 px…', 'gemini-4-hydrogen-medium · code'), { key: 'd7', streaming: true, jobId: 'demo', jobStatus: 'running', step: 'Editando archivo: v7-portada.html · 0:42' }),
+    at(makeMsg('user', 'y súbelo a Vercel cuando termines', 'En cola'), { key: 'd8' }),
+    at(makeMsg('bot', '', 'Corvy'), { key: 'd9', streaming: true, jobId: 'demo2', jobStatus: 'queued', step: 'En cola (#1)… 0:05' }),
+  ];
 }
 
 const IMG_RE = /\.(png|jpe?g|webp|gif)$/i;
@@ -1616,6 +1687,8 @@ onMounted(async () => {
   await selectThread(target);
   await pollJobsOnce();
   ready = true;
+  // La notificación pudo pedir un chat mientras este cargaba (el watch lo ignora antes de ready).
+  if (store.chatOpenId) { const id = store.chatOpenId; store.chatOpenId = ''; await selectThread(id); }
   consumePrefill();
 });
 
