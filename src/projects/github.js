@@ -98,9 +98,39 @@ function format(r) {
 }
 
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[¿?¡!.]/g, '').trim();
-const matchIntent = (text) => (/^(revisa|estado de|como esta|como va)( mi| el)? (github|git)( y mis proyectos)?$/.test(norm(text)) ? { type: 'report' } : null);
+const PUBLISH_RE = /^(?:puedo|se puede|ya puedo) (?:subir|publicar|pushear|hacer push (?:de|a)) (?:el (?:proyecto|repo) |mi (?:proyecto|repo) |el |la |mi )?(.+)$/;
+function matchIntent(text) {
+  const t = norm(text);
+  if (/^(revisa|estado de|como esta|como va)( mi| el)? (github|git)( y mis proyectos)?$/.test(t)) return { type: 'report' };
+  const m = t.match(PUBLISH_RE);
+  return m ? { type: 'publish', name: m[1].trim() } : null;
+}
 
-module.exports = { report, format, parseStatus, matchIntent };
+/** Carpetas cuyo nombre coincide con `name` (sin espacios ni guiones): primero exactas, si no, las que lo contienen. */
+function matchDirs(name, dirs) {
+  const flat = (s) => norm(s).replace(/[\s_-]+/g, '');
+  const key = flat(name);
+  const exact = dirs.filter((d) => flat(path.basename(d)) === key);
+  return exact.length ? exact : dirs.filter((d) => key && flat(path.basename(d)).includes(key));
+}
+const findProjects = (name) => matchDirs(name, projectDirs()).map((d) => findRepo(d)).filter(Boolean);
+
+/** "¿puedo subir X?": corre la revisión de publicación sobre todo lo que hay en ese repo (sin IA). */
+function publishCheck(name) {
+  const repos = findProjects(name);
+  if (!repos.length) return `No encontré un proyecto con git que se llame "${name}" en Proyectos.`;
+  if (repos.length > 1) return `Hay varios que coinciden con "${name}": ${repos.map((r) => path.relative(PROYECTOS, r)).join(', ')}. Dime cuál.`;
+  const { check } = require('../../scripts/check-publish');
+  const label = path.relative(PROYECTOS, repos[0]);
+  let r;
+  try { r = check({ all: true, dir: repos[0] }); } catch (e) { return `No pude revisar ${label}: ${e.message}`; }
+  if (!r.problems.length) return `Sí, puedes subir ${label}: revisé ${r.files} archivo(s) y no hay claves, tokens ni datos privados.`;
+  const list = r.problems.slice(0, 12).map((p) => `• ${p}`);
+  if (r.problems.length > 12) list.push(`…y ${r.problems.length - 12} más`);
+  return [`Todavía no subas ${label}: ${r.problems.length} problema(s) en ${r.files} archivo(s).`, ...list, 'Quita esos datos o agrega el archivo a .gitignore y vuelve a preguntar.'].join('\n');
+}
+
+module.exports = { report, format, parseStatus, matchIntent, publishCheck };
 
 if (require.main === module) {
   if (process.argv[2] === 'test') {
@@ -108,6 +138,14 @@ if (require.main === module) {
     assert.deepStrictEqual(parseStatus('## main...origin/main [ahead 2]\n M a.js\n?? b.js\n'), { dirty: 2, ahead: 2, remote: true });
     assert.deepStrictEqual(parseStatus('## main\n'), { dirty: 0, ahead: 0, remote: false });
     assert.deepStrictEqual(matchIntent('Revisa mi GitHub'), { type: 'report' });
+    assert.deepStrictEqual(matchIntent('¿Puedo subir Prospectos?'), { type: 'publish', name: 'prospectos' });
+    assert.deepStrictEqual(matchIntent('puedo publicar el proyecto tienda de autos'), { type: 'publish', name: 'tienda de autos' });
+    assert.strictEqual(matchIntent('puedo subir'), null);
+    const dirs = ['/p/Apps/TiendaDeAutos', '/p/Apps/Prospectos', '/p/Apps/Prospectos Viejo'];
+    assert.deepStrictEqual(matchDirs('prospectos', dirs), ['/p/Apps/Prospectos'], 'exacto gana');
+    assert.deepStrictEqual(matchDirs('tienda de autos', dirs), ['/p/Apps/TiendaDeAutos'], 'ignora espacios');
+    assert.strictEqual(matchDirs('prosp', dirs).length, 2, 'ambiguo: los dos');
+    assert.strictEqual(matchDirs('nada', dirs).length, 0);
     assert.ok(format({ local: [{ name: 'X', dirty: 1, ahead: 0, remote: true }], noGit: ['Inacap/Big Data'], noReadme: ['repo1'] }).includes('repo1'));
     console.log('OK github.js');
   } else {

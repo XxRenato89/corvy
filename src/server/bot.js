@@ -907,7 +907,7 @@ notify.onAdd((n) => {
   }).catch(() => {});
 });
 // Vigilante automático de Videos: detecta grabaciones nuevas de reuniones (OBS / Game Bar) y las transcribe y resume.
-const videosWatcher = meetingManager.startVideosWatcher();
+const videosWatcher = meetingManager.startVideosWatcher({ isBusy: () => gamingTracker.snapshot().active });
 
 refreshEngines().catch(() => {});
 setInterval(() => { if (!isLight()) refreshEngines().catch(() => {}); }, 30 * 60 * 1000);

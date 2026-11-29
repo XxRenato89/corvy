@@ -1,7 +1,7 @@
 /**
  * Corvy — Modo Gaming automático: detecta juegos o apps en pantalla completa para no robar foco ni molestar,
  * acumula avisos no críticos durante la partida y entrega un resumen al salir.
- * Autotest: node src/gaming.js
+ * Autotest: node src/pc/gaming.js
  */
 const KNOWN_GAMES_RE = /\b(league of legends|leagueclient|riotclient|valorant|cs2|csgo|overwatch|fortnite|eldenring|genshin|dota2|rocketleague|r5apex|minecraft|javaw|cyberpunk|witcher3|gta5|starcraft|pubg|roblox)\b/i;
 const NOT_GAME_FS_RE = /\b(explorer|shellexperiencehost|searchhost|lockapp|dwm|chrome|brave|msedge|firefox|code|antigravity|windowsterminal|powershell|cmd)\b/i;
