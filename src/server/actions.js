@@ -21,7 +21,7 @@ const CATALOG = [
   'gmail.unread', 'gmail.search', 'gmail.read',
   'learn.save', 'learn.list', 'learn.feedback', 'learn.compact', 'learn.audit', 'learn.repo', 'learn.skill',
   'tasks.add', 'tasks.done',
-  'pc.windows', 'pc.focus', 'pc.close', 'pc.media', 'pc.clipboard.get', 'pc.clipboard.set', 'pc.lock', 'pc.screenoff', 'pc.monitor',
+  'pc.windows', 'pc.focus', 'pc.close', 'pc.move', 'pc.media', 'pc.clipboard.get', 'pc.clipboard.set', 'pc.lock', 'pc.screenoff', 'pc.monitor',
   'pc.browser', 'pc.stealth', 'pc.wake',
   'gpu.status', 'gpu.default', 'gpu.profile',
   'rgb.status', 'rgb.off', 'rgb.on',
@@ -58,9 +58,13 @@ async function runAction(name, params = {}, deps = {}) {
     case 'pc.windows':
       return gui.listWindows();
     case 'pc.focus':
-      return gui.focusWindow({ id: params.id, title: params.title });
     case 'pc.close':
-      return gui.closeWindow({ id: params.id, title: params.title });
+    case 'pc.move': {
+      const pid = await gui.findWindowPid(params);
+      if (!pid) return { ok: false, error: `No encontré una ventana con "${params.title || params.id || ''}". Usa pc.windows para ver las abiertas.` };
+      if (name === 'pc.move') return gui.moveWindow(pid, params.monitor);
+      return name === 'pc.focus' ? gui.focusWindow(pid) : gui.closeWindow(pid);
+    }
     case 'pc.media':
       return gui.sendMediaKey(params.key || 'play_pause');
     case 'pc.clipboard.get':

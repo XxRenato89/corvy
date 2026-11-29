@@ -683,7 +683,9 @@ function lowQuotaAlerts(quota, thresholdPct, seen) {
   for (const g of quota.groups) {
     for (const b of g.buckets || []) {
       const key = `${g.name}|${b.id}`;
-      if (b.pct > thresholdPct) { seen.delete(key); continue; }
+      // Se rearma solo cuando la cuota volvió de verdad (≥ 50 %): una lectura suelta en 16 % no repite el aviso.
+      if (b.pct >= Math.max(50, thresholdPct)) { seen.delete(key); continue; }
+      if (b.pct > thresholdPct) continue;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push({ title: `Cuota baja: ${g.name}`, body: `${b.label}: quedan ${b.pct}%${b.resetIn ? ` · se reinicia en ${b.resetIn}` : ''}.` });
@@ -815,6 +817,10 @@ if (require.main === module) {
   assert.strictEqual(lowQuotaAlerts(lowQ, 15, seenQ).length, 0, 'no repite en el mismo ciclo');
   lowQ.groups[0].buckets[0].resetAt = 'r3';
   assert.strictEqual(lowQuotaAlerts(lowQ, 15, seenQ).length, 0, 'un resetAt recalculado no repite el aviso');
+  lowQ.groups[0].buckets[0].pct = 20;
+  lowQuotaAlerts(lowQ, 15, seenQ);
+  lowQ.groups[0].buckets[0].pct = 12;
+  assert.strictEqual(lowQuotaAlerts(lowQ, 15, seenQ).length, 0, 'subir un poco y volver a bajar no repite');
   lowQ.groups[0].buckets[0].pct = 90;
   lowQuotaAlerts(lowQ, 15, seenQ);
   lowQ.groups[0].buckets[0].pct = 10;

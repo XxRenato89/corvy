@@ -6,8 +6,15 @@ const DEFAULT_CFG = {
   token: (self.CORVY_LOCAL && self.CORVY_LOCAL.token) || ''
 };
 
-// Misma lista que SENSITIVE_HOST_RE en src/browser-bridge.js: mantener ambas iguales.
+// Misma lista que SENSITIVE_HOST_RE en src/browser/browser-bridge.js: mantener ambas iguales.
 const SENSITIVE_HOST_RE = /(paypal|webpay|transbank|mercadopago|stripe\.com|bancoestado|bancochile|santander|bci\.cl|scotiabank|itau|falabella\.com\/.*pago|checkout)/i;
+// Paneles de desarrollador de esas plataformas (webhooks, credenciales de prueba): no mueven dinero.
+const DEV_PANEL_RE = /^https:\/\/(www\.)?(mercadopago\.[a-z.]+\/developers|dashboard\.stripe\.com\/|developer\.paypal\.com\/|www\.transbankdevelopers\.cl\/)/i;
+/** '' normal · 'dev' panel de desarrollador (con confirmación) · 'pay' pago o banco real (nunca). */
+function payLevel(url) {
+  if (!SENSITIVE_HOST_RE.test(url || '') || isLocalDev(url)) return '';
+  return DEV_PANEL_RE.test(url) && !/checkout/i.test(url) ? 'dev' : 'pay';
+}
 // Compara el host exacto: una URL real con "localhost" en la ruta sigue bloqueada.
 function isLocalDev(url) {
   try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname); } catch { return false; }
@@ -130,8 +137,7 @@ async function settleTab(tabId) {
 }
 
 // Funciones inyectadas en el DOM de la pestaña destino (incluye Shadow DOM para Firebase/Google Console)
-function domSnapshot(maxText = 12000) {
-  const SENSITIVE_RE = /(paypal|webpay|transbank|mercadopago|stripe\.com|bancoestado|bancochile|santander|bci\.cl|scotiabank|itau|checkout)/i;
+function domSnapshot(maxText = 12000, sensitive = '') {
   const isVis = (el) => {
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return false;
@@ -175,22 +181,20 @@ function domSnapshot(maxText = 12000) {
     });
   }
   const text = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, maxText);
-  const sensitiveMatch = location.href.match(SENSITIVE_RE);
   return {
     url: location.href,
     title: document.title,
     selection: String(window.getSelection?.() || '').trim().slice(0, 1000),
-    sensitive: sensitiveMatch ? sensitiveMatch[1] : null,
+    sensitive: sensitive === 'pay' ? 'pago o banco' : sensitive === 'dev' ? 'panel de desarrollador de pagos' : null,
     text,
     interactive
   };
 }
 
 function domAct(action, params) {
-  const SENSITIVE_RE = /(paypal|webpay|transbank|mercadopago|stripe\.com|bancoestado|bancochile|santander|bci\.cl|scotiabank|itau|checkout)/i;
-  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-  if ((action === 'click' || action === 'type' || action === 'select') && SENSITIVE_RE.test(location.href) && !isLocal && !params.confirmed) {
-    return { blocked: true, error: 'Sitio sensible (banca/pagos). Pide confirmación al usuario antes de interactuar y reintenta con --confirm.' };
+  // params.sensitive lo calcula payLevel() en el fondo; aquí solo llega 'dev' (lo de pago real ya se cortó antes).
+  if ((action === 'click' || action === 'type' || action === 'select') && params.sensitive && !params.confirmed) {
+    return { blocked: true, error: 'Panel de desarrollador de pagos: pregunta al usuario con [PREGUNTA] qué vas a cambiar y, si dice que sí, reintenta con --confirm.' };
   }
 
   const queryDeep = (root, selector, out = []) => {
@@ -535,11 +539,12 @@ async function handleAction(action, params = {}) {
   }
   if (action === 'snapshot') {
     const tab = await getTargetTab(params.tabId);
-    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: domSnapshot, args: [params.maxText || 12000] });
+    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: domSnapshot, args: [params.maxText || 12000, payLevel(tab.url)] });
     return { tabId: tab.id, ...result };
   }
   if (action === 'eval') {
     const tab = await getTargetTab(params.tabId);
+    if (payLevel(tab.url)) throw new Error('En páginas de pago o bancos no se ejecuta código.');
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: (code) => {
@@ -555,10 +560,13 @@ async function handleAction(action, params = {}) {
   }
   if (['click', 'type', 'select', 'scroll', 'key'].includes(action)) {
     const tab = await getTargetTab(params.tabId);
-    // Pagos y bancos reales: Corvy puede leer la página, pero nunca hace clic ni escribe ahí. Solo se prueba en local.
-    if (action !== 'scroll' && SENSITIVE_HOST_RE.test(tab.url || '') && !isLocalDev(tab.url)) {
+    // Pagos y bancos reales: Corvy puede leer la página, pero nunca hace clic ni escribe ahí, ni con confirmación.
+    // Paneles de desarrollador: sí, con --confirm. Solo se prueba en local.
+    const level = payLevel(tab.url);
+    if (action !== 'scroll' && level === 'pay') {
       throw new Error('Página de pago o banco: Corvy no hace clic ni escribe aquí. Hazlo tú directamente.');
     }
+    params.sensitive = action === 'scroll' ? '' : level;
     const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: domAct, args: [action, params] });
     if (result?.error) throw new Error(result.error);
     const needsRealKey = (action === 'type' && params.pressEnter) || action === 'key';

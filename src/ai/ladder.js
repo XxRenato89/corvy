@@ -47,7 +47,10 @@ const DEFAULT = {
 // Trabajos que necesitan el navegador o el PC: solo familias con browser: true.
 const BROWSER_TASKS = new Set(['media', 'pc', 'research', 'files']);
 const BROWSER_WORDS = /\b(navegador|pesta[nñ]a|p[aá]gina|sitio|entra (a|en)|abre (la|el) (p[aá]gina|pesta[nñ]a|sitio|navegador)|inicia sesi[oó]n|consola de|panel de|dashboard|captura de pantalla|clic|chrome|brave|whatsapp|correo|gmail|drive)\b/i;
-const needsBrowser = (task, text = '') => BROWSER_TASKS.has(task) || BROWSER_WORDS.test(text);
+// Un link pegado ("https://instagram.com/…") casi siempre es "mira esto": necesita el navegador.
+const needsBrowser = (task, text = '') => BROWSER_TASKS.has(task) || BROWSER_WORDS.test(text) || /https?:\/\/\S/i.test(text);
+// Ollama no ejecuta comandos ni lee archivos: solo sirve para conversar o resumir texto que ya viene en el mensaje.
+const TEXT_ONLY_TASKS = new Set(['chat', 'summary']);
 // Trabajos que un modelo gratis resuelve igual de bien: van primero a opencode/OpenRouter si se pide ahorro.
 const CHEAP_TASKS = new Set(['chat', 'summary']);
 
@@ -146,6 +149,7 @@ function choose({ wanted = '', task = 'chat', text = '', quota = null, available
   for (const t of ladder.tiers) {
     if (t.enabled === false || (own && t.id === own.id)) continue;
     if (browser && !t.browser) { skipped.push(`${t.label}: no usa el navegador`); continue; }
+    if (t.kind === 'ollama' && !TEXT_ONLY_TASKS.has(task)) { skipped.push(`${t.label}: no tiene herramientas`); continue; }
     const block = quotaBlock(t, quota, now);
     if (block) { skipped.push(`${t.label}: ${block}`); continue; }
     const model = modelFor(t, task, ctx);
@@ -233,6 +237,8 @@ if (require.main === module) {
   assert.strictEqual(p.tier, 'gemini');
   assert.ok(!needsBrowser('code', 'arregla la función que abre el archivo'));
   assert.ok(needsBrowser('chat', 'abre la página de Google'));
+  assert.ok(needsBrowser('chat', 'https://www.instagram.com/alguien'));
+  assert.notStrictEqual(choose({ ...base, externalModels: [], wanted: '', task: 'code', quota: q(0, 0, 0, 0) }).kind, 'ollama', 'código nunca a Ollama');
   assert.strictEqual(tierOf('ollama:qwen3:8b', ladder).id, 'ollama');
   assert.strictEqual(status({ ...base, quota: q(0, 0, 90, 90) })[0].ready, false);
   console.log('OK ladder.js');
