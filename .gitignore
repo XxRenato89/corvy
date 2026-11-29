@@ -126,3 +126,4 @@ data/publish-blocklist.txt
 # Atajos sin IA y ajustes de interfaz de cada usuario
 data/recipes.json
 data/ui.json
+data/quota-alerts-seen.json

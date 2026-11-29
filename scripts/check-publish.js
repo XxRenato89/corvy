@@ -7,7 +7,8 @@
  *   - la carpeta personal de este PC (C:\Users\<tu usuario>) en cualquier forma de barra
  *   - la IP de Tailscale de este PC
  *   - las palabras de data/publish-blocklist.txt (local, ignorado por git): nombres, clientes, correos…
- * Uso: node scripts/check-publish.js [--all]   (--all revisa todo el repo en vez de lo preparado)
+ * Uso: node scripts/check-publish.js [--all] [--dir <repo>]   (--all revisa todo el repo en vez de lo preparado;
+ *      --dir revisa otro proyecto con las reglas de este PC; ahí no aplican las rutas propias de Corvy)
  *      node scripts/check-publish.js test
  * Si un hallazgo es falso, ajústalo o, como último recurso, git commit --no-verify.
  */
@@ -17,15 +18,15 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const git = (args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+const git = (args, cwd = ROOT) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
 
 const FORBIDDEN_PATHS = [
-  { re: /^data\/(?!config\.example\.json$)/, why: 'datos locales de Corvy (solo se versiona data/config.example.json)' },
+  { re: /^data\/(?!config\.example\.json$)/, why: 'datos locales de Corvy (solo se versiona data/config.example.json)', corvyOnly: true },
   { re: /(^|\/)\.env(\.(?!example$)[^/]*)?$/, why: 'archivo .env con variables locales' },
   { re: /service-account[^/]*\.json$|google-services\.json$/, why: 'credenciales de Google/Firebase' },
   { re: /\.(keystore|jks|pem|p12|pfx)$/, why: 'llave o certificado' },
   { re: /(^|\/)__pycache__\/|\.pyc$/, why: 'archivo compilado de Python' },
-  { re: /^extension\/local-config\.js$/, why: 'token local de la extensión' }
+  { re: /^extension\/local-config\.js$/, why: 'token local de la extensión', corvyOnly: true }
 ];
 
 const SECRET_PATTERNS = [
@@ -79,15 +80,20 @@ function scanText(text, rules) {
   return found;
 }
 
-function check({ all = false } = {}) {
-  const files = (all ? git(['ls-files']) : git(['diff', '--cached', '--name-only', '--diff-filter=ACMR'])).split('\n').map((f) => f.trim()).filter(Boolean);
+/** Rutas prohibidas para un repo: en otros proyectos su data/ o extension/ son legítimos. */
+const forbiddenFor = (dir) => FORBIDDEN_PATHS.filter((p) => !p.corvyOnly || path.resolve(dir) === path.resolve(ROOT));
+
+function check({ all = false, dir = ROOT } = {}) {
+  const forbidden = forbiddenFor(dir);
+  // --all incluye los archivos nuevos no ignorados: un .env sin .gitignore se subiría con el próximo "git add .".
+  const files = (all ? git(['ls-files', '--cached', '--others', '--exclude-standard'], dir) : git(['diff', '--cached', '--name-only', '--diff-filter=ACMR'], dir)).split('\n').map((f) => f.trim()).filter(Boolean);
   const rules = [...SECRET_PATTERNS, ...localRules()];
   const problems = [];
   for (const file of files) {
-    const bad = FORBIDDEN_PATHS.find((p) => p.re.test(file));
+    const bad = forbidden.find((p) => p.re.test(file));
     if (bad) { problems.push(`${file}: no se publica (${bad.why})`); continue; }
     let buf;
-    try { buf = all ? fs.readFileSync(path.join(ROOT, file)) : execFileSync('git', ['show', `:${file}`], { cwd: ROOT, maxBuffer: 64 * 1024 * 1024, windowsHide: true }); } catch { continue; }
+    try { buf = all ? fs.readFileSync(path.join(dir, file)) : execFileSync('git', ['show', `:${file}`], { cwd: dir, maxBuffer: 64 * 1024 * 1024, windowsHide: true }); } catch { continue; }
     if (buf.includes(0)) continue; // binario
     for (const f of scanText(buf.toString('utf8'), rules)) problems.push(`${file}:${f.line}: ${f.why}`);
   }
@@ -108,9 +114,15 @@ if (require.main === module) {
     const forbidden = (f) => FORBIDDEN_PATHS.some((p) => p.re.test(f));
     assert.ok(forbidden('data/memory.md') && forbidden('mobile/.env') && forbidden('src/x/__pycache__/a.pyc'));
     assert.ok(!forbidden('data/config.example.json') && !forbidden('.env.example') && !forbidden('src/server/bot.js'));
+    const otherRepo = forbiddenFor(path.join(ROOT, '..', 'OtroProyecto'));
+    assert.ok(!otherRepo.some((p) => p.re.test('data/seed.json')) && otherRepo.some((p) => p.re.test('.env')));
+    assert.strictEqual(forbiddenFor(ROOT).length, FORBIDDEN_PATHS.length);
     console.log('OK check-publish.js');
   } else {
-    const { files, problems } = check({ all: process.argv.includes('--all') });
+    const i = process.argv.indexOf('--dir');
+    const dir = i > 0 ? path.resolve(process.argv[i + 1] || '.') : ROOT;
+    if (!fs.existsSync(path.join(dir, '.git'))) { console.error(`Corvy: ${dir} no es un repo de git.`); process.exit(2); }
+    const { files, problems } = check({ all: process.argv.includes('--all'), dir });
     if (problems.length) {
       console.error(`\nCorvy: no publiques esto todavía. ${problems.length} problema(s) en ${files} archivo(s):\n`);
       for (const p of problems) console.error(`  - ${p}`);

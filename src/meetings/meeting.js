@@ -423,7 +423,7 @@ function createMeetingManager({
     return processMediaFile(candidates[0].path, { onStep });
   }
 
-  function startVideosWatcher({ dirs } = {}) {
+  function startVideosWatcher({ dirs, isBusy } = {}) {
     const targetDirs = (dirs || [path.join(os.homedir(), 'Videos'), path.join(os.homedir(), 'Videos', 'Captures')])
       .filter((d, i, a) => d && a.indexOf(d) === i && fs.existsSync(d));
     const watchers = [];
@@ -450,6 +450,12 @@ function createMeetingManager({
       if (st.size < 120 * 1024 || prevSize !== st.size || isFileLocked(filePath)) {
         const t = setTimeout(() => checkCandidate(filePath), 4000);
         timers.set(filePath, t);
+        return;
+      }
+
+      // Jugando: el clip espera (ffmpeg + transcripción traban la partida); se reintenta cada minuto.
+      if (isBusy?.()) {
+        timers.set(filePath, setTimeout(() => checkCandidate(filePath), 60000));
         return;
       }
 

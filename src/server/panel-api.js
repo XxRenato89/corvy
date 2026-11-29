@@ -1642,6 +1642,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         return localReply('Respaldando tus proyectos en segundo plano; te aviso al terminar.', 'Respaldo', 'pc', 'backup:run');
       }
       const ghIntent = plain ? github.matchIntent(text) : null;
+      if (ghIntent?.type === 'publish') return localReply(github.publishCheck(ghIntent.name), 'GitHub', 'code', 'github:publish');
       if (ghIntent) return localReply(github.format(await github.report()), 'GitHub', 'code', 'github:report');
 
       // Forja Studio ("abre forja", "cierra forja").
