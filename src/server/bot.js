@@ -841,7 +841,8 @@ setInterval(async () => {
   const off = new Set(ladder.load().tiers.filter((t) => t.enabled === false && t.quotaGroup).map((t) => t.quotaGroup));
   const alerts = agy.lowQuotaAlerts(q && { ...q, groups: (q.groups || []).filter((g) => !off.has(g.name)) }, pct, quotaSeen);
   try { fs.writeFileSync(QUOTA_SEEN_FILE, JSON.stringify([...quotaSeen])); } catch {}
-  for (const a of alerts) notify.add('alert', a.title, a.body);
+  // Al buzón del panel, no al celular: la escalera ya cambia de modelo sola, no hay nada que hacer.
+  for (const a of alerts) notify.add('system', a.title, a.body);
 }, 15 * 60 * 1000);
 // Modo de carga: con un juego en primer plano o CPU alta sostenida, Corvy cede el procesador.
 const perfMon = perf.createPerfMonitor();
@@ -880,8 +881,9 @@ const dlWatcher = downloadsWatcher.startDownloadsWatcher({
     notify.add('file', `Descarga pesada (${sizeMb} MB)`, name);
   }
 });
-// Al celular solo llega lo que pide atención; el resto (descargas pesadas, ideas, archivos) queda en el buzón del panel.
+// Al celular solo llega lo que pide atención; el resto (descargas pesadas, ideas, archivos, cuota) queda en el buzón del panel.
 const PHONE_KINDS = new Set(['alert', 'reminder', 'inacap', 'morning']);
+const AVISOS_CHAT = 'c-avisos';
 // Sección del panel que abre cada aviso al tocarlo en el celular.
 const tabForNotice = (n) => (n.kind === 'alert' ? (/cuota/i.test(n.title || '') ? 'cuota' : 'control')
   : n.kind === 'reminder' || n.kind === 'inacap' ? 'agenda' : 'inicio');
@@ -892,10 +894,17 @@ notify.onAdd((n) => {
     return;
   }
   if (PHONE_KINDS.has(n.kind)) {
+    // Va como aviso de chat ("Avisos"): la app ya muestra sus botones y "Responder", y lo que contestes
+    // llega a ese chat, donde la IA ve el aviso. Los botones los resuelve panel-api sin IA (notice.actions).
+    try {
+      brain.namedChat(AVISOS_CHAT, 'Avisos');
+      brain.appendChatTurn(AVISOS_CHAT, { q: '', a: [n.title, n.body].filter(Boolean).join('\n'), engine: 'Aviso', task: 'chat', actions: [`aviso:${n.kind}`] });
+    } catch {}
     fcm.sendPushToAll({
       title: n.title || 'corvyOS',
       body: n.body || '',
-      data: { kind: String(n.kind || 'system'), tab: tabForNotice(n) }
+      data: { action: 'chat_done', chatId: AVISOS_CHAT, options: JSON.stringify(Object.keys(n.actions || {}).slice(0, 2)), kind: String(n.kind || 'system'), tab: tabForNotice(n) },
+      dataOnly: true
     }).catch(() => {});
   }
   const url = String(config.ntfyUrl || '').trim();
@@ -1041,7 +1050,7 @@ async function schedulerTick() {
   try { activity.tick(gamingTracker.snapshot(), now); } catch (e) { console.error('Actividad:', e.message); }
 
   // Recordatorios que vencieron (pasan aunque estés jugando: los avisos 'reminder' no se retienen).
-  for (const t of tasks.takeDue(now)) notify.add('reminder', 'Recordatorio', t.text);
+  for (const t of tasks.takeDue(now)) notify.add('reminder', 'Recordatorio', t.text, { actions: { 'Listo': { type: 'task.done', id: t.id }, 'En 1 hora': { type: 'task.snooze', id: t.id, min: 60 } } });
 
   // Batería del audífono cada 5 min (lectura USB de solo lectura, ~2 s).
   if (now.getMinutes() % 5 === 0) {
@@ -1071,7 +1080,10 @@ async function schedulerTick() {
   // Sábado 18:00: revisión de GitHub y proyectos sin subir (solo lee).
   if (now.getDay() === 6 && now.getHours() >= 18 && state[GITHUB_KEY] !== today) {
     brain.markDone(GITHUB_KEY, now);
-    github.report().then((r) => notify.add('idea', 'Revisión semanal de GitHub', github.format(r))).catch((e) => console.error('GitHub:', e.message));
+    github.report({ deps: true }).then((r) => notify.add('idea', 'Revisión semanal de GitHub', github.format(r))).catch((e) => console.error('GitHub:', e.message));
+    // Lo que la guardia bloqueó seguido: si estorba, el usuario decide si se permite (src/ai/guard.js).
+    const blocks = require('../ai/guard').weeklyBlocks();
+    if (blocks.length) notify.add('idea', 'Bloqueos de seguridad de la semana', [...blocks.map((b) => `• ${b.why}: ${b.n} veces (último: ${b.last.slice(0, 80)})`), 'Si alguno te estorba, dime cuál y vemos si se permite.'].join('\n'));
   }
 
   // Viernes 19:00: informe semanal de práctica en Word, si hubo registros en la bitácora.

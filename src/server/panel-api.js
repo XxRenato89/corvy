@@ -20,7 +20,12 @@ function lanAddress() {
   }
   return null;
 }
-const pushChatDone = (chatId, chatTitle, reply) => fcm.sendPushToAll({ ...buildChatPush({ chatId, chatTitle, reply }), dataOnly: true }).catch(() => {});
+// Aviso al celular de un mensaje terminado: no si lo pediste desde el PC, sigues ahí (≤ 2 min sin tocar nada)
+// y la respuesta llegó rápido (< 2 min), porque ya la estás viendo en el panel.
+async function pushChatDone(chatId, chatTitle, reply, { fromPc = false, ms = 0 } = {}) {
+  if (fromPc && ms < 120000 && (await power.idleSeconds().catch(() => 9999)) < 120) return;
+  fcm.sendPushToAll({ ...buildChatPush({ chatId, chatTitle, reply }), dataOnly: true }).catch(() => {});
+}
 const downloadsWatcher = require('../pc/downloads-watcher');
 const meeting = require('../meetings/meeting');
 const { matchWebIntent } = require('../browser/web-intents');
@@ -37,6 +42,7 @@ const audioIndex = require('../meetings/audio-index');
 const practica = require('../academic/practica');
 const backup = require('../projects/backup');
 const github = require('../projects/github');
+const undo = require('../ai/undo');
 const agenda = require('../agenda/agenda');
 const calendar = require('../agenda/calendar');
 const gui = require('../pc/gui');
@@ -1502,7 +1508,8 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       const p = devices.setPhone(body);
       if (!p) return sendJson(res, 400, { ok: false, message: 'Nivel inválido.' });
       const low = devices.checkLow('phone', 'Celular');
-      if (low) notify.add('alert', low.title, low.body);
+      // Al panel del PC, no al celular: el propio teléfono ya avisa su batería baja.
+      if (low) notify.add('system', low.title, low.body);
       return sendJson(res, 200, { ok: true });
     }
 
@@ -1608,6 +1615,26 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       // Enseñanzas ("recuerda que…", "cuando diga X haz Y", "qué sabes de mí"): memoria y atajos sin IA.
       const teach = plain ? brain.matchTeach(text) : null;
       if (teach) return localReply(brain.applyTeach(teach), 'Memoria', 'chat', `brain:${teach.type}`);
+
+      // Botón de un aviso del celular ("Listo", "En 1 hora"): se resuelve sin IA con las acciones del aviso más reciente que lo tenga.
+      const noticeAction = plain && chatId === 'c-avisos'
+        ? notify.list(30).find((n) => n.actions?.[text] && Date.now() - Date.parse(n.t) < 2 * 86400000)?.actions[text]
+        : null;
+      if (noticeAction) {
+        let note = 'Ese aviso ya no tiene esa opción.';
+        // Solo pendientes abiertos: tras "En 1 hora" el original queda cerrado y el nuevo trae su propio aviso.
+        const it = tasks.open().find((x) => x.id === noticeAction.id);
+        if (noticeAction.type === 'task.done') note = it && tasks.complete(it.id) ? `Listo, marqué "${it.text}" como hecho.` : 'Ese pendiente ya estaba cerrado o lo pospusiste.';
+        if (noticeAction.type === 'task.snooze' && it) {
+          tasks.complete(it.id);
+          const again = tasks.add(it.text, Date.now() + (noticeAction.min || 60) * 60000);
+          note = `Te lo vuelvo a recordar ${tasks.fmtDue(again.due)}: ${it.text}.`;
+        }
+        return localReply(note, 'Avisos', 'chat', `aviso:${noticeAction.type}`);
+      }
+
+      // «Deshaz lo último»: devuelve los archivos que editó el último pedido (copias de src/ai/undo.js).
+      if (plain && undo.matchIntent(text)) return localReply(undo.undoLast(), 'Deshacer', 'files', 'undo:last');
 
       // Pendientes y recordatorios ("recuérdame en 20 min…", "anota pendiente…", "mis pendientes", "listo 2").
       const taskIntent = plain ? tasks.matchIntent(text) : null;
@@ -1742,7 +1769,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
               job.ms = Date.now() - (job.startedAt || job.createdAt);
               job.step = '';
               job.status = 'done';
-              if (!job.stopped) pushChatDone(chatId, updated.title, clean);
+              if (!job.stopped) pushChatDone(chatId, updated.title, clean, { fromPc: isLocalDesktop(req), ms: job.ms });
             }
           });
           return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: chat.title, engine: 'Modo Reunión', task: 'media' });
@@ -1884,7 +1911,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
           job.message = clean;
           job.ms = Date.now() - (job.startedAt || job.createdAt);
           job.status = 'done';
-          if (!job.stopped) pushChatDone(chatId, updated.title, clean);
+          if (!job.stopped) pushChatDone(chatId, updated.title, clean, { fromPc: isLocalDesktop(req), ms: job.ms });
         }
       });
       return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: chat.title, engine, task: route.task, reason: route.reason });

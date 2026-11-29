@@ -27,3 +27,4 @@ Usar FreeConsole() + AttachConsole($newPid) + CreateFile('CONOUT$', 0x80000000, 
 ## 4. Script listo para usar
 Antes de ejecutarlo, verificar que no haya un juego en pantalla completa (porque SwitchToThisWindow cambia el foco). Luego ejecutar:
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:CORVY_DIR\workspace\.agents\skills\claude-rc\scripts\claude-rc.ps1" -ProjectDir "<ruta>" -Prompt "<instruccion>"
+Si el script responde "Hay un juego o una app en pantalla completa", pregúntale al usuario con [PREGUNTA] si la abres igual; si dice que sí, repite con -Force. Windows también marca así un video en pantalla completa o el modo presentación, no solo juegos.

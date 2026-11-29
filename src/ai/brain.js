@@ -121,6 +121,13 @@ function ensureChat(id) {
   return getChat(id) || createChat('Nuevo chat');
 }
 
+/** Chat con id fijo (p. ej. "c-avisos"): lo crea con ese id y título si no existe. */
+function namedChat(id, title) {
+  if (getChat(id)) return getChat(id);
+  const now = new Date().toISOString();
+  return saveChat({ id, title, createdAt: now, updatedAt: now, turns: [] });
+}
+
 function listChats() {
   fs.mkdirSync(CHATS_DIR, { recursive: true });
   return fs.readdirSync(CHATS_DIR)
@@ -585,7 +592,7 @@ module.exports = {
   init, scrubPersonal, backupMemory, logTurn, logEvent, recentTurns, historyCount, context, chatContext, deltaChatContext,
   similarRequest, findRetry, matchTeach, applyTeach, expandShortcut, findShortcut, sameIntent, loadShortcuts, addShortcut, deleteShortcut, ideas, acceptIdea, dismissIdea, forNow,
   getRecentFiles, recordRecentFile,
-  listChats, getChat, createChat, ensureChat, renameChat, deleteChat, clearChat, appendChatTurn, rateTurn,
+  listChats, getChat, createChat, ensureChat, namedChat, renameChat, deleteChat, clearChat, appendChatTurn, rateTurn,
   dueRoutines, routineKey, loadRoutines, loadState, setState, markDone, dayKey
 };
 

@@ -57,6 +57,10 @@ function waPreviewTag(preview) {
   return tags.length ? ` [${tags.join(', ')}]` : '';
 }
 
+// Pantallas de inicio de sesión, 2FA o verificación (por la URL): ahí Corvy no puede seguir solo.
+const LOGIN_URL_RE = /\/(login|signin|sign-in|sign_in|auth|oauth|sso|2fa|mfa|two-factor|challenge|checkpoint|verify|verification)\b|accounts\.google\.com\/(v3\/)?signin|[?&](next|redirect_to|return_to|continue)=/i;
+const isLoginUrl = (url) => LOGIN_URL_RE.test(String(url || ''));
+
 async function main() {
   const args = process.argv.slice(2);
   const cmd = (args[0] || 'status').toLowerCase();
@@ -69,6 +73,11 @@ async function main() {
     assert.strictEqual(waPreviewTag('ejemplo.cl'), ' [link]');
     assert.strictEqual(waPreviewTag('nos vemos a las 10:30 mañana'), '');
     assert.ok(WA_RETRY.test('Cannot access contents of the page. Extension manifest must request permission'));
+    assert.ok(isLoginUrl('https://discord.com/login?redirect_to=%2Fchannels'));
+    assert.ok(isLoginUrl('https://www.instagram.com/accounts/login/'));
+    assert.ok(isLoginUrl('https://accounts.google.com/v3/signin/identifier'));
+    assert.ok(!isLoginUrl('https://discord.com/channels/@me/123'));
+    assert.ok(!isLoginUrl('https://www.mercadopago.cl/developers/panel/app'));
     console.log('OK browser-ctl.js');
     return;
   }
@@ -84,6 +93,30 @@ async function main() {
     const r = await call('/api/ext/exec', 'POST', { action: 'open', params: { url, active: true, waitLoad: true } });
     const d = r.data || {};
     console.log(`NAVEGADOR_ABIERTO [${d.id || ''}] ${d.title || ''} — ${d.url || url}`);
+    return;
+  }
+
+  // wait-login [tabId] [--max 8]: avisa al celular que inicies sesión y espera a que la pestaña salga del login.
+  if (cmd === 'wait-login') {
+    const tabArg = parseTabArg(args[1]);
+    const maxMin = Math.min(Number(args[args.indexOf('--max') + 1]) || 8, 9); // las tareas cortas se cortan a los 10 min
+    const tabNow = async () => {
+      const list = (await call('/api/ext/exec', 'POST', { action: 'tabs', params: {} })).data || [];
+      return list.find((t) => (tabArg ? t.id === tabArg : t.active)) || null;
+    };
+    let tab = await tabNow();
+    if (!tab) throw new Error('No encontré esa pestaña. Usa tabs para ver los id.');
+    if (!isLoginUrl(tab.url)) { console.log(`SESION_LISTA [${tab.id}] ${tab.url}`); return; }
+    const host = (() => { try { return new URL(tab.url).hostname.replace(/^www\./, ''); } catch { return 'el sitio'; } })();
+    await call('/api/actions', 'POST', { action: 'notify.push', params: { kind: 'alert', title: `Corvy te espera en ${host}`, body: 'Inicia sesión (o aprueba el código) en Brave del PC y sigo solo.' } }).catch(() => {});
+    console.log(`ESPERANDO_LOGIN [${tab.id}] ${host}: avisé al celular; espero hasta ${maxMin} min.`);
+    const end = Date.now() + maxMin * 60000;
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 4000));
+      tab = await tabNow().catch(() => tab);
+      if (tab && !isLoginUrl(tab.url)) { console.log(`SESION_LISTA [${tab.id}] ${tab.url}`); return; }
+    }
+    console.log(`SIN_SESION tras ${maxMin} min: dile al usuario que inicie sesión en ${host} y lo retomas cuando avise.`);
     return;
   }
 

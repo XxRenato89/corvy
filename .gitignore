@@ -127,3 +127,5 @@ data/publish-blocklist.txt
 data/recipes.json
 data/ui.json
 data/quota-alerts-seen.json
+data/guard-blocks.jsonl
+data/undo/

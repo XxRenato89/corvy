@@ -41,6 +41,8 @@ description: Controlar el navegador del usuario (pestañas, leer WhatsApp Web / 
   - Contenidos de ramos INACAP (`https://aai.inacap.cl/my/`): si el usuario pide apuntes, guías, contenidos o tareas de un ramo, usa `tabs` -> `snapshot` / `click` / `download` en la pestaña de `aai.inacap.cl`.
 - Confirmación obligatoria:
   - Si vas a **enviar** un mensaje/correo, **publicar**, **cambiar contraseña/2FA**, **borrar cuenta/datos** o tocar un sitio de **pagos/banca**, resume exactamente qué vas a hacer y pide confirmación primero, salvo que el usuario lo haya ordenado de forma explícita en este mismo mensaje (en sitios bancarios/pago marcados como sensibles usa `--confirm` solo tras aprobación).
+  - Pagos y bancos: en pagos reales, checkout y bancos nunca puedes hacer clic ni escribir, ni con `--confirm`; el usuario lo hace. En paneles de desarrollador (Mercado Pago /developers, dashboard.stripe.com, developer.paypal.com) sí: pregunta con [PREGUNTA] qué vas a cambiar y, si dice que sí, usa `click … --confirm`.
+  - Login, 2FA o verificación que no puedes pasar (Discord, Instagram, Google, Mercado Pago): no te rindas ni le pidas al usuario que lo haga y vuelva a escribir. Corre `node "<browser-ctl>" wait-login [tabId]`: le avisa al celular y espera hasta 8 min. Con `SESION_LISTA` sigues la tarea; con `SIN_SESION` dile en una línea qué falta.
 
 ## WhatsApp: enviar bien (2026-11-26) — Sesión con Claude 2026-11-26
 - Enviar en WhatsApp es UNA sola vez: escribe con type (sin --enter), verifica con snapshot que el borrador aparece 1 vez, luego clic en Enviar. Si al leer el chat no aparece, espera 3 s y vuelve a leer; nunca reescribas ni reenvíes.

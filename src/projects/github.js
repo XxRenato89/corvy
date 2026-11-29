@@ -58,9 +58,15 @@ function parseStatus(out) {
   return { dirty: lines.length - 1, ahead: Number((head.match(/ahead (\d+)/) || [])[1] || 0), remote: head.includes('...') };
 }
 
-async function report({ now = Date.now() } = {}) {
+/** Vulnerabilidades graves de `npm audit --json`: { high, critical } o null si no se pudo leer. */
+function auditCounts(out) {
+  try { const v = JSON.parse(out).metadata.vulnerabilities; return { high: v.high || 0, critical: v.critical || 0 }; } catch { return null; }
+}
+
+async function report({ now = Date.now(), deps = false } = {}) {
   const local = [];
   const noGit = [];
+  const vulns = [];
   for (const dir of projectDirs()) {
     const repo = findRepo(dir);
     const name = path.relative(PROYECTOS, repo || dir);
@@ -70,6 +76,11 @@ async function report({ now = Date.now() } = {}) {
     }
     const st = parseStatus((await run('git', ['status', '--porcelain', '-b'], repo)).out);
     if (st.dirty || st.ahead || !st.remote) local.push({ name, ...st });
+    // npm audit sale con error cuando encuentra algo: igual se lee su salida. Solo dependencias de producción.
+    if (deps && fs.existsSync(path.join(repo, 'package-lock.json'))) {
+      const a = auditCounts((await run('cmd.exe', ['/d', '/c', 'npm', 'audit', '--json', '--omit=dev'], repo)).out);
+      if (a && a.high + a.critical) vulns.push({ name, ...a });
+    }
   }
   let remote = [];
   const list = await run('gh', ['repo', 'list', '--limit', '60', '--json', 'name,nameWithOwner,isArchived,pushedAt']);
@@ -80,7 +91,7 @@ async function report({ now = Date.now() } = {}) {
       if (!has.ok) remote.push(r.name);
     }
   } else remote = null;
-  return { local, noGit, noReadme: remote };
+  return { local, noGit, noReadme: remote, vulns };
 }
 
 function format(r) {
@@ -92,6 +103,7 @@ function format(r) {
   const noRemote = r.local.filter((x) => !x.remote);
   if (noRemote.length) lines.push(`• Repos locales sin GitHub: ${noRemote.slice(0, 8).map((x) => x.name).join(', ')}`);
   if (r.noGit.length) lines.push(`• Proyectos activos sin git (solo los cubre el respaldo): ${r.noGit.slice(0, 8).join(', ')}${r.noGit.length > 8 ? '…' : ''}`);
+  if (r.vulns?.length) lines.push(`• Dependencias con fallas de seguridad graves (npm audit fix las arregla casi siempre):\n${r.vulns.slice(0, 8).map((x) => `   ${x.name}: ${[x.critical && `${x.critical} crítica(s)`, x.high && `${x.high} alta(s)`].filter(Boolean).join(', ')}`).join('\n')}`);
   if (lines.length === 1 && !pend.length) lines.push('• Todo al día en local.');
   lines.push('Si quieres que lo ordene, escribe "ordena mi github" (te pido confirmación antes de cada push).');
   return lines.join('\n');
@@ -138,6 +150,9 @@ if (require.main === module) {
     assert.deepStrictEqual(parseStatus('## main...origin/main [ahead 2]\n M a.js\n?? b.js\n'), { dirty: 2, ahead: 2, remote: true });
     assert.deepStrictEqual(parseStatus('## main\n'), { dirty: 0, ahead: 0, remote: false });
     assert.deepStrictEqual(matchIntent('Revisa mi GitHub'), { type: 'report' });
+    assert.deepStrictEqual(auditCounts('{"metadata":{"vulnerabilities":{"low":3,"high":1,"critical":0}}}'), { high: 1, critical: 0 });
+    assert.strictEqual(auditCounts('npm ERR! sin red'), null);
+    assert.ok(format({ local: [], noGit: [], noReadme: [], vulns: [{ name: 'App', high: 2, critical: 1 }] }).includes('1 crítica(s), 2 alta(s)'));
     assert.deepStrictEqual(matchIntent('¿Puedo subir Prospectos?'), { type: 'publish', name: 'prospectos' });
     assert.deepStrictEqual(matchIntent('puedo publicar el proyecto tienda de autos'), { type: 'publish', name: 'tienda de autos' });
     assert.strictEqual(matchIntent('puedo subir'), null);
