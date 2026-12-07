@@ -159,10 +159,17 @@
       >
         <img v-if="m.role === 'bot'" :src="LOGO" alt="" class="size-8 shrink-0 rounded-full object-cover ring-1 ring-border mt-0.5" :class="m.streaming && 'ring-2 ring-primary/60'">
         <div class="min-w-0" :class="m.role === 'bot' ? 'flex-1' : 'flex flex-col items-end'">
-        <!-- Cabecera de Corvy: nombre, modelo y tipo de trabajo -->
+        <!-- Cabecera de Corvy: nombre del agente activo en tiempo real, modelo y tipo de trabajo -->
         <div v-if="m.role === 'bot'" class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1.5 text-xs">
-          <span class="font-semibold text-foreground">Corvy</span>
-          <span v-if="metaModel(m)" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-2xs font-medium">
+          <span class="font-semibold text-foreground">{{ m.streaming && m.activeAgent?.title ? m.activeAgent.title : 'Corvy' }}</span>
+          <span
+            v-if="m.streaming && m.activeAgent?.slug && m.activeAgent.slug !== 'corvy'"
+            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-soft text-primary text-2xs font-semibold"
+          >
+            <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" aria-hidden="true"></span>
+            Agente activo
+          </span>
+          <span v-if="metaModel(m)" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary text-2xs font-medium">
             <Sparkles class="size-3" aria-hidden="true" />{{ metaModel(m) }}
           </span>
           <span v-if="metaTask(m)" class="text-2xs text-muted-foreground">{{ metaTask(m) }}</span>
@@ -184,13 +191,15 @@
           </template>
         </div>
         <ChatMarkdown v-if="m.role === 'bot' && m.displayText" :text="m.displayText" :streaming="m.streaming" />
+        <MissionCard v-if="m.role === 'bot' && (m.mission || m.missionId)" :mission="m.mission" :mission-id="m.missionId" />
 
-        <!-- Estado mientras trabaja: una sola línea para que los comandos largos no estiren el mensaje -->
-        <div v-if="m.step" class="mt-2 inline-flex w-fit max-w-full items-center gap-2.5 pl-2.5 pr-1.5 py-1.5 rounded-full bg-surface border border-border text-xs" :title="m.step" role="status">
+        <!-- Estado mientras trabaja: muestra qué agente está activo y su acción actual en tiempo real -->
+        <div v-if="m.step" class="mt-2 inline-flex w-fit max-w-full items-center gap-2.5 pl-2.5 pr-2 py-1.5 rounded-lg bg-surface border border-border text-xs" :title="m.step" role="status">
           <span class="relative flex size-3 shrink-0 items-center justify-center" aria-hidden="true">
             <span v-if="m.jobStatus === 'running'" class="absolute inset-0 rounded-full bg-primary/40 motion-safe:animate-ping"></span>
             <span class="relative size-2 rounded-full" :class="m.jobStatus === 'running' ? 'bg-primary' : 'bg-muted-foreground'"></span>
           </span>
+          <span v-if="m.activeAgent?.title" class="shrink-0 px-1.5 py-0.5 rounded bg-soft text-primary text-2xs font-semibold font-mono">{{ m.activeAgent.title }}</span>
           <span class="min-w-0 truncate font-medium" :class="m.jobStatus === 'running' && 'shimmer-text'">{{ stepParts(m.step)[0] }}</span>
           <span v-if="stepParts(m.step)[1]" class="shrink-0 tabular-nums text-muted-foreground">{{ stepParts(m.step)[1] }}</span>
           <button
@@ -273,47 +282,89 @@
           <a v-for="u in m.links" :key="u" :href="u" target="_blank" class="text-primary underline text-xs break-all">{{ u }}</a>
         </div>
 
-        <!-- Grill-me: preguntas con opciones -->
+        <!-- Grill-me: preguntas con opciones (lista limpia de filas seleccionables, sin píldoras) -->
         <div
           v-if="m.questions?.length && !m.streaming"
-          class="mt-3 flex flex-col gap-4 p-4 rounded-2xl border border-primary/30 bg-surface whitespace-normal"
+          class="mt-3 flex flex-col gap-4 p-4 rounded-xl border border-border bg-surface whitespace-normal"
         >
-          <span class="eyebrow">{{ qLocked(m, idx) ? 'Respondido' : 'Corvy necesita saber' }}</span>
-          <div v-for="(qq, qi) in m.questions" :key="qi" class="flex flex-col gap-2.5">
-            <div class="text-[15px] font-semibold leading-snug">{{ qq.q }}<span v-if="qq.multi" class="ml-1.5 text-2xs font-normal text-muted-foreground">puedes elegir varias</span></div>
-            <div class="flex flex-wrap gap-2">
+          <div class="flex items-center justify-between gap-2 pb-2 border-b border-border/70">
+            <span class="eyebrow">{{ qLocked(m, idx) ? 'Respondido' : 'Elige una opción' }}</span>
+            <span v-if="m.questions.length > 1" class="text-2xs font-mono tabular-nums text-muted-foreground">{{ m.questions.length }} preguntas</span>
+          </div>
+          <div v-for="(qq, qi) in m.questions" :key="qi" class="flex flex-col gap-2">
+            <div class="flex items-baseline justify-between gap-2">
+              <div class="text-[14px] font-semibold leading-snug text-foreground">{{ qq.q }}</div>
+              <span v-if="qq.multi" class="shrink-0 text-2xs text-muted-foreground">Varias opciones</span>
+            </div>
+            <div class="flex flex-col gap-1.5">
               <button
-                v-for="o in qq.options"
+                v-for="(o, oi) in qq.options"
                 :key="o.label"
                 type="button"
-                class="inline-flex items-center gap-1.5 min-h-9 px-3.5 rounded-full text-sm border cursor-pointer transition-colors disabled:cursor-default"
-                :class="m.answers[qi].picked.includes(o.label)
-                  ? 'bg-primary text-primary-foreground border-primary font-semibold'
-                  : 'bg-surface-2 border-border text-foreground hover:border-primary/50'"
+                class="group/opt flex items-center gap-3 w-full min-h-10 px-3 py-2 rounded-lg text-left text-sm border cursor-pointer transition-colors disabled:cursor-default"
+                :class="[
+                  m.answers[qi].picked.includes(o.label)
+                    ? 'bg-soft border-primary text-foreground font-medium'
+                    : 'bg-surface-2/60 border-border text-foreground hover:bg-surface-2 hover:border-border-strong',
+                  o.recommended && !m.answers[qi].picked.includes(o.label) ? 'border-l-2 border-l-primary' : ''
+                ]"
                 :disabled="qLocked(m, idx)"
                 @click="pickOption(m, idx, qi, o.label)"
               >
-                <Check v-if="m.answers[qi].picked.includes(o.label)" class="size-3.5" aria-hidden="true" />{{ o.label }}
+                <span
+                  class="shrink-0 w-4 h-4 grid place-items-center border transition-colors"
+                  :class="[
+                    qq.multi ? 'rounded' : 'rounded-full',
+                    m.answers[qi].picked.includes(o.label)
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border-strong bg-transparent'
+                  ]"
+                  aria-hidden="true"
+                >
+                  <Check v-if="qq.multi && m.answers[qi].picked.includes(o.label)" class="size-3" />
+                  <span v-else-if="!qq.multi && m.answers[qi].picked.includes(o.label)" class="w-1.5 h-1.5 rounded-full bg-primary-foreground"></span>
+                </span>
+                <span class="flex-1 min-w-0 leading-snug">{{ o.label }}</span>
+                <span v-if="o.recommended" class="shrink-0 text-2xs font-medium text-primary">Recomendado</span>
+                <span class="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/70">{{ oi + 1 }}</span>
               </button>
+              <label
+                v-if="!qLocked(m, idx)"
+                class="flex items-center gap-3 w-full min-h-10 px-3 rounded-lg border transition-colors"
+                :class="m.answers[qi].other ? 'border-primary bg-field' : 'border-dashed border-border bg-field/60 focus-within:border-primary'"
+              >
+                <span class="shrink-0 w-4 h-4 grid place-items-center text-muted-foreground font-mono text-xs" aria-hidden="true">✎</span>
+                <input
+                  v-model="m.answers[qi].other"
+                  type="text"
+                  class="flex-1 min-w-0 bg-transparent border-0 outline-none text-foreground text-sm placeholder:text-muted-foreground"
+                  :placeholder="qq.multi ? 'Agregar otra respuesta (opcional)…' : 'Escribir otra respuesta…'"
+                  @input="!qq.multi && m.answers[qi].other && (m.answers[qi].picked = [])"
+                  @keydown.enter.prevent="answerQuestions(m, idx)"
+                >
+              </label>
             </div>
-            <input
-              v-if="!qLocked(m, idx)"
-              v-model="m.answers[qi].other"
-              type="text"
-              class="min-h-10 px-3.5 rounded-xl border border-border bg-field text-foreground text-sm"
-              :placeholder="qq.multi ? 'Otra cosa (opcional)…' : 'Otra respuesta…'"
-              @input="!qq.multi && m.answers[qi].other && (m.answers[qi].picked = [])"
-              @keydown.enter.prevent="answerQuestions(m, idx)"
-            >
           </div>
-          <div v-if="!qLocked(m, idx)" class="flex justify-end">
+          <div v-if="!qLocked(m, idx)" class="flex items-center justify-end gap-2 pt-2 border-t border-border/70">
             <button
               type="button"
               :disabled="!canAnswer(m)"
-              class="inline-flex items-center gap-1.5 min-h-10 px-5 rounded-full border-0 bg-primary text-primary-foreground text-sm font-semibold cursor-pointer disabled:opacity-50"
+              class="inline-flex items-center gap-1.5 min-h-9 px-4 rounded-lg border-0 bg-primary text-primary-foreground text-sm font-semibold cursor-pointer hover:brightness-110 disabled:opacity-40"
               @click="answerQuestions(m, idx)"
-            >Responder <ArrowUp class="size-3.5" aria-hidden="true" /></button>
+            >Enviar respuesta <ArrowUp class="size-3.5" aria-hidden="true" /></button>
           </div>
+        </div>
+
+        <!-- Botón rápido Continuar si el último mensaje del bot se cortó por tiempo o límite -->
+        <div
+          v-if="m.role === 'bot' && !m.streaming && idx === displayedMessages.length - 1 && /tiempo agotado|no pude completar|se detuvo|l[ií]mite/i.test(m.displayText || '')"
+          class="mt-2 flex"
+        >
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 min-h-8 px-3 rounded-lg border border-primary/50 bg-soft text-primary text-xs font-semibold cursor-pointer hover:bg-primary hover:text-primary-foreground transition-colors"
+            @click="sendQuick('Continua')"
+          >Continuar donde quedó →</button>
         </div>
 
         <details v-if="m.actions?.length" class="group/acc mt-2.5 w-fit max-w-full rounded-xl border border-border bg-surface/60 text-xs">
@@ -348,6 +399,16 @@
               @click="copyText(m.role === 'bot' ? m.raw : m.displayText)"
             >
               <Copy class="size-3.5" aria-hidden="true" />
+            </button>
+            <button
+              v-if="m.role === 'bot' && m.raw"
+              type="button"
+              :class="[ICON_BTN, playingMsgId === m.id && '!text-primary']"
+              aria-label="Escuchar respuesta"
+              title="Escuchar respuesta"
+              @click="speakBotMessage(m)"
+            >
+              <Volume2 class="size-3.5" aria-hidden="true" />
             </button>
             <template v-if="m.role === 'bot' && m.seq">
               <button
@@ -591,6 +652,7 @@ import { api, copyToClipboard, groupFamilies, inApp, nativeSend, showOsNotificat
 import { answersToText, parseOptions, parseQuestions } from '@/questions';
 import { FATAL_SPEECH, fixTerms, joinText, mergeResults, punctuate } from '@/dictation';
 import AudioCard from '@/components/AudioCard.vue';
+import MissionCard from '@/components/MissionCard.vue';
 import ChatMarkdown from '@/components/ChatMarkdown.vue';
 import ConversationList from '@/components/ConversationList.vue';
 import Button from '@/components/ui/Button.vue';
@@ -711,6 +773,8 @@ const displayedMessages = computed(() => {
     bot.streaming = true;
     bot.jobId = j.id;
     bot.jobStatus = j.status;
+    bot.mission = j.mission || null;
+    bot.activeAgent = j.activeAgent || { slug: 'corvy', title: j.engine === 'Planificador' ? 'Planificador' : 'Corvy' };
     if (j.pendingPost) {
       bot.step = 'Enviando a la cola…';
     } else if (j.status === 'queued') {
@@ -957,7 +1021,7 @@ function turnsToMessages(turns = []) {
     const attTxt = t.attachments?.length ? `\n[Adjuntos: ${t.attachments.map(baseName).join(', ')}]` : '';
     const turn = loaded.length;
     if (t.q) loaded.push({ ...makeMsg('user', `${t.q}${attTxt}`, (t.t || '').slice(11, 16), [], t.attachments || []), key: `t-${turn}-u` });
-    if (t.a) loaded.push({ ...makeMsg('bot', t.a, [t.engine || 'Corvy', t.task].filter(Boolean).join(' · '), t.actions || []), key: `t-${turn}-b`, seq: t.seq, rating: t.rating || null, noteOpen: false, note: '' });
+    if (t.a) loaded.push({ ...makeMsg('bot', t.a, [t.engine || 'Corvy', t.task].filter(Boolean).join(' · '), t.actions || []), key: `t-${turn}-b`, seq: t.seq, rating: t.rating || null, missionId: t.missionId || '', noteOpen: false, note: '' });
   }
   return loaded;
 }
@@ -1329,6 +1393,26 @@ async function send() {
 }
 
 async function copyText(txt) { toast(await copyToClipboard(txt) ? 'Respuesta copiada' : 'No pude copiar'); }
+const playingMsgId = ref(null);
+let botAudioEl = null;
+async function speakBotMessage(m) {
+  const txt = String(m?.raw || '').trim();
+  if (!txt) return;
+  if (botAudioEl) { try { botAudioEl.pause(); } catch {} botAudioEl = null; }
+  if (playingMsgId.value === m.id) { playingMsgId.value = null; return; }
+  playingMsgId.value = m.id;
+  try {
+    const r = await api('/api/gemini/tts', 'POST', { text: txt.slice(0, 1500) });
+    if (!r.downloadUrl) throw new Error('Sin audio generado');
+    botAudioEl = new Audio(r.downloadUrl);
+    botAudioEl.onended = () => { if (playingMsgId.value === m.id) playingMsgId.value = null; };
+    botAudioEl.onerror = () => { if (playingMsgId.value === m.id) playingMsgId.value = null; toast('No pude reproducir el audio'); };
+    await botAudioEl.play();
+  } catch (e) {
+    playingMsgId.value = null;
+    toast(`Error de audio: ${e.message}`);
+  }
+}
 async function rate(m, rating, note = '') {
   try {
     const r = await api('/api/chat/thread', 'POST', { action: 'rate', id: activeId.value, seq: m.seq, rating, note: note.trim() });

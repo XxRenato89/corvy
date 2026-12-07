@@ -86,8 +86,14 @@ function parseFrames(buf) {
 function createBrowserBridge() {
   const clients = new Map(); // connId -> conn
   const tabOwner = new Map(); // tabId -> connId
+  const eventListeners = new Set();
   let seq = 1;
   let connSeq = 1;
+
+  function onEvent(fn) {
+    if (typeof fn === 'function') eventListeners.add(fn);
+    return () => eventListeners.delete(fn);
+  }
 
   function dropConn(conn, reason = 'Extensión desconectada') {
     if (clients.get(conn.id) === conn) clients.delete(conn.id);
@@ -170,6 +176,10 @@ function createBrowserBridge() {
                 if (msg.activeTab.id) tabOwner.set(msg.activeTab.id, conn.id);
               }
               try { socket.write(encodeFrame(0x1, JSON.stringify({ type: 'pong', t: Date.now() }))); } catch {}
+            } else if (msg.type === 'event' && msg.event) {
+              for (const fn of eventListeners) {
+                try { fn(msg.event, msg.data || {}, conn); } catch {}
+              }
             } else if (msg.type === 'res' && msg.id && conn.pending.has(msg.id)) {
               const p = conn.pending.get(msg.id);
               conn.pending.delete(msg.id);
@@ -297,7 +307,7 @@ function createBrowserBridge() {
     };
   }
 
-  return { handleUpgrade, exec, status, reapStale, launchBrowser, findBrowserExe, SENSITIVE_HOST_RE };
+  return { handleUpgrade, exec, status, reapStale, launchBrowser, findBrowserExe, onEvent, SENSITIVE_HOST_RE };
 }
 
 module.exports = { createBrowserBridge, encodeFrame, parseFrames, findBrowserExe, SENSITIVE_HOST_RE };

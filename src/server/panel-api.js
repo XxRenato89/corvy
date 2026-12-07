@@ -48,12 +48,19 @@ const calendar = require('../agenda/calendar');
 const gui = require('../pc/gui');
 const learn = require('../ai/learn');
 const opencode = require('../ai/opencode');
+const geminiApi = require('../ai/gemini');
 const ladder = require('../ai/ladder');
 const tailscale = require('../pc/tailscale');
 const setup = require('./setup');
 const profile = require('../ai/profile');
 const pcs = require('./pcs');
+const mini = require('./mini');
+const exportMini = require('../../scripts/export-mini');
 const actions = require('./actions');
+const waAuto = require('../browser/wa-auto');
+const emulators = require('../pc/emulators');
+const prodHealth = require('../tools/prod-health');
+const planner = require('../ai/planner');
 const activity = require('./activity');
 
 // MAC y broadcast de la tarjeta Ethernet: la APK los guarda para encender el PC con Wake-on-LAN cuando está apagado.
@@ -491,7 +498,7 @@ function createPanelHandler(deps) {
     doPowerAction, POWER_ACTIONS, detectRequestedEngine, executeWithEngine, ollamaModels,
     enqueueTask, buildChatPrompt, cleanPlainText, scanAppsAndLinks,
     queue, taskQueue, activeTasks, toolbox, brain, mediaTools, sendJson, readBody,
-    getTunnelUrl, restartBot, browserBridge, getGamingState, getPerfState, meetingManager, events, hardware
+    getTunnelUrl, restartBot, browserBridge, getGamingState, getPerfState, meetingManager, events, hardware, gaming, gameToast
   } = deps;
 
   const AUDIO_DIRS = () => [config.downloadDir, path.join(os.homedir(), 'Downloads')];
@@ -748,6 +755,86 @@ self.addEventListener('notificationclick', (e) => {
       return serveStatic(res, target, mime, req);
     }
 
+    // Descarga temporal de Mini-Corvy por enlace con expiración (sin acceso al panel)
+    if (req.method === 'GET' && pathname === '/api/mini/download') {
+      const invite = mini.verifyInvite(urlObj.searchParams.get('invite'));
+      if (!invite) return sendJson(res, 401, { ok: false, message: 'Enlace de descarga inválido o expirado.' });
+      const format = String(urlObj.searchParams.get('format') || 'zip').toLowerCase();
+      try {
+        if (format === 'exe') {
+          const exeBuf = await exportMini.buildMiniExeBuffer({ tunnelUrl: typeof getTunnelUrl === 'function' ? getTunnelUrl() : null });
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Disposition': 'attachment; filename="Mini-Corvy.exe"',
+            'Content-Length': exeBuf.length,
+            'Cache-Control': 'no-store',
+          });
+          return res.end(exeBuf);
+        }
+        const zipBuf = await exportMini.buildMiniZipBuffer({ tunnelUrl: typeof getTunnelUrl === 'function' ? getTunnelUrl() : null });
+        res.writeHead(200, {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': 'attachment; filename="Mini-Corvy.zip"',
+          'Content-Length': zipBuf.length,
+          'Cache-Control': 'no-store',
+        });
+        return res.end(zipBuf);
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, message: `No pude generar el paquete: ${e.message}` });
+      }
+    }
+
+    // Endpoints unilaterales para el agente Mini-Corvy (solo token de agente, sin acceso al panel)
+    if (pathname.startsWith('/api/mini/agent/')) {
+      const dataDir = path.join(__dirname, '..', '..', 'data');
+      const agentTok = req.headers['x-mini-token'] || req.headers['x-corvy-token'];
+      if (!mini.isValidAgentToken(agentTok, dataDir)) {
+        return sendJson(res, 401, { ok: false, message: 'Token de agente Mini-Corvy inválido.' });
+      }
+      if (req.method === 'POST' && pathname === '/api/mini/agent/heartbeat') {
+        try {
+          const body = JSON.parse(await readBody(req) || '{}');
+          const r = mini.heartbeat(body);
+          return sendJson(res, 200, { ok: true, node: r.node, commands: r.commands });
+        } catch (e) {
+          return sendJson(res, 400, { ok: false, message: e.message });
+        }
+      }
+      if (req.method === 'POST' && pathname === '/api/mini/agent/result') {
+        try {
+          const body = JSON.parse(await readBody(req) || '{}');
+          const entry = mini.reportResult(body.nodeId, body.cmdId, body);
+          return sendJson(res, 200, { ok: true, entry });
+        } catch (e) {
+          return sendJson(res, 400, { ok: false, message: e.message });
+        }
+      }
+      if (req.method === 'POST' && pathname === '/api/mini/agent/screenshot') {
+        try {
+          const nodeId = urlObj.searchParams.get('nodeId') || '';
+          const cmdId = urlObj.searchParams.get('cmdId') || '';
+          const buf = await readRaw(req, 25 * 1024 * 1024);
+          const capDir = path.join(config.downloadDir || path.join(os.homedir(), 'Downloads', 'Corvy'), 'Capturas');
+          const saved = mini.saveScreenshot(capDir, nodeId, cmdId, buf);
+          return sendJson(res, 200, { ok: true, ...saved });
+        } catch (e) {
+          return sendJson(res, 400, { ok: false, message: e.message });
+        }
+      }
+      if (req.method === 'GET' && pathname.startsWith('/api/mini/agent/transfer/')) {
+        const trId = pathname.slice('/api/mini/agent/transfer/'.length);
+        const tr = mini.getTransfer(trId);
+        if (!tr) return sendJson(res, 404, { ok: false, message: 'Transferencia no encontrada o expirada.' });
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': tr.size,
+          'Cache-Control': 'no-store',
+        });
+        return fs.createReadStream(tr.filePath).pipe(res);
+      }
+      return sendJson(res, 404, { ok: false, message: 'Ruta de agente no válida.' });
+    }
+
     if (!isAuthorizedPanelRequest(req, config.panelToken)) {
       const dlSig = urlObj.searchParams.get('dl');
       const validDl = req.method === 'GET' && pathname === '/api/download' && dlSig && safeEq(dlSig, signToken(config.panelToken));
@@ -853,6 +940,121 @@ self.addEventListener('notificationclick', (e) => {
       try {
         if (body.action === 'add') return sendJson(res, 200, { ok: true, pc: pcs.add({ name: body.name, link: body.link }), pcs: pcs.list() });
         if (body.action === 'remove') { pcs.remove(String(body.id || '')); return sendJson(res, 200, { ok: true, pcs: pcs.list() }); }
+        return sendJson(res, 400, { ok: false, message: 'Acción no válida.' });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
+
+    if (req.method === 'GET' && pathname === '/api/mini') {
+      return sendJson(res, 200, { ok: true, nodes: mini.list() });
+    }
+    if (req.method === 'GET' && pathname === '/api/mini/package.exe') {
+      try {
+        const exeBuf = await exportMini.buildMiniExeBuffer({ tunnelUrl: typeof getTunnelUrl === 'function' ? getTunnelUrl() : null });
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Disposition': 'attachment; filename="Mini-Corvy.exe"',
+          'Content-Length': exeBuf.length,
+          'Cache-Control': 'no-store',
+        });
+        return res.end(exeBuf);
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, message: `No pude generar Mini-Corvy.exe: ${e.message}` });
+      }
+    }
+    if (req.method === 'GET' && pathname === '/api/mini/package.zip') {
+      try {
+        const zipBuf = await exportMini.buildMiniZipBuffer({ tunnelUrl: typeof getTunnelUrl === 'function' ? getTunnelUrl() : null });
+        res.writeHead(200, {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': 'attachment; filename="Mini-Corvy.zip"',
+          'Content-Length': zipBuf.length,
+          'Cache-Control': 'no-store',
+        });
+        return res.end(zipBuf);
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, message: `No pude generar el ZIP: ${e.message}` });
+      }
+    }
+    if (req.method === 'POST' && pathname === '/api/mini/invite') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      const inv = mini.createInvite(body.ttlMinutes || 30);
+      const { candidates } = await exportMini.resolveUrls(typeof getTunnelUrl === 'function' ? getTunnelUrl() : null);
+      return sendJson(res, 200, {
+        ok: true,
+        token: inv.token,
+        expiresAt: inv.expiresAt,
+        ttlMinutes: inv.ttlMinutes,
+        urls: candidates.map((u) => `${u}/api/mini/download?invite=${inv.token}`),
+        exeUrls: candidates.map((u) => `${u}/api/mini/download?invite=${inv.token}&format=exe`),
+      });
+    }
+    if (req.method === 'POST' && pathname === '/api/mini/push-file') {
+      try {
+        const nodeId = urlObj.searchParams.get('nodeId') || '';
+        const filename = urlObj.searchParams.get('name') || `archivo-${Date.now()}`;
+        const extract = urlObj.searchParams.get('extract') === '1';
+        const open = urlObj.searchParams.get('open') === '1';
+        const buf = await readRaw(req, 100 * 1024 * 1024);
+        const stagingDir = path.join(__dirname, '..', '..', 'data', 'mini-staging');
+        const tr = mini.stageFile(stagingDir, nodeId, { filename, buffer: buf, extract, open });
+        const cmd = mini.enqueue(nodeId, {
+          type: 'receive_file',
+          payload: { transferId: tr.id, filename: tr.filename, size: tr.size, extract: tr.extract, open: tr.open },
+        });
+        return sendJson(res, 200, { ok: true, transfer: { id: tr.id, filename: tr.filename, size: tr.size }, command: cmd, nodes: mini.list() });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
+    if (req.method === 'POST' && pathname === '/api/mini/push-batch/start') {
+      try {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const stagingDir = path.join(__dirname, '..', '..', 'data', 'mini-staging');
+        const batch = mini.createBatch(stagingDir, body.nodeId, body.folderName || 'proyecto');
+        return sendJson(res, 200, { ok: true, batchId: batch.id, folderName: batch.folderName });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
+    if (req.method === 'POST' && pathname === '/api/mini/push-batch/file') {
+      try {
+        const batchId = urlObj.searchParams.get('batchId') || '';
+        const relPath = urlObj.searchParams.get('relPath') || '';
+        const buf = await readRaw(req, 50 * 1024 * 1024);
+        const info = mini.addBatchFile(batchId, relPath, buf);
+        return sendJson(res, 200, { ok: true, ...info });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
+    if (req.method === 'POST' && pathname === '/api/mini/push-batch/commit') {
+      try {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const stagingDir = path.join(__dirname, '..', '..', 'data', 'mini-staging');
+        const tr = await mini.commitBatch(stagingDir, body.batchId, { open: !!body.open });
+        const cmd = mini.enqueue(tr.nodeId, {
+          type: 'receive_file',
+          payload: { transferId: tr.id, filename: tr.filename, folderName: tr.folderName, size: tr.size, extract: true, open: tr.open },
+        });
+        return sendJson(res, 200, { ok: true, transfer: { id: tr.id, filename: tr.filename, size: tr.size }, command: cmd, nodes: mini.list() });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
+    if (req.method === 'POST' && pathname === '/api/mini') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      try {
+        if (body.action === 'exec') {
+          const cmd = mini.enqueue(body.nodeId, { type: body.type, payload: body.payload });
+          const result = body.wait ? await mini.waitForResult(body.nodeId, cmd.id, body.timeoutMs || 15000) : null;
+          return sendJson(res, 200, { ok: true, command: cmd, result, nodes: mini.list() });
+        }
+        if (body.action === 'remove') {
+          mini.remove(body.nodeId);
+          return sendJson(res, 200, { ok: true, nodes: mini.list() });
+        }
         return sendJson(res, 400, { ok: false, message: 'Acción no válida.' });
       } catch (e) {
         return sendJson(res, 400, { ok: false, message: e.message });
@@ -1029,6 +1231,58 @@ self.addEventListener('notificationclick', (e) => {
       return sendJson(res, 200, { ok: true, results });
     }
 
+    // API directa de Gemini (@google/genai): estado, consulta multimodal/búsqueda, generación de imágenes y voz (TTS).
+    if (req.method === 'GET' && pathname === '/api/gemini/status') {
+      return sendJson(res, 200, { ok: true, ...geminiApi.status() });
+    }
+    if (req.method === 'POST' && pathname === '/api/gemini/ask') {
+      const body = JSON.parse(await readBody(req, 32000) || '{}');
+      try {
+        const result = await geminiApi.ask(body.prompt, {
+          model: body.model,
+          systemInstruction: body.systemInstruction,
+          googleSearch: Boolean(body.googleSearch),
+          files: Array.isArray(body.files) ? body.files : undefined,
+          previousInteractionId: body.previousInteractionId,
+        });
+        return sendJson(res, 200, result);
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
+    if (req.method === 'POST' && pathname === '/api/gemini/image') {
+      const body = JSON.parse(await readBody(req, 32000) || '{}');
+      try {
+        const result = await geminiApi.generateImage(body.prompt, {
+          model: body.model,
+          inputImages: Array.isArray(body.inputImages) ? body.inputImages : undefined,
+        });
+        return sendJson(res, 200, {
+          ...result,
+          downloadUrl: `/api/download?path=${encodeURIComponent(result.path)}&dl=${encodeURIComponent(signToken(config.panelToken))}`,
+        });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
+    if (req.method === 'POST' && pathname === '/api/gemini/tts') {
+      const body = JSON.parse(await readBody(req, 32000) || '{}');
+      try {
+        const result = await geminiApi.textToSpeech(body.text, {
+          voice: body.voice,
+          style: body.style,
+          fast: Boolean(body.fast),
+          model: body.model,
+        });
+        return sendJson(res, 200, {
+          ...result,
+          downloadUrl: `/api/download?path=${encodeURIComponent(result.path)}&dl=${encodeURIComponent(signToken(config.panelToken))}`,
+        });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
+
     if (req.method === 'GET' && pathname === '/api/events') {
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -1080,6 +1334,103 @@ self.addEventListener('notificationclick', (e) => {
       return sendJson(res, 200, { ok: true, message: 'Deteniendo la tarea.' });
     }
 
+    const detectActiveAgent = (cmdText = '') => {
+      const s = String(cmdText || '');
+      const ag = s.match(/agents\.js["']?\s+([a-z0-9_-]+)/i);
+      if (ag) {
+        const slug = ag[1].toLowerCase();
+        return { slug, title: planner.ownerLabel(slug) };
+      }
+      if (/ask\.js["']?\s/i.test(s)) return { slug: 'ask', title: 'Modelo rápido' };
+      if (/browser-ctl\.js/i.test(s)) return { slug: 'browser', title: 'Corvy Navegador' };
+      if (/pc-ctl\.js/i.test(s)) return { slug: 'pc', title: 'Corvy Escritorio' };
+      return null;
+    };
+
+    const runMissionBg = (missionId) => {
+      const corvyRunner = async (stepPrompt, stepDir) => {
+        const eng = routeRequest(stepPrompt, { task: 'chat' }).model;
+        return executeWithEngine(eng, buildChatPrompt(stepPrompt, [], ''), stepDir || PROYECTOS_DIR, { warm: false, task: 'chat' });
+      };
+      planner.runMission(missionId, { projectsDir: PROYECTOS_DIR, runCorvyStep: corvyRunner, notify }).catch((e) => console.error('planner:', e.message));
+    };
+
+    if (req.method === 'GET' && pathname === '/api/missions') {
+      const id = urlObj.searchParams.get('id');
+      if (id) {
+        const m = planner.getMission(id);
+        return sendJson(res, m ? 200 : 404, m ? { ok: true, mission: m } : { ok: false, message: 'Misión no encontrada.' });
+      }
+      return sendJson(res, 200, { ok: true, missions: planner.loadMissions().slice(0, 15) });
+    }
+    if (req.method === 'POST' && pathname === '/api/missions') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      try {
+        let m = null;
+        if (body.action === 'approve') { m = planner.approveStep(body.id); runMissionBg(m.id); }
+        else if (body.action === 'skip') { m = planner.skipStep(body.id); runMissionBg(m.id); }
+        else if (body.action === 'retry') { m = planner.retryStep(body.id); runMissionBg(m.id); }
+        else if (body.action === 'cancel') { m = planner.cancelMission(body.id); }
+        else return sendJson(res, 400, { ok: false, message: 'Acción de misión desconocida.' });
+        return sendJson(res, 200, { ok: true, mission: m });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
+    if (req.method === 'GET' && pathname === '/api/emulators') {
+      return sendJson(res, 200, { ok: true, ...emulators.status() });
+    }
+    if (req.method === 'POST' && pathname === '/api/emulators') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      try {
+        if (body.action === 'launch') {
+          const r = emulators.launch(body.avd, { freeRam: Boolean(body.freeRam) });
+          return sendJson(res, 200, { ...r, ...emulators.status(), message: `Emulador ${r.avd} iniciado${r.closed.length ? ` (cerrado: ${r.closed.join(', ')})` : ''}.` });
+        }
+        if (body.action === 'kill') {
+          const r = emulators.killAll();
+          return sendJson(res, 200, { ...r, ...emulators.status(), message: 'Emuladores detenidos con adb emu kill.' });
+        }
+        return sendJson(res, 400, { ok: false, message: 'Acción desconocida.' });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
+    if (req.method === 'GET' && pathname === '/api/prod-health') {
+      return sendJson(res, 200, { ok: true, ...prodHealth.getDashboard() });
+    }
+    if (req.method === 'POST' && pathname === '/api/prod-health') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      if (body.action === 'toggle_keep_warm') {
+        prodHealth.toggleKeepWarm(body.keepWarm);
+        return sendJson(res, 200, { ok: true, ...prodHealth.getDashboard() });
+      }
+      if (body.action === 'check') {
+        await prodHealth.checkAll({ forceAll: true });
+        return sendJson(res, 200, { ok: true, ...prodHealth.getDashboard() });
+      }
+      return sendJson(res, 400, { ok: false, message: 'Acción desconocida.' });
+    }
+    if (req.method === 'GET' && pathname === '/api/wa-auto') {
+      return sendJson(res, 200, { ok: true, ...waAuto.getDashboard(config.ownerName || 'Usuario') });
+    }
+    if (req.method === 'POST' && pathname === '/api/wa-auto') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      try {
+        if (body.action === 'toggle_enabled') waAuto.toggleEnabled(body.enabled);
+        else if (body.action === 'set_chat_mode') waAuto.setChatMode(body.chat, body.mode);
+        else if (body.action === 'resolve_chat') waAuto.markResolved(body.chat);
+        else if (body.action === 'pause_chat') waAuto.pauseChat(body.chat, body.minutes || 15);
+        else if (body.action === 'update_budget') waAuto.updateBudget(body);
+        else if (body.action === 'force_reply') {
+          const r = await waAuto.forceReply(body.chat, { browserBridge, notify, projectsDir: PROYECTOS_DIR, ownerName: config.ownerName || 'Usuario' });
+          return sendJson(res, r.ok ? 200 : 400, { ...r, ...waAuto.getDashboard(config.ownerName || 'Usuario') });
+        }
+        return sendJson(res, 200, { ok: true, ...waAuto.getDashboard(config.ownerName || 'Usuario') });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
     if (req.method === 'GET' && pathname === '/api/notifications') {
       return sendJson(res, 200, { ok: true, unread: notify.unread(), items: notify.list(60), ntfyUrl: config.ntfyUrl || '', fcm: fcm.status() });
     }
@@ -1443,6 +1794,54 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       return sendJson(res, r.ok === false ? 400 : 200, r);
     }
 
+    // ---- Modo Juego: juegos añadidos, Steam, perfil GPU/energía y toast estilo Steam ----
+    if (req.method === 'GET' && pathname === '/api/gaming') {
+      if (!gaming) return sendJson(res, 501, { ok: false, message: 'Módulo gaming no disponible.' });
+      return sendJson(res, 200, {
+        ok: true,
+        state: typeof getGamingState === 'function' ? getGamingState() : { active: false },
+        config: gaming.loadConfig(),
+        gpuProfiles: hardware?.listGpuProfiles ? hardware.listGpuProfiles() : []
+      });
+    }
+    if (req.method === 'POST' && pathname === '/api/gaming') {
+      if (!gaming) return sendJson(res, 501, { ok: false, message: 'Módulo gaming no disponible.' });
+      const body = JSON.parse(await readBody(req) || '{}');
+      const act = String(body.action || '');
+      try {
+        if (act === 'config') {
+          const cfg = gaming.saveConfig(body.config || {});
+          return sendJson(res, 200, { ok: true, config: cfg });
+        }
+        if (act === 'toggle') {
+          const cfg = gaming.toggleGame(String(body.id || ''), body.enabled !== false);
+          return sendJson(res, 200, { ok: true, config: cfg });
+        }
+        if (act === 'add') {
+          const cfg = gaming.addGame({ name: body.name, process: body.process });
+          return sendJson(res, 200, { ok: true, config: cfg });
+        }
+        if (act === 'remove') {
+          const cfg = gaming.removeGame(String(body.id || ''));
+          return sendJson(res, 200, { ok: true, config: cfg });
+        }
+        if (act === 'scan_steam') {
+          const r = gaming.scanSteamGames();
+          return sendJson(res, r.ok ? 200 : 404, r);
+        }
+        if (act === 'test_toast') {
+          const cfg = gaming.loadConfig();
+          const r = gameToast?.show
+            ? gameToast.show({ title: '1 mensaje nuevo', subtitle: 'WhatsApp', corner: cfg.toastCorner })
+            : { ok: false, message: 'Toast no disponible.' };
+          return sendJson(res, r.ok ? 200 : 500, r);
+        }
+        return sendJson(res, 400, { ok: false, message: `Acción gaming desconocida: ${act}` });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
+
     // ---- Nota de voz y Dictado Google Speech (idioma del sistema) + respaldo Whisper local ----
     if (req.method === 'POST' && pathname === '/api/voice-note/arm-chat') {
       chatDictateArmedUntil = Date.now() + 90000;
@@ -1622,13 +2021,42 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         : null;
       if (noticeAction) {
         let note = 'Ese aviso ya no tiene esa opción.';
-        // Solo pendientes abiertos: tras "En 1 hora" el original queda cerrado y el nuevo trae su propio aviso.
-        const it = tasks.open().find((x) => x.id === noticeAction.id);
-        if (noticeAction.type === 'task.done') note = it && tasks.complete(it.id) ? `Listo, marqué "${it.text}" como hecho.` : 'Ese pendiente ya estaba cerrado o lo pospusiste.';
-        if (noticeAction.type === 'task.snooze' && it) {
-          tasks.complete(it.id);
-          const again = tasks.add(it.text, Date.now() + (noticeAction.min || 60) * 60000);
-          note = `Te lo vuelvo a recordar ${tasks.fmtDue(again.due)}: ${it.text}.`;
+        if (noticeAction.type === 'wa.resolve' && noticeAction.chat) {
+          waAuto.markResolved(noticeAction.chat);
+          note = `Listo, marqué "${noticeAction.chat}" como resuelto.`;
+        } else if (noticeAction.type === 'wa.pause' && noticeAction.chat) {
+          const p = waAuto.pauseChat(noticeAction.chat, noticeAction.min || 15);
+          note = p ? `Pausé el auto-responder en "${p.chat}" por ${p.minutes} min.` : `No encontré "${noticeAction.chat}" en los chats vigilados.`;
+        } else if (noticeAction.type === 'wa.force_reply' && noticeAction.chat) {
+          const r = await waAuto.forceReply(noticeAction.chat, { browserBridge, notify, projectsDir: PROYECTOS_DIR, ownerName: config.ownerName || 'Usuario' });
+          note = r.message;
+        } else if (noticeAction.type === 'mission.approve' && noticeAction.missionId) {
+          const m = planner.approveStep(noticeAction.missionId);
+          runMissionBg(m.id);
+          note = `Aprobado. Continuando el plan "${m.title}"…`;
+        } else if (noticeAction.type === 'mission.cancel' && noticeAction.missionId) {
+          const m = planner.cancelMission(noticeAction.missionId);
+          note = `Plan "${m.title}" cancelado.`;
+        } else if (noticeAction.type === 'chat.continue') {
+          const targetChat = noticeAction.chatId || chatId;
+          const engine = routeRequest('Continua', { task: 'chat' }).model;
+          enqueueTask({
+            title: 'Continuar tarea',
+            chatId: targetChat,
+            engine,
+            runFn: () => executeWithEngine(engine, buildChatPrompt('Continua exactamente donde quedaste.'), PROYECTOS_DIR, { chatId: targetChat, warm: true, task: 'chat' }),
+            onDone: (reply) => notify.add('system', 'Tarea continuada', cleanPlainText(reply).slice(0, 300))
+          });
+          note = 'Reanudando la tarea en segundo plano…';
+        } else {
+          // Solo pendientes abiertos: tras "En 1 hora" el original queda cerrado y el nuevo trae su propio aviso.
+          const it = tasks.open().find((x) => x.id === noticeAction.id);
+          if (noticeAction.type === 'task.done') note = it && tasks.complete(it.id) ? `Listo, marqué "${it.text}" como hecho.` : 'Ese pendiente ya estaba cerrado o lo pospusiste.';
+          if (noticeAction.type === 'task.snooze' && it) {
+            tasks.complete(it.id);
+            const again = tasks.add(it.text, Date.now() + (noticeAction.min || 60) * 60000);
+            note = `Te lo vuelvo a recordar ${tasks.fmtDue(again.due)}: ${it.text}.`;
+          }
         }
         return localReply(note, 'Avisos', 'chat', `aviso:${noticeAction.type}`);
       }
@@ -1830,6 +2258,61 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         if (docHits.length === 1 || (docHits.length > 1 && docHits[0].score > docHits[1].score)) attachments.push(docHits[0].path);
       }
 
+      // Auto-Planificador (Modo JARVIS): /plan <pedido> o tarea multi-paso -> arma plan barato y delega a especialistas.
+      const planCheck = !attachments.length ? planner.shouldPlan(promptText) : { plan: false };
+      if (planCheck.plan) {
+        const job = {
+          id: jobId, chatId, chatTitle: chat.title, status: 'running',
+          engine: 'Planificador', task: 'plan', reason: planCheck.waitApproval ? '/plan' : 'auto-plan',
+          text: promptText, attachments: [], message: '', actions: ['planner'], partial: '',
+          step: 'Armando plan y asignando especialistas…', mission: null, createdAt: Date.now()
+        };
+        chatJobs.set(jobId, job);
+        (async () => {
+          try {
+            const plan = await planner.generatePlan(planCheck.goal, { projectsDir: PROYECTOS_DIR });
+            let mission = planner.createMission({ goal: planCheck.goal, chatId, plan, waitApproval: planCheck.waitApproval });
+            job.mission = mission;
+            signal(job);
+            const corvyRunner = async (stepPrompt, stepDir) => {
+              const eng = routeRequest(stepPrompt, { task: 'chat' }).model;
+              return executeWithEngine(eng, buildChatPrompt(stepPrompt, [], chatId), stepDir || PROYECTOS_DIR, { warm: false, task: 'chat' });
+            };
+            mission = await planner.runMission(mission.id, {
+              projectsDir: PROYECTOS_DIR,
+              runCorvyStep: corvyRunner,
+              notify,
+              onUpdate: (m) => {
+                job.mission = m;
+                const cur = m.steps.find((s) => s.id === m.currentStepId);
+                job.activeAgent = m.status === 'running' && cur
+                  ? { slug: cur.owner, title: planner.ownerLabel(cur.owner) }
+                  : { slug: 'planner', title: 'Planificador' };
+                job.step = m.status === 'running' && cur
+                  ? `Paso ${m.steps.indexOf(cur) + 1}/${m.steps.length}: ${cur.title}`
+                  : '';
+                signal(job);
+              }
+            });
+            job.mission = mission;
+            job.step = '';
+            job.status = 'done';
+            job.message = mission.status === 'waiting_approval'
+              ? `Plan listo: ${mission.title}. Revisa los pasos y aprueba para continuar.`
+              : (mission.summary || planner.formatSummary(mission));
+            job.ms = Date.now() - job.createdAt;
+            brain.appendChatTurn(chatId, { q: promptText, a: job.message, engine: 'Planificador', task: 'plan', actions: ['planner'], missionId: mission.id });
+            signal(job);
+          } catch (err) {
+            job.status = 'error';
+            job.step = '';
+            job.message = `No pude armar el plan: ${err.message}`;
+            signal(job);
+          }
+        })();
+        return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: chat.title, engine: 'Planificador', task: 'plan' });
+      }
+
       // Mismo pedido en <15 min que ya fue a la IA: la respuesta no le sirvió. Va al modelo de tareas pesadas
       // (salvo que eligiera uno a mano) y con la respuesta anterior a la vista para que cambie de enfoque.
       const retry = brain.findRetry(chatId, promptText, (e) => !!ENGINE_LABELS[e]);
@@ -1889,6 +2372,9 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
               if (state === 'DONE' && fullCmd) (job.commands ||= []).push(fullCmd);
               job.step = state === 'ACTIVE' ? name : '';
               job.stepDetail = state === 'ACTIVE' ? detail : '';
+              job.activeAgent = state === 'ACTIVE'
+                ? (detectActiveAgent(`${fullCmd || ''} ${detail || ''}`) || { slug: 'corvy', title: 'Corvy' })
+                : { slug: 'corvy', title: 'Corvy' };
               if (state === 'DONE') job.tools = (job.tools || 0) + 1;
               if (turnActions.length < 14 && (detail || state === 'DONE')) {
                 const entry = detail ? `${name}: ${detail}` : name;

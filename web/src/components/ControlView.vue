@@ -83,34 +83,48 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-label="Tarjeta de video">
         <div class="flex items-center gap-3.5">
-          <span class="grid place-items-center w-12 h-12 shrink-0 rounded-xl bg-soft text-primary"><Cpu class="size-6" aria-hidden="true" /></span>
+          <span class="grid place-items-center w-11 h-11 shrink-0 rounded-xl bg-soft text-primary"><Cpu class="size-5.5" aria-hidden="true" /></span>
           <div class="min-w-0 flex-1">
             <h3 class="m-0 font-display text-lg font-semibold truncate">{{ hw.gpu?.name || 'GPU AMD Radeon' }}</h3>
             <div class="text-xs text-muted-foreground tabular-nums truncate">{{ hw.gpu?.ok ? `${hw.gpu.isDefault ? 'Default · Zero RPM' : 'Perfil XML activo'} · ${hw.gpu.fan?.curSpeed ?? 0} RPM` : 'Sin lectura ADL2' }}</div>
           </div>
-          <span class="px-2.5 py-1 rounded-full text-2xs font-semibold" :class="hw.gpu?.isDefault ? 'bg-muted text-muted-foreground' : 'bg-soft text-primary'">{{ hw.gpu?.isDefault ? 'Default' : 'XML' }}</span>
+          <span class="px-2.5 py-1 rounded-md text-2xs font-semibold" :class="hw.gpu?.isDefault ? 'bg-muted text-muted-foreground' : 'bg-soft text-primary'">{{ hw.gpu?.isDefault ? 'Default' : 'XML' }}</span>
         </div>
         <div class="flex flex-wrap items-center gap-2 mt-auto">
-          <select v-model="selectedXml" class="flex-1 min-w-40 min-h-10 px-3 rounded-md border border-border bg-field text-foreground text-ui" aria-label="Perfil XML de GPU">
-            <option v-for="p in gpuProfiles" :key="p.name" :value="p.name">{{ p.name }}</option>
-          </select>
-          <button type="button" class="min-h-10 px-4 rounded-md bg-primary text-primary-foreground text-ui font-semibold cursor-pointer disabled:opacity-50" :disabled="hwBusy || !selectedXml" @click="runHardware('gpu_apply', selectedXml)">Aplicar perfil</button>
-          <button type="button" class="min-h-10 px-4 rounded-md border border-border bg-transparent text-ui font-medium text-foreground cursor-pointer hover:border-border-strong" :disabled="hwBusy" @click="runHardware('gpu_default')">Volver a Default</button>
+          <CustomSelect
+            v-model="selectedXml"
+            :options="gpuProfiles.map((p) => ({ value: p.name, label: p.name }))"
+            aria-label="Perfil XML de GPU"
+            class="flex-1 min-w-44"
+          />
+          <button type="button" class="min-h-10 px-4 rounded-lg bg-primary text-primary-foreground text-ui font-semibold cursor-pointer hover:brightness-110 disabled:opacity-50" :disabled="hwBusy || !selectedXml" @click="runHardware('gpu_apply', selectedXml)">Aplicar perfil</button>
+          <button type="button" class="min-h-10 px-3.5 rounded-lg border border-border bg-surface text-ui font-medium text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50" :disabled="hwBusy" @click="runHardware('gpu_default')">Default</button>
         </div>
       </section>
 
       <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-label="Luces RGB">
         <div class="flex items-center gap-3.5">
-          <span class="grid place-items-center w-12 h-12 shrink-0 rounded-xl" :class="hw.rgb?.off ? 'bg-muted text-muted-foreground' : 'bg-soft-cool text-cool'"><Lightbulb class="size-6" aria-hidden="true" /></span>
+          <span class="grid place-items-center w-11 h-11 shrink-0 rounded-xl" :class="!hw.rgb?.ok || hw.rgb?.off ? 'bg-muted text-muted-foreground' : 'bg-soft-cool text-cool'"><Lightbulb class="size-5.5" aria-hidden="true" /></span>
           <div class="min-w-0 flex-1">
-            <h3 class="m-0 font-display text-lg font-semibold">Corsair iCUE RGB</h3>
-            <div class="text-xs text-muted-foreground truncate">{{ rgbDevicesText }}</div>
+            <div class="flex items-center gap-2">
+              <h3 class="m-0 font-display text-lg font-semibold">Corsair iCUE RGB</h3>
+              <span class="px-2 py-0.5 rounded-md text-2xs font-semibold" :class="hw.rgb?.ok ? 'bg-soft-cool text-cool' : 'bg-muted text-muted-foreground'">{{ hw.rgb?.ok ? 'Conectado' : 'Desconectado' }}</span>
+            </div>
+            <div class="text-xs text-muted-foreground truncate">{{ hw.rgb?.ok ? rgbDevicesText : 'Abre iCUE con SDK habilitado para controlar las luces' }}</div>
           </div>
-          <Switch :model-value="!hw.rgb?.off" aria-label="Luces RGB" :class="hwBusy ? 'pointer-events-none opacity-60' : ''" @update:model-value="runHardware($event ? 'rgb_on' : 'rgb_off')" />
+          <Switch :model-value="Boolean(hw.rgb?.ok && !hw.rgb?.off)" aria-label="Luces RGB" :class="hwBusy || !hw.rgb?.ok ? 'pointer-events-none opacity-50' : ''" @update:model-value="runHardware($event ? 'rgb_on' : 'rgb_off')" />
         </div>
-        <p class="m-0 mt-auto text-xs text-muted-foreground">{{ hw.rgb?.off ? 'Las luces están apagadas.' : 'Las luces están encendidas.' }} Usa el interruptor para cambiarlas.</p>
+        <div class="flex items-center justify-between gap-2 mt-auto pt-2 border-t border-border/60">
+          <span class="text-xs text-muted-foreground">
+            {{ !hw.rgb?.ok ? 'iCUE no está respondiendo en este momento.' : hw.rgb?.off ? 'Luces apagadas.' : 'Luces encendidas.' }}
+          </span>
+          <button type="button" class="min-h-8 px-3 rounded-lg border border-border bg-surface text-xs font-medium text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50" :disabled="hwBusy" @click="loadHardware()">Reintentar</button>
+        </div>
       </section>
     </div>
+
+    <!-- Modo Juego: juegos añadidos, Steam, perfil GPU/energía y toast -->
+    <GamingCard />
 
     <!-- Ventanas y portapapeles -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -125,11 +139,11 @@
           <button v-if="windowSearch" type="button" class="size-7 grid place-items-center rounded-md border-0 bg-transparent text-muted-foreground hover:text-foreground cursor-pointer" aria-label="Limpiar filtro" @click="windowSearch = ''"><X class="size-4" aria-hidden="true" /></button>
         </label>
         <div v-if="filteredWindows.length" class="flex flex-col max-h-72 overflow-y-auto -mx-1">
-          <div v-for="w in filteredWindows" :key="`${w.id}-${w.title}`" class="group flex items-center gap-3 px-2 py-2 rounded-lg hover:bg-muted">
+          <div v-for="w in filteredWindows" :key="`${w.pid || w.id}-${w.title}`" class="group flex items-center gap-3 px-2 py-2 rounded-lg hover:bg-muted">
             <span class="grid place-items-center w-9 h-9 shrink-0 rounded-md bg-surface border border-border text-2xs font-mono font-semibold text-muted-foreground uppercase">{{ String(w.process || '?').slice(0, 2) }}</span>
             <div class="min-w-0 flex-1">
               <div class="text-ui font-medium truncate" :title="w.title">{{ w.title }}</div>
-              <div class="text-2xs font-mono tabular-nums text-muted-foreground truncate">{{ w.process }} #{{ w.id }}</div>
+              <div class="text-2xs font-mono tabular-nums text-muted-foreground truncate">{{ w.process }} #{{ w.pid ?? w.id }}</div>
             </div>
             <button type="button" class="w-8 h-8 grid place-items-center rounded-md border-0 bg-transparent text-muted-foreground hover:text-primary cursor-pointer" :aria-label="`Traer al frente ${w.title}`" title="Traer al frente" @click="focusWin(w)"><Maximize2 class="size-4" aria-hidden="true" /></button>
             <button type="button" class="w-8 h-8 grid place-items-center rounded-md border-0 bg-transparent text-muted-foreground hover:text-bad cursor-pointer" :aria-label="`Cerrar ${w.title}`" title="Cerrar ventana" @click="closeWin(w)"><X class="size-4" aria-hidden="true" /></button>
@@ -155,7 +169,14 @@
         <div v-if="clipHistory.length" class="flex flex-col gap-1.5 pt-3 border-t border-border">
           <div class="text-[10px] font-medium tracking-[0.14em] uppercase text-muted-foreground">Historial reciente</div>
           <div class="flex gap-1.5 overflow-x-auto pb-1">
-            <button v-for="(h, idx) in clipHistory" :key="idx" type="button" class="min-h-8 px-3 rounded-full border border-border bg-surface text-xs truncate max-w-56 cursor-pointer hover:border-border-strong" :title="h" @click="clipText = h">{{ h }}</button>
+            <button
+              v-for="(h, idx) in clipHistory"
+              :key="idx"
+              type="button"
+              class="min-h-8 px-3 rounded-lg border border-border bg-surface text-xs truncate max-w-56 cursor-pointer hover:border-border-strong"
+              :title="typeof h === 'string' ? h : (h?.text || '')"
+              @click="clipText = typeof h === 'string' ? h : (h?.text || '')"
+            >{{ typeof h === 'string' ? h : (h?.text || '') }}</button>
           </div>
         </div>
       </section>
@@ -195,7 +216,9 @@ import { computed, onMounted, ref } from 'vue';
 import { api, copyToClipboard, loadStatus, store, takeScreenshot, toast } from '@/store';
 import { AppWindow, BellRing, Camera, ClipboardList, Copy, Cpu, Lightbulb, Link2, Lock, Maximize2, Monitor as MonitorIcon, MonitorOff, Moon, Music, Play, RefreshCw, Search, SkipBack, SkipForward, Smartphone, Volume1, Volume2, VolumeX, X } from 'lucide-vue-next';
 import MonitorButtons from '@/components/MonitorButtons.vue';
+import GamingCard from '@/components/GamingCard.vue';
 import Switch from '@/components/ui/Switch.vue';
+import CustomSelect from '@/components/ui/CustomSelect.vue';
 
 // Baldosas de acción y botones redondos del reproductor (mismo estilo del rediseño).
 const TILE = 'flex flex-col items-start gap-2.5 min-h-20 p-3.5 rounded-lg border border-border bg-surface text-left text-ui font-medium text-foreground cursor-pointer hover:border-border-strong transition-colors disabled:opacity-60';

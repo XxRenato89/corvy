@@ -257,6 +257,48 @@ function domAct(action, params) {
 
   if (!el) return { error: `No encontré el elemento (${params.ref || params.selector || params.text || ''}). Haz otro snapshot.` };
   el.scrollIntoView({ block: 'center', inline: 'nearest' });
+  try {
+    const r = el.getBoundingClientRect();
+    const labelMap = { click: 'Haciendo clic', type: 'Escribiendo', select: 'Seleccionando' };
+    const elName = (el.getAttribute('aria-label') || el.innerText || el.placeholder || el.tagName || '').replace(/\s+/g, ' ').trim().slice(0, 32);
+    const badgeText = `Corvy trabajando · ${labelMap[action] || action}${elName ? ` en "${elName}"` : ''}`;
+    let frame = document.getElementById('__corvy_work_frame');
+    if (!frame) {
+      frame = document.createElement('div');
+      frame.id = '__corvy_work_frame';
+      frame.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646;border:3px solid rgba(129,140,248,0.88);box-shadow:inset 0 0 28px rgba(129,140,248,0.38);transition:opacity .25s ease;';
+      const tag = document.createElement('div');
+      tag.id = '__corvy_work_tag';
+      tag.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:8px;background:rgba(15,18,30,0.92);color:#e0e7ff;border:1px solid rgba(129,140,248,0.65);font:600 12px/1.2 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.35);pointer-events:none;z-index:2147483647;max-width:80vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      frame.appendChild(tag);
+      document.documentElement.appendChild(frame);
+    }
+    frame.style.opacity = '1';
+    const tag = document.getElementById('__corvy_work_tag');
+    if (tag) tag.textContent = badgeText;
+
+    let box = document.getElementById('__corvy_target_box');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = '__corvy_target_box';
+      box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #a5b4fc;border-radius:8px;background:rgba(129,140,248,0.12);box-shadow:0 0 0 3px rgba(129,140,248,0.28),0 0 18px rgba(129,140,248,0.45);transition:all .18s ease;';
+      document.documentElement.appendChild(box);
+    }
+    box.style.left = `${Math.max(0, r.left - 4)}px`;
+    box.style.top = `${Math.max(0, r.top - 4)}px`;
+    box.style.width = `${Math.max(12, r.width + 8)}px`;
+    box.style.height = `${Math.max(12, r.height + 8)}px`;
+    box.style.opacity = '1';
+
+    clearTimeout(window.__corvyWorkTimer);
+    window.__corvyWorkTimer = setTimeout(() => {
+      if (frame) frame.style.opacity = '0';
+      if (box) box.style.opacity = '0';
+      setTimeout(() => {
+        try { frame?.remove(); box?.remove(); } catch {}
+      }, 280);
+    }, 2600);
+  } catch {}
 
   if (action === 'click') {
     for (const ev of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
@@ -539,6 +581,7 @@ async function handleAction(action, params = {}) {
   }
   if (action === 'snapshot') {
     const tab = await getTargetTab(params.tabId);
+    showWorkFrame(tab.id, 'Leyendo página').catch(() => {});
     const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: domSnapshot, args: [params.maxText || 12000, payLevel(tab.url)] });
     return { tabId: tab.id, ...result };
   }
@@ -555,6 +598,24 @@ async function handleAction(action, params = {}) {
         }
       },
       args: [params.code]
+    });
+    return result;
+  }
+  // Lectura en lote sin eval (Manifest V3 prohíbe evaluar texto como código): selector CSS + campos por elemento.
+  if (action === 'query') {
+    const tab = await getTargetTab(params.tabId);
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: (selector, fields, limit) => {
+        const pick = (el, f) => {
+          if (f === 'text') return (el.innerText || el.textContent || '').trim().replace(/\s*\n\s*/g, ' ⏎ ');
+          if (f === 'lines') return (el.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean).join(' ⏎ ');
+          if (f === 'href' || f === 'src') return (el[f] || '').split('?')[0];
+          return el.getAttribute(f.replace(/^@/, '')) || '';
+        };
+        return [...document.querySelectorAll(selector)].slice(0, limit).map((el) => fields.map((f) => pick(el, f)).join(' | '));
+      },
+      args: [params.selector, params.fields, params.limit]
     });
     return result;
   }
@@ -1042,8 +1103,14 @@ async function handleAction(action, params = {}) {
           dlRef = id;
         }
         const out = /message-out/.test(m.className) || String(m.getAttribute('data-id') || '').startsWith('true_');
-        return { from: out ? 'yo' : (copyPre.replace(/^\[[^\]]+\]\s*/, '').replace(/:\s*$/, '') || title), meta: copyPre.trim(), text, downloadRef: dlRef };
-      }).filter((x) => x.text || x.downloadRef);
+        const hasAudio = Boolean(m.querySelector('button[aria-label*="Reproducir"], button[aria-label*="Play"], [data-icon="audio-play"], [data-icon="ptt-status"], audio'));
+        const hasVideo = Boolean(m.querySelector('video, [data-icon="video-pip"], [data-icon="media-play"], [aria-label*="video" i]'));
+        const hasImage = !hasVideo && [...m.querySelectorAll('img[src^="blob:"], img[src^="data:"]')].some((img) => {
+          const r = img.getBoundingClientRect();
+          return r.width >= 64 && r.height >= 64;
+        });
+        return { from: out ? 'yo' : (copyPre.replace(/^\[[^\]]+\]\s*/, '').replace(/:\s*$/, '') || title), meta: copyPre.trim(), text, downloadRef: dlRef, hasAudio, hasImage, hasVideo };
+      }).filter((x) => x.text || x.downloadRef || x.hasAudio || x.hasImage || x.hasVideo);
       // En grupos el span[title] del header es "haz clic aquí…": wa-send verifica el chat con el texto completo del header.
       return { chatTitle: title, headerText: (main.querySelector('header')?.innerText || '').slice(0, 300), messages };
     }, [limit]);
@@ -1123,11 +1190,471 @@ async function handleAction(action, params = {}) {
     });
     return { tabId: tab.id, ...result };
   }
+  if (action === 'wa_get_media') {
+    const tab = await findWhatsAppTab(params.tabId);
+    const limit = Math.min(8, Math.max(1, Number(params.limit) || 4));
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: 'MAIN',
+      func: async (maxItems) => {
+        const toB64 = async (src, maxBytes) => {
+          const resp = await fetch(src);
+          const ct = resp.headers.get('content-type') || '';
+          const buf = await resp.arrayBuffer();
+          if (buf.byteLength > maxBytes) return { error: `Archivo muy grande (${Math.round(buf.byteLength / 1048576)} MB)` };
+          const bytes = new Uint8Array(buf);
+          let bin = '';
+          const chunk = 8192;
+          for (let i = 0; i < bytes.byteLength; i += chunk) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + chunk, bytes.byteLength)));
+          }
+          return { base64: btoa(bin), mime: ct, byteLength: bytes.byteLength };
+        };
+        const main = document.querySelector('#main');
+        if (!main) return { error: 'No hay chat abierto en #main.', items: [] };
+        const rows = [...main.querySelectorAll('[data-id]')].slice(-10);
+        const items = [];
+        for (let i = rows.length - 1; i >= 0 && items.length < maxItems; i--) {
+          const m = rows[i];
+          const out = /message-out/.test(m.className) || String(m.getAttribute('data-id') || '').startsWith('true_');
+          if (out) continue;
+          const caption = (m.querySelector('.selectable-text')?.innerText || '').trim().slice(0, 300);
+          const vid = m.querySelector('video[src^="blob:"]');
+          if (vid && vid.src) {
+            try {
+              const d = await toB64(vid.src, 14 * 1024 * 1024);
+              items.unshift({ kind: 'video', caption, ...d });
+            } catch (e) {
+              items.unshift({ kind: 'video', caption, error: e.message });
+            }
+            continue;
+          }
+          const imgs = [...m.querySelectorAll('img[src^="blob:"], img[src^="data:"]')].filter((img) => {
+            const r = img.getBoundingClientRect();
+            return r.width >= 64 && r.height >= 64;
+          });
+          for (const img of imgs) {
+            if (items.length >= maxItems) break;
+            try {
+              if (img.src.startsWith('data:')) {
+                const mm = img.src.match(/^data:([^;]+);base64,(.+)$/);
+                if (mm) items.unshift({ kind: 'image', caption, mime: mm[1], base64: mm[2], byteLength: Math.round(mm[2].length * 0.75) });
+              } else {
+                const d = await toB64(img.src, 6 * 1024 * 1024);
+                items.unshift({ kind: 'image', caption, ...d });
+              }
+            } catch (e) {
+              items.unshift({ kind: 'image', caption, error: e.message });
+            }
+          }
+        }
+        return { items };
+      },
+      args: [limit]
+    });
+    return { tabId: tab.id, ...(result || { items: [] }) };
+  }
+  if (action === 'wa_send_file') {
+    const tab = await findWhatsAppTab(params.tabId);
+    const filePath = String(params.filePath || '').trim();
+    const caption = String(params.caption || '').trim();
+    if (!filePath) throw new Error('Falta filePath para wa_send_file.');
+
+    // Abre el menú de adjuntar (+) para que WhatsApp monte el <input type="file"> de Documentos.
+    await execInTab(tab.id, () => {
+      const btn = document.querySelector('#main footer button[aria-label*="Adjuntar"], #main footer button[aria-label*="Attach"], #main footer span[data-icon="plus"], #main footer span[data-icon="plus-rounded"], #main footer span[data-icon="clip"]');
+      if (btn) (btn.closest('button, [role="button"]') || btn).click();
+    });
+    await sleep(450);
+
+    const dbg = { tabId: tab.id };
+    try {
+      await chrome.debugger.attach(dbg, '1.3');
+      await chrome.debugger.sendCommand(dbg, 'DOM.enable');
+      const { root } = await chrome.debugger.sendCommand(dbg, 'DOM.getDocument', { depth: -1 });
+      // WhatsApp monta input[type="file"][accept="*"] para Documentos (acepta .apk, .pdf, .zip, etc.).
+      let q = await chrome.debugger.sendCommand(dbg, 'DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type="file"][accept="*"]' }).catch(() => null);
+      if (!q?.nodeId) {
+        q = await chrome.debugger.sendCommand(dbg, 'DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type="file"]' }).catch(() => null);
+      }
+      if (!q?.nodeId) throw new Error('No encontré el input de archivo en WhatsApp Web.');
+      await chrome.debugger.sendCommand(dbg, 'DOM.setFileInputFiles', { nodeId: q.nodeId, files: [filePath] });
+    } finally {
+      await chrome.debugger.detach(dbg).catch(() => {});
+    }
+
+    // Espera a que aparezca la vista previa con el botón Enviar y hace clic real vía CDP (WhatsApp ignora .click() sintético).
+    let sent = false;
+    for (let i = 0; i < 30; i++) {
+      await sleep(700);
+      const hit = await execInTab(tab.id, (cap) => {
+        const sendIcon = document.querySelector('div[role="button"][aria-label^="Enviar"], div[role="button"][aria-label^="Send"], button[aria-label^="Enviar"], button[aria-label^="Send"], [data-icon="send"], [data-icon="wds-ic-send-filled"]');
+        if (!sendIcon) return null;
+        if (cap) {
+          const box = document.querySelector('div[contenteditable="true"][data-lexical-editor="true"], div[contenteditable="true"][aria-label*="comentario" i], div[contenteditable="true"][aria-label*="caption" i]');
+          if (box && !box.innerText.trim()) {
+            box.focus();
+            document.execCommand('insertText', false, cap);
+          }
+        }
+        const clickable = sendIcon.closest('button, [role="button"]') || sendIcon;
+        const r = clickable.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) return null;
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      }, [caption]);
+      if (hit?.x && hit?.y) {
+        const dbgSend = { tabId: tab.id };
+        try {
+          await chrome.debugger.attach(dbgSend, '1.3');
+          await chrome.debugger.sendCommand(dbgSend, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: hit.x, y: hit.y, button: 'left', clickCount: 1 });
+          await chrome.debugger.sendCommand(dbgSend, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: hit.x, y: hit.y, button: 'left', clickCount: 1 });
+        } finally {
+          await chrome.debugger.detach(dbgSend).catch(() => {});
+        }
+        await sleep(600);
+        // Verifica que la vista previa se haya cerrado tras el clic real.
+        const stillOpen = await execInTab(tab.id, () => Boolean(document.querySelector('div[role="button"][aria-label^="Enviar"], div[role="button"][aria-label^="Send"]')));
+        if (!stillOpen) { sent = true; break; }
+        await sendRealKey(tab.id, 'Enter').catch(() => {});
+        sent = true;
+        break;
+      }
+    }
+    if (!sent) throw new Error('El archivo se cargó pero no apareció el botón Enviar a tiempo.');
+    return { ok: true, tabId: tab.id, filePath };
+  }
+  if (action === 'obs_add') {
+    const id = String(params.id || `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`);
+    const watch = {
+      id,
+      label: String(params.label || params.matchText || params.urlMatch || 'Pestaña').slice(0, 80),
+      tabId: params.tabId ? Number(params.tabId) : null,
+      urlMatch: String(params.urlMatch || '').trim(),
+      selector: String(params.selector || '').trim(),
+      matchText: String(params.matchText || '').trim(),
+      goneText: String(params.goneText || '').trim(),
+      once: params.once !== false,
+      createdAt: new Date().toISOString()
+    };
+    if (!watch.matchText && !watch.goneText) {
+      throw new Error('Indica matchText o goneText para observar.');
+    }
+    const list = await getTabWatches();
+    const next = [...list.filter((w) => w.id !== id), watch];
+    await saveTabWatches(next);
+    const attached = await attachWatchMatchingTabs(watch);
+    return { ok: true, watch, attachedTabs: attached };
+  }
+  if (action === 'obs_remove') {
+    const id = String(params.id || '').trim();
+    const list = await getTabWatches();
+    await saveTabWatches(list.filter((w) => w.id !== id));
+    const tabs = await chrome.tabs.query({}).catch(() => []);
+    for (const t of tabs) {
+      if (!t.id || !/^https?:/i.test(t.url || '')) continue;
+      execInTab(t.id, (wid) => {
+        try { window.__corvyWatches?.[wid]?.disconnect(); delete window.__corvyWatches?.[wid]; } catch {}
+      }, [id]).catch(() => {});
+    }
+    return { ok: true, removed: id };
+  }
+  if (action === 'obs_list') {
+    return { watches: await getTabWatches() };
+  }
+  if (action === 'wa_watch_start') {
+    const tab = await findWhatsAppTab(params.tabId);
+    const ok = await attachWaObserver(tab.id);
+    return { ok, tabId: tab.id };
+  }
   if (action === 'reload_ext') {
     setTimeout(() => chrome.runtime.reload(), 120);
     return { reloading: true };
   }
   throw new Error(`Acción desconocida: ${action}`);
+}
+
+async function getTabWatches() {
+  const { tabWatches } = await chrome.storage.local.get('tabWatches');
+  return Array.isArray(tabWatches) ? tabWatches : [];
+}
+async function saveTabWatches(list) {
+  await chrome.storage.local.set({ tabWatches: list });
+}
+
+function sendWsEvent(event, data) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try { ws.send(JSON.stringify({ type: 'event', event, data })); } catch {}
+  }
+}
+
+async function showWorkFrame(tabId, actionLabel = 'Trabajando') {
+  try {
+    await execInTab(tabId, (label) => {
+      let frame = document.getElementById('__corvy_work_frame');
+      if (!frame) {
+        frame = document.createElement('div');
+        frame.id = '__corvy_work_frame';
+        frame.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646;border:3px solid rgba(129,140,248,0.88);box-shadow:inset 0 0 28px rgba(129,140,248,0.38);transition:opacity .25s ease;';
+        const tag = document.createElement('div');
+        tag.id = '__corvy_work_tag';
+        tag.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:8px;background:rgba(15,18,30,0.92);color:#e0e7ff;border:1px solid rgba(129,140,248,0.65);font:600 12px/1.2 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.35);pointer-events:none;z-index:2147483647;max-width:80vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+        frame.appendChild(tag);
+        document.documentElement.appendChild(frame);
+      }
+      frame.style.opacity = '1';
+      const tag = document.getElementById('__corvy_work_tag');
+      if (tag) tag.textContent = `Corvy trabajando · ${label}`;
+      clearTimeout(window.__corvyWorkTimer);
+      window.__corvyWorkTimer = setTimeout(() => {
+        if (frame) frame.style.opacity = '0';
+        const box = document.getElementById('__corvy_target_box');
+        if (box) box.style.opacity = '0';
+        setTimeout(() => { try { frame?.remove(); box?.remove(); } catch {} }, 280);
+      }, 2400);
+    }, [actionLabel]);
+  } catch {}
+}
+
+async function attachWatchToTab(tab, watch) {
+  if (!tab?.id || !/^https?:/i.test(tab.url || '')) return false;
+  if (payLevel(tab.url) === 'pay') return false;
+  if (watch.tabId && tab.id !== watch.tabId) return false;
+  if (watch.urlMatch && !tab.url.toLowerCase().includes(watch.urlMatch.toLowerCase())) return false;
+  if (!watch.tabId && !watch.urlMatch) return false;
+  try {
+    await execInTab(tab.id, (w) => {
+      window.__corvyWatches = window.__corvyWatches || {};
+      if (window.__corvyWatches[w.id]) {
+        try { window.__corvyWatches[w.id].disconnect(); } catch {}
+      }
+      const makeRe = (pat) => {
+        if (!pat) return null;
+        try { return new RegExp(pat, 'i'); } catch { return { test: (s) => s.toLowerCase().includes(pat.toLowerCase()) }; }
+      };
+      const matchRe = makeRe(w.matchText);
+      const goneRe = makeRe(w.goneText);
+      let timer = null;
+      let fired = false;
+      const check = () => {
+        if (fired && w.once) return;
+        const root = (w.selector ? document.querySelector(w.selector) : document.body) || document.body;
+        if (!root) return;
+        const text = (root.innerText || '').replace(/\s+/g, ' ').trim();
+        const matchOk = matchRe ? matchRe.test(text) : true;
+        const goneOk = goneRe ? !goneRe.test(text) : true;
+        if (matchOk && goneOk) {
+          fired = true;
+          if (w.once) {
+            try { obs.disconnect(); } catch {}
+            delete window.__corvyWatches[w.id];
+          }
+          let snippet = '';
+          if (matchRe) {
+            const m = text.match(matchRe);
+            if (m && typeof m.index === 'number') {
+              const start = Math.max(0, m.index - 60);
+              snippet = text.slice(start, start + 220);
+            }
+          }
+          if (!snippet) snippet = text.slice(0, 220);
+          chrome.runtime.sendMessage({
+            type: 'corvy_obs_hit',
+            id: w.id,
+            url: location.href,
+            title: document.title,
+            snippet
+          }).catch(() => {});
+        }
+      };
+      const obs = new MutationObserver(() => {
+        clearTimeout(timer);
+        timer = setTimeout(check, 800);
+      });
+      obs.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+      window.__corvyWatches[w.id] = obs;
+      check();
+    }, [watch]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function attachWatchMatchingTabs(watch) {
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  let count = 0;
+  for (const t of tabs) {
+    if (await attachWatchToTab(t, watch)) count++;
+  }
+  return count;
+}
+
+async function attachWaObserver(tabId) {
+  try {
+    await execInTab(tabId, () => {
+      if (window.__corvyWaObsReady) return;
+      window.__corvyWaObsReady = true;
+      let lastSig = '';
+      let timer = null;
+      const scan = () => {
+        const pane = document.querySelector('#pane-side');
+        if (!pane) return false;
+        const rows = [...pane.querySelectorAll('[role="listitem"], [role="row"]')];
+        const chats = [];
+        for (const row of rows) {
+          const titleEl = row.querySelector('span[title][dir="auto"], span[title]');
+          const name = (titleEl?.getAttribute('title') || titleEl?.innerText || '').trim();
+          if (!name) continue;
+          const badgeEl = row.querySelector('[aria-label*="no leído"], [aria-label*="unread"], span[data-icon="unread-count"]');
+          const badgeText = badgeEl ? (badgeEl.innerText || badgeEl.getAttribute('aria-label') || '').trim() : '';
+          const timeEl = row.querySelector('div._ak8i, [data-testid="cell-frame-secondary"] > div:last-child');
+          const spans = [...row.querySelectorAll('span[dir="ltr"], span[title]')].map((s) => (s.innerText || '').trim()).filter(Boolean);
+          const preview = spans.slice(1).join(' ').replace(/\s+/g, ' ').slice(0, 140);
+          const unreadMatch = badgeText.match(/\d+/);
+          const unread = unreadMatch ? Number(unreadMatch[0]) : (badgeEl ? 1 : 0);
+          if (unread > 0) chats.push({ name, unread, time: (timeEl?.innerText || '').trim(), preview });
+        }
+        const sig = chats.map((c) => `${c.name}:${c.unread}:${c.preview}`).join('|');
+        if (chats.length > 0 && sig !== lastSig) {
+          lastSig = sig;
+          chrome.runtime.sendMessage({ type: 'corvy_wa_unread', chats, unreadCount: chats.length }).catch(() => {});
+        } else if (chats.length === 0) {
+          lastSig = '';
+        }
+        return true;
+      };
+      const startObs = () => {
+        const pane = document.querySelector('#pane-side');
+        if (!pane) return false;
+        if (window.__corvyWaObs) try { window.__corvyWaObs.disconnect(); } catch {}
+        const obs = new MutationObserver(() => {
+          clearTimeout(timer);
+          timer = setTimeout(scan, 1500);
+        });
+        obs.observe(pane, { subtree: true, childList: true, characterData: true, attributes: true });
+        window.__corvyWaObs = obs;
+        scan();
+        return true;
+      };
+      if (!startObs()) {
+        let tries = 0;
+        const iv = setInterval(() => {
+          tries++;
+          if (startObs() || tries > 30) clearInterval(iv);
+        }, 2000);
+      }
+      // Detecta interacción humana directa al enviar un mensaje en WhatsApp Web para pausar auto-respuesta en ese chat.
+      if (!window.__corvyWaHumanHook) {
+        window.__corvyWaHumanHook = true;
+        const notifyHuman = () => {
+          const header = document.querySelector('#main header');
+          const chatName = (header?.innerText || header?.querySelector('span[title]')?.getAttribute('title') || '').split('\n')[0].trim();
+          if (chatName) chrome.runtime.sendMessage({ type: 'corvy_wa_human', chatName }).catch(() => {});
+        };
+        document.addEventListener('keydown', (ev) => {
+          if (ev.isTrusted && ev.key === 'Enter' && !ev.shiftKey && ev.target?.closest?.('#main footer [contenteditable="true"]')) {
+            notifyHuman();
+          }
+        }, true);
+        document.addEventListener('click', (ev) => {
+          if (ev.isTrusted && ev.target?.closest?.('#main footer button[aria-label*="Enviar"], #main footer button[aria-label*="Send"], #main footer [data-icon="send"]')) {
+            notifyHuman();
+          }
+        }, true);
+      }
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const DEPLOY_HOSTS = [
+  { name: 'Render', re: /^https:\/\/dashboard\.render\.com\//i, serviceRe: /^https:\/\/[a-z0-9-]+\.onrender\.com/i },
+  { name: 'Vercel', re: /^https:\/\/vercel\.com\//i, serviceRe: /^https:\/\/[a-z0-9.-]+\.vercel\.app/i },
+  { name: 'GitHub Actions', re: /^https:\/\/github\.com\/[^/]+\/[^/]+\/actions/i, serviceRe: null },
+  { name: 'Expo', re: /^https:\/\/expo\.dev\//i, serviceRe: null }
+];
+
+async function attachDeployObserver(tab) {
+  if (!tab?.id || !tab.url) return false;
+  const host = DEPLOY_HOSTS.find((h) => h.re.test(tab.url));
+  if (!host) return false;
+  try {
+    await execInTab(tab.id, (platform, servicePattern) => {
+      if (window.__corvyDeployObsUrl === location.href) return;
+      window.__corvyDeployObsUrl = location.href;
+      if (window.__corvyDeployObs) try { window.__corvyDeployObs.disconnect(); } catch {}
+      const ACTIVE_RE = /\b(in progress|building|deploying|queued|en proceso|pending|running|uploading|compiling)\b/i;
+      const OK_RE = /\b(live|deployed|ready|succeeded|build succeeded|finished|deploy live)\b/i;
+      const FAIL_RE = /\b(failed|deploy failed|build failed|canceled|cancelled|error)\b/i;
+      const svcRe = servicePattern ? new RegExp(servicePattern, 'i') : null;
+      let sawActive = false;
+      let notified = false;
+      let timer = null;
+
+      const findServiceUrl = () => {
+        if (!svcRe) return '';
+        for (const a of document.querySelectorAll('a[href]')) {
+          if (svcRe.test(a.href)) return a.href;
+        }
+        return '';
+      };
+
+      const check = () => {
+        if (notified) return;
+        const text = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
+        if (!text) return;
+        if (ACTIVE_RE.test(text)) {
+          sawActive = true;
+          return;
+        }
+        if (!sawActive) return;
+        const failed = FAIL_RE.test(text);
+        const ok = !failed && OK_RE.test(text);
+        if (ok || failed) {
+          notified = true;
+          try { window.__corvyDeployObs?.disconnect(); } catch {}
+          const m = text.match(failed ? FAIL_RE : OK_RE);
+          const idx = m && typeof m.index === 'number' ? Math.max(0, m.index - 60) : 0;
+          chrome.runtime.sendMessage({
+            type: 'corvy_deploy_done',
+            platform,
+            status: failed ? 'failed' : 'ok',
+            url: location.href,
+            serviceUrl: findServiceUrl(),
+            title: document.title,
+            snippet: text.slice(idx, idx + 220)
+          }).catch(() => {});
+        }
+      };
+
+      const obs = new MutationObserver(() => {
+        clearTimeout(timer);
+        timer = setTimeout(check, 1500);
+      });
+      obs.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+      window.__corvyDeployObs = obs;
+      check();
+    }, [host.name, host.serviceRe ? host.serviceRe.source : '']);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function syncAllObservers() {
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  const watches = await getTabWatches();
+  for (const t of tabs) {
+    if (t.url && t.url.startsWith('https://web.whatsapp.com/')) {
+      attachWaObserver(t.id).catch(() => {});
+    }
+    attachDeployObserver(t).catch(() => {});
+    for (const w of watches) {
+      attachWatchToTab(t, w).catch(() => {});
+    }
+  }
 }
 
 async function findWhatsAppTab(explicitId) {
@@ -1161,6 +1688,7 @@ async function connectWs() {
         if (t) activeTab = { id: t.id, title: t.title, url: t.url };
       } catch {}
       curWs.send(JSON.stringify({ type: 'hello', browser: browserName, clientId: cfg.clientId, activeTab }));
+      syncAllObservers().catch(() => {});
     };
 
     curWs.onmessage = async (ev) => {
@@ -1219,7 +1747,54 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === 'corvy_obs_hit') {
+    (async () => {
+      const list = await getTabWatches();
+      const watch = list.find((w) => w.id === msg.id);
+      if (!watch) return;
+      if (watch.once !== false) {
+        await saveTabWatches(list.filter((w) => w.id !== msg.id));
+      }
+      sendWsEvent('tab:match', {
+        id: msg.id,
+        label: watch.label || msg.id,
+        tabId: sender?.tab?.id || watch.tabId,
+        url: msg.url,
+        title: msg.title,
+        snippet: msg.snippet
+      });
+    })().catch(() => {});
+    return;
+  }
+  if (msg?.type === 'corvy_wa_unread') {
+    sendWsEvent('wa:unread', {
+      tabId: sender?.tab?.id,
+      url: sender?.tab?.url,
+      chats: msg.chats || [],
+      unreadCount: msg.unreadCount || 0
+    });
+    return;
+  }
+  if (msg?.type === 'corvy_wa_human') {
+    sendWsEvent('wa:human_active', {
+      tabId: sender?.tab?.id,
+      chatName: msg.chatName || ''
+    });
+    return;
+  }
+  if (msg?.type === 'corvy_deploy_done') {
+    sendWsEvent('tab:deploy_done', {
+      tabId: sender?.tab?.id,
+      platform: msg.platform,
+      status: msg.status,
+      url: msg.url,
+      serviceUrl: msg.serviceUrl || '',
+      title: msg.title || '',
+      snippet: msg.snippet || ''
+    });
+    return;
+  }
   if (msg?.type === 'reconnect') {
     try { ws?.close(); } catch {}
     ws = null;
@@ -1230,6 +1805,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'get_status') {
     sendResponse({ connected });
   }
+});
+
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (info.status !== 'complete' || !tab?.url) return;
+  if (tab.url.startsWith('https://web.whatsapp.com/')) {
+    attachWaObserver(tabId).catch(() => {});
+  }
+  attachDeployObserver(tab).catch(() => {});
+  getTabWatches().then((watches) => {
+    for (const w of watches) attachWatchToTab(tab, w).catch(() => {});
+  }).catch(() => {});
 });
 
 chrome.runtime.onInstalled.addListener(() => connectWs());

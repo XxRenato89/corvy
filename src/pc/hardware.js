@@ -183,10 +183,10 @@ if (require.main === module) {
   const assert = require('assert');
   assert.strictEqual(resolveGpuXml('../secret.txt'), null, 'rechaza rutas fuera de .xml');
   Promise.all([gpuStatus(), rgbStatus()]).then(([g, r]) => {
-    // Los ayudantes de GPU AMD e iCUE son opcionales y no se publican: sin ellos solo se exige que no revienten.
+    // Los ayudantes de GPU AMD e iCUE son opcionales y no se publican: sin ellos (o con iCUE cerrado) solo se exige que no revienten.
     if (fs.existsSync(GPU_EXE)) assert.strictEqual(g.ok, true, 'gpuStatus debe responder ok');
-    if (fs.existsSync(ICUE_EXE)) assert.strictEqual(r.ok, true, 'rgbStatus debe conectar con iCUE SDK');
-    console.log(`OK hardware.js — GPU: ${g.name} (default=${g.isDefault}), iCUE: ${(r.devices || []).map((d) => d.model).join(', ')}`);
+    if (fs.existsSync(ICUE_EXE) && r.ok) assert.ok(Array.isArray(r.devices), 'rgbStatus debe devolver lista de dispositivos');
+    console.log(`OK hardware.js — GPU: ${g.name} (default=${g.isDefault}), iCUE: ${r.ok ? (r.devices || []).map((d) => d.model).join(', ') || 'conectado' : 'cerrado'}`);
     process.exit(0);
   }).catch((e) => { console.error('FALLO:', e); process.exit(1); });
 }

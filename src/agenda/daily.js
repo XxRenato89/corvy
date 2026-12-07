@@ -25,23 +25,117 @@ async function weather({ lat, lon }) {
   };
 }
 
-/** Texto del resumen. Cada parte es opcional: si una fuente falló, se omite esa línea. */
-function buildMorning({ mail = null, wx = null, city = '', pc = null }) {
-  const lines = [];
-  if (wx) lines.push(`• Clima${city ? ` en ${city}` : ''}: ${wx.now}° y ${wx.sky}, entre ${wx.min}° y ${wx.max}°${wx.rain >= 40 ? `, ${wx.rain}% de lluvia: lleva paraguas` : ''}.`);
-  if (mail) {
-    lines.push(mail.count ? `• ${mail.count} correo(s) sin leer${mail.items?.length ? `: ${mail.items.slice(0, 3).map((m) => m.subject).join(' · ')}` : ''}` : '• Bandeja al día.');
+/**
+ * Briefing matinal natural estilo asistente personal (0 tokens).
+ * Cada bloque es opcional: solo aparece si aporta información útil.
+ */
+function buildMorning({
+  ownerName = '',
+  now = new Date(),
+  mail = null,
+  wx = null,
+  city = '',
+  pc = null,
+  tasksToday = [],
+  openTasksCount = 0,
+  waPending = [],
+  waAnswered = 0,
+  prodSites = [],
+  agendaItems = []
+} = {}) {
+  const sections = [];
+  const first = String(ownerName || '').trim().split(/\s+/)[0];
+  const hr = now instanceof Date ? now.getHours() : 9;
+  const greet = hr < 12 ? 'Buenos días' : hr < 20 ? 'Buenas tardes' : 'Buenas noches';
+
+  const hasAny = Boolean(wx || mail || pc || tasksToday.length || openTasksCount || waPending.length || waAnswered || prodSites.length || agendaItems.length);
+  if (!hasAny) return '';
+  if (first) sections.push(`${greet}, ${first}. Así arranca tu día:`);
+
+  if (wx) {
+    const tip = wx.rain >= 40
+      ? ` · ${wx.rain}% lluvia (lleva paraguas)`
+      : wx.min <= 7
+        ? ' · mañana fría, abrígate'
+        : wx.max >= 30
+          ? ' · día caluroso'
+          : '';
+    sections.push(`Clima${city ? ` (${city})` : ''}: ${wx.now}° ${wx.sky} · mín ${wx.min}° / máx ${wx.max}°${tip}`);
   }
-  if (pc) lines.push(`• PC: ${pc.diskFreeGb} GB libres en disco, encendido hace ${Math.round(pc.uptimeHours)} h.`);
-  return lines.join('\n');
+
+  if (agendaItems.length) {
+    const list = agendaItems.slice(0, 3).map((e) => `  • ${e.time ? `${e.time} ` : ''}${e.title}`).join('\n');
+    sections.push(`Agenda de hoy:\n${list}`);
+  }
+
+  if (tasksToday.length || openTasksCount > 0) {
+    const lines = tasksToday.slice(0, 4).map((t) => `  • ${t}`);
+    const rest = Math.max(0, openTasksCount - tasksToday.length);
+    if (rest > 0) lines.push(`  • ${rest} pendiente(s) más sin fecha`);
+    sections.push(`Pendientes:\n${lines.join('\n')}`);
+  }
+
+  if (waPending.length || waAnswered > 0) {
+    const parts = [];
+    if (waPending.length) parts.push(`${waPending.length} chat(s) esperando tu atención (${waPending.slice(0, 3).join(', ')})`);
+    if (waAnswered > 0) parts.push(`${waAnswered} respondido(s) por Corvy`);
+    sections.push(`WhatsApp: ${parts.join(' · ')}`);
+  }
+
+  if (prodSites.length) {
+    const down = prodSites.filter((s) => s.up === false);
+    if (down.length) {
+      sections.push(`Producción (ALERTA): ${down.map((s) => `${s.name} (${s.error || 'caída'})`).join(', ')}`);
+    } else {
+      const upCount = prodSites.filter((s) => s.up === true).length;
+      if (upCount > 0) sections.push(`Producción: todo arriba (${upCount}/${prodSites.length})`);
+    }
+  }
+
+  if (mail) {
+    if (mail.count) {
+      const subjects = (mail.items || []).slice(0, 3).map((m) => `  • ${m.subject}`).join('\n');
+      sections.push(`Correo: ${mail.count} sin leer${subjects ? `\n${subjects}` : ''}`);
+    } else {
+      sections.push('Correo: bandeja al día.');
+    }
+  }
+
+  if (pc && Number.isFinite(Number(pc.diskFreeGb)) && Number(pc.diskFreeGb) < 40) {
+    sections.push(`PC: poco espacio en disco (${pc.diskFreeGb} GB libres).`);
+  }
+
+  return sections.join('\n\n');
 }
 
-module.exports = { geocode, weather, buildMorning };
+/** Genera texto y audio WAV del resumen matinal (usa gemini.textToSpeech: SpeechSynthesizer sin clave o Gemini TTS con clave). */
+async function buildMorningAudio(parts = {}, ttsOpts = {}) {
+  const text = buildMorning(parts);
+  if (!text) return { text: '', audio: null };
+  const gemini = require('../ai/gemini');
+  const audio = await gemini.textToSpeech(text.replace(/•\s*/g, ''), ttsOpts);
+  return { text, audio };
+}
+
+module.exports = { geocode, weather, buildMorning, buildMorningAudio };
 
 if (require.main === module) {
   const assert = require('assert');
-  const txt = buildMorning({ mail: { count: 2, items: [{ subject: 'Hola' }] }, wx: { now: 12, sky: 'despejado', min: 8, max: 24, rain: 60 }, city: 'Santiago', pc: { diskFreeGb: 120, uptimeHours: 30 } });
-  assert.ok(txt.includes('lleva paraguas') && txt.includes('2 correo(s)') && txt.includes('120 GB'));
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const txt = buildMorning({ ownerName: 'Alex', mail: { count: 2, items: [{ subject: 'Hola' }] }, wx: { now: 12, sky: 'despejado', min: 8, max: 24, rain: 60 }, city: 'Santiago', pc: { diskFreeGb: 25, uptimeHours: 30 }, waPending: ['equipo'] });
+  assert.ok(txt.includes('lleva paraguas') && txt.includes('2 sin leer') && txt.includes('25 GB') && txt.includes('equipo'));
   assert.strictEqual(buildMorning({}), '');
-  console.log('OK daily.js');
+  const tmpWav = path.join(os.tmpdir(), `corvy-daily-${Date.now()}.wav`);
+  buildMorningAudio({ wx: { now: 18, sky: 'despejado', min: 10, max: 24, rain: 10 } }, {
+    outPath: tmpWav,
+    apiKey: '',
+    ttsFallbackRunner: async (_t, out) => fs.writeFileSync(out, 'RIFFdaily'),
+  }).then((res) => {
+    assert.ok(res.text.includes('18°'));
+    assert.strictEqual(fs.readFileSync(tmpWav, 'utf8'), 'RIFFdaily');
+    try { fs.unlinkSync(tmpWav); } catch {}
+    console.log('OK daily.js');
+  }).catch((e) => { console.error(e); process.exit(1); });
 }

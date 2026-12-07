@@ -369,7 +369,7 @@ async function analyzeVideoOffline(url, outDir, { audioDataUrl = '' } = {}) {
   }
 }
 
-module.exports = { stitchContactSheet, buildImagesSheet, saveChosenImages, saveWaAudios, saveVideoFramesSheet, transcribeVideoAudio, analyzeVideoOffline, dedupeFrameOcr, LAST_IMAGES_PATH };
+module.exports = { stitchContactSheet, buildImagesSheet, saveChosenImages, saveWaAudios, saveVideoFramesSheet, transcribeVideoAudio, analyzeVideoOffline, dedupeFrameOcr, runOcrOnFiles, LAST_IMAGES_PATH };
 
 if (require.main === module) {
   const assert = require('assert');

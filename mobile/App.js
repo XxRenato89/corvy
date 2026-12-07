@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   AppState,
   BackHandler,
-  Image,
   Linking,
   Modal,
   Platform,
@@ -28,6 +27,8 @@ import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, 
 import DocumentScanner from 'react-native-document-scanner-plugin';
 import dgram from 'react-native-udp';
 import { WebView } from 'react-native-webview';
+import OfflineHub from './OfflineHub';
+import { syncOfflineQueue } from './offlineQueue';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: true }),
@@ -76,12 +77,14 @@ async function corvyPost(pathname, body) {
 }
 
 // Corre en segundo plano aunque la app esté cerrada: le dice al PC si saliste o llegaste a casa.
-TaskManager.defineTask(GEOFENCE_TASK, async ({ data, error }) => {
-  if (error || !data) return;
-  const state = data.eventType === Location.GeofencingEventType.Exit ? 'away'
-    : data.eventType === Location.GeofencingEventType.Enter ? 'home' : null;
-  if (state) await corvyPost('/api/presence', { state });
-});
+try {
+  TaskManager.defineTask(GEOFENCE_TASK, async ({ data, error }) => {
+    if (error || !data) return;
+    const state = data.eventType === Location.GeofencingEventType.Exit ? 'away'
+      : data.eventType === Location.GeofencingEventType.Enter ? 'home' : null;
+    if (state) await corvyPost('/api/presence', { state });
+  });
+} catch {}
 
 // ---- Corvy terminó un mensaje: notificación con sus opciones como botones y "Responder" con texto ----
 const answered = new Set(); // la misma respuesta puede llegar por la tarea y por el listener: se envía una vez
@@ -234,6 +237,7 @@ export default function App() {
   const [probed, setProbed] = useState(false);
   const [probeNonce, setProbeNonce] = useState(0);
   const [routeNote, setRouteNote] = useState('');
+  const [shareChoice, setShareChoice] = useState(null); // { text, files } para elegir qué hacer al compartir hacia Corvy
   const [pcs, setPcs] = useState([]);
   const savePcs = (list) => { setPcs(list); AsyncStorage.setItem(PCS_KEY, JSON.stringify(list)).catch(() => {}); return list; };
   /** Conecta la app a otro PC (vinculación por QR o selector del panel). */
@@ -347,9 +351,27 @@ export default function App() {
       if (Platform.OS === 'android') {
         await Notifications.setNotificationChannelAsync('corvy-alerts', {
           name: 'Avisos corvyOS',
-          importance: Notifications.AndroidImportance.HIGH,
+          importance: 4, // AndroidImportance.HIGH
           vibrationPattern: [0, 200, 100, 200],
         });
+        // Categorías interactivas de Android: responder o resolver directo desde la notificación sin abrir la app.
+        await Notifications.setNotificationCategoryAsync('corvy_wa_pending', [
+          { identifier: 'wa_resolve', buttonTitle: 'Resuelto', options: { opensAppToForeground: false } },
+          { identifier: 'wa_pause', buttonTitle: 'Pausar 15m', options: { opensAppToForeground: false } },
+          { identifier: 'wa_force_reply', buttonTitle: 'Que responda Corvy', options: { opensAppToForeground: false } },
+        ]).catch(() => {});
+        await Notifications.setNotificationCategoryAsync('corvy_practica', [
+          {
+            identifier: 'practica_log',
+            buttonTitle: 'Anotar bitácora',
+            textInput: { submitButtonTitle: 'Guardar', placeholder: '¿Qué hiciste hoy?' },
+            options: { opensAppToForeground: false },
+          },
+        ]).catch(() => {});
+        await Notifications.setNotificationCategoryAsync('corvy_reminder', [
+          { identifier: 'task_done', buttonTitle: 'Listo', options: { opensAppToForeground: false } },
+          { identifier: 'task_snooze', buttonTitle: '+1 hora', options: { opensAppToForeground: false } },
+        ]).catch(() => {});
       }
       const cur = await Notifications.getPermissionsAsync();
       const perm = cur.status === 'granted' ? cur : await Notifications.requestPermissionsAsync();
@@ -389,6 +411,26 @@ export default function App() {
       .catch(() => {});
     const sub = Notifications.addNotificationResponseReceivedListener(async (response) => {
       Haptics.selectionAsync().catch(() => {});
+      const act = response?.actionIdentifier;
+      const raw = response?.notification?.request?.content?.data || {};
+      let d = raw;
+      try { if (raw.dataString) d = { ...raw, ...JSON.parse(raw.dataString) }; } catch {}
+      if (act === 'wa_resolve' && d.chat) {
+        await corvyPost('/api/wa-auto', { action: 'resolve_chat', chat: d.chat });
+        return;
+      }
+      if (act === 'wa_pause' && d.chat) {
+        await corvyPost('/api/wa-auto', { action: 'pause_chat', chat: d.chat, minutes: 15 });
+        return;
+      }
+      if (act === 'wa_force_reply' && d.chat) {
+        await corvyPost('/api/wa-auto', { action: 'force_reply', chat: d.chat });
+        return;
+      }
+      if (act === 'practica_log' && response?.userText) {
+        await corvyPost('/api/chat/send', { chatId: 'c-avisos', value: `bitácora: ${String(response.userText).trim()}` });
+        return;
+      }
       if (await answerFromNotification(response)) return;
       if (!openFromResponse(response)) webRef.current?.reload();
     });
@@ -609,10 +651,9 @@ export default function App() {
           const d = await uploadFile(f.path, f.fileName || `archivo-${Date.now()}`, f.mimeType);
           files.push({ path: d.path, name: d.name });
         }
-        pendingShareRef.current = { text: intent.text || intent.webUrl || '', files };
         setShareMsg('');
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        flushShare();
+        setShareChoice({ text: intent.text || intent.webUrl || '', files });
       } catch (e) {
         setShareMsg(`No pude subirlo: ${e.message}`);
         setTimeout(() => setShareMsg(''), 4000);
@@ -658,28 +699,15 @@ export default function App() {
       <ExpoStatusBar style="light" backgroundColor="#0f172a" />
 
       {connError ? (
-        <View style={[styles.center, styles.offlineBox]}>
-          <Image source={require('./assets/icon.png')} style={styles.logo} />
-          <Text style={styles.title}>corvyOS sin conexión</Text>
-          <Text style={styles.sub}>
-            Probé {routes.map(routeLabel).join(', ')} y el PC no respondió. Puede estar apagado o con Corvy cerrado. «Encender PC» funciona desde el Wi-Fi de tu casa.
-          </Text>
-          <Text style={styles.errMono}>{connError}</Text>
-          <View style={styles.btnRow}>
-            <Pressable style={styles.btnPrimary} onPress={retryConnect}>
-              <Text style={styles.btnPrimaryTxt}>Reintentar</Text>
-            </Pressable>
-            <Pressable style={styles.btnSec} onPress={() => setSettingsOpen(true)}>
-              <Text style={styles.btnSecTxt}>Configurar IP</Text>
-            </Pressable>
-          </View>
-          {wol && (
-            <Pressable style={[styles.btnSec, styles.wideBtn]} onPress={wakePc} accessibilityLabel="Encender el PC con Wake-on-LAN">
-              <Text style={styles.btnSecTxt}>Encender PC</Text>
-            </Pressable>
-          )}
-          {!!wolMsg && <Text style={[styles.sub, { marginTop: 12 }]}>{wolMsg}</Text>}
-        </View>
+        <OfflineHub
+          routes={routes}
+          routeLabel={routeLabel}
+          wol={wol}
+          wolMsg={wolMsg}
+          onWakePc={wakePc}
+          onRetry={retryConnect}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
       ) : !probed ? (
         <View style={styles.center}><ActivityIndicator size="large" color="#818cf8" /></View>
       ) : (
@@ -703,6 +731,7 @@ export default function App() {
           onLoadStart={() => { webLoadedRef.current = false; overlayOpenRef.current = false; setConnError(''); setLoading(true); }}
           onLoadEnd={() => {
             webLoadedRef.current = true; setLoading(false); syncPushToken(activeBase, token); flushShare(); flushOpenChat(); refreshWol();
+            syncOfflineQueue(activeBase, authHeaders()).catch(() => {});
             // Si no entró por Tailscale, avisa un momento por dónde va.
             if (routeIdx > 0) { setRouteNote(`Conectado por ${routeLabel(activeBase)}`); setTimeout(() => setRouteNote(''), 3500); }
           }}
@@ -801,13 +830,50 @@ export default function App() {
           <View style={[styles.modalCard, { alignItems: 'center' }]}>
             <View style={styles.recDot} />
             <Text style={styles.modalTitle}>Grabando nota de voz</Text>
-            <Text style={[styles.hint, { textAlign: 'center', marginBottom: 16 }]}>Ej.: "recuérdame mañana a las 9 pagar la luz" o "comprar tinta para la impresora".</Text>
+            <Text style={[styles.hint, { textAlign: 'center', marginBottom: 16 }]}>Ej.: &ldquo;recuérdame mañana a las 9 pagar la luz&rdquo; o &ldquo;comprar tinta para la impresora&rdquo;.</Text>
             <View style={styles.btnRow}>
               <Pressable style={styles.btnSec} onPress={() => stopNote(false)}>
                 <Text style={styles.btnSecTxt}>Cancelar</Text>
               </Pressable>
               <Pressable style={styles.btnPrimary} onPress={() => stopNote(true)}>
                 <Text style={styles.btnPrimaryTxt}>Listo, enviar</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={Boolean(shareChoice)} transparent animationType="fade" onRequestClose={() => setShareChoice(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.eyebrow}>COMPARTIDO A CORVY</Text>
+            <Text style={styles.modalTitle}>¿Qué hago con esto?</Text>
+            {!!shareChoice?.text && (
+              <Text style={styles.hint} numberOfLines={2}>{shareChoice.text}</Text>
+            )}
+            <View style={{ gap: 8, marginTop: 12 }}>
+              {[
+                { label: 'Identificar / explicar (con búsqueda web)', prefix: 'Describe qué ves o de qué trata esto. Si no reconoces con certeza qué es, búscalo en internet antes de responder.' },
+                { label: 'Transcribir o resumir', prefix: 'Transcribe o resume los puntos clave de esto.' },
+                { label: 'Guardar y abrir en el chat', prefix: '' },
+                { label: 'Vigilar cambios en este enlace', prefix: 'Deja vigilando cambios en esta página con Watch Corvy:' },
+              ].map((opt) => (
+                <Pressable
+                  key={opt.label}
+                  style={styles.btnSec}
+                  onPress={() => {
+                    const sc = shareChoice;
+                    setShareChoice(null);
+                    const combined = [opt.prefix, sc?.text].filter(Boolean).join('\n');
+                    pendingShareRef.current = { text: combined, files: sc?.files || [] };
+                    flushShare();
+                  }}
+                >
+                  <Text style={styles.btnSecTxt}>{opt.label}</Text>
+                </Pressable>
+              ))}
+              <Pressable style={[styles.btnSec, { opacity: 0.7 }]} onPress={() => setShareChoice(null)}>
+                <Text style={styles.btnSecTxt}>Cancelar</Text>
               </Pressable>
             </View>
           </View>

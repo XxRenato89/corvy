@@ -1,0 +1,10 @@
+{
+  "serverUrl": "https://TU-PC.tailnet.ts.net",
+  "fallbackUrls": [
+    "http://100.x.x.x:4322"
+  ],
+  "token": "PEGAR_AQUI_EL_TOKEN_MINI",
+  "tailscaleAuthKey": "tskey-auth-OPCIONAL",
+  "autoRemoteBridge": true,
+  "pollMs": 4000
+}

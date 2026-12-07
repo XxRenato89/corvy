@@ -15,6 +15,7 @@ const { findBrowserExe } = require('../browser/browser-bridge');
 const { spawn } = require('child_process');
 const notify = require('../notifications/notify');
 const uiPrefs = require('../ui-prefs');
+const mini = require('./mini');
 
 const CATALOG = [
   'calendar.list', 'calendar.add', 'agenda.summary',
@@ -23,9 +24,11 @@ const CATALOG = [
   'tasks.add', 'tasks.done',
   'pc.windows', 'pc.focus', 'pc.close', 'pc.move', 'pc.media', 'pc.clipboard.get', 'pc.clipboard.set', 'pc.lock', 'pc.screenoff', 'pc.monitor',
   'pc.browser', 'pc.stealth', 'pc.wake',
+  'pc.mouse.move', 'pc.mouse.click', 'pc.mouse.scroll', 'pc.key.type', 'pc.key.press', 'pc.screenshot',
   'gpu.status', 'gpu.default', 'gpu.profile',
   'rgb.status', 'rgb.off', 'rgb.on',
   'phone.ring', 'phone.open_url', 'phone.clipboard',
+  'mini.list', 'mini.exec', 'mini.profile', 'mini.screenshot',
   'notify.push',
   'ui.get', 'ui.set'
 ];
@@ -77,6 +80,18 @@ async function runAction(name, params = {}, deps = {}) {
       return { ok: true, message: doPowerAction ? await doPowerAction('screenoff') : 'Pantalla apagada.' };
     case 'pc.monitor':
       return monitors.set(params.id, params.on === true);
+    case 'pc.mouse.move':
+      return gui.mouseMove(params.x, params.y);
+    case 'pc.mouse.click':
+      return gui.mouseClick(params.x, params.y, params.button, params.double);
+    case 'pc.mouse.scroll':
+      return gui.mouseScroll(params.delta);
+    case 'pc.key.type':
+      return gui.keyType(params.text, params.raw);
+    case 'pc.key.press':
+      return gui.keyPress(params.keys || params.key);
+    case 'pc.screenshot':
+      return gui.screenshot(params.path);
     case 'pc.browser': {
       const exe = findBrowserExe();
       if (!exe) return { ok: false, message: 'No encontré Brave ni Chrome instalado.' };
@@ -152,6 +167,63 @@ async function runAction(name, params = {}, deps = {}) {
       return queuePhoneAction ? queuePhoneAction('open_url', { url: params.url }) : { ok: false, message: 'Canal móvil no disponible.' };
     case 'phone.clipboard':
       return queuePhoneAction ? queuePhoneAction('clipboard', { text: params.text }) : { ok: false, message: 'Canal móvil no disponible.' };
+    case 'mini.list': {
+      const nodes = mini.list();
+      if (!nodes.length) return { ok: true, message: 'No hay nodos Mini-Corvy conectados ahora mismo.', nodes };
+      const lines = nodes.map((n) => `• ${n.name} (${n.online ? 'en línea' : 'desconectado'}) — perfil: ${n.profile}${n.tailscaleIp ? ` · ${n.tailscaleIp}` : ''}`);
+      return { ok: true, message: lines.join('\n'), nodes };
+    }
+    case 'mini.exec': {
+      try {
+        const nodeId = params.nodeId || params.id;
+        const type = params.type || 'shell';
+        const payload = params.payload || (params.command ? { command: params.command } : { ...params });
+        const cmd = mini.enqueue(nodeId, { type, payload });
+        const shouldWait = params.wait !== false && type !== 'stop';
+        if (shouldWait) {
+          const result = await mini.waitForResult(nodeId, cmd.id, params.timeoutMs || 15000);
+          if (result) {
+            return {
+              ok: result.ok !== false,
+              message: result.message || (result.ok ? 'Ejecutado.' : result.stderr || 'Error'),
+              stdout: result.stdout || '',
+              stderr: result.stderr || '',
+              data: result.data,
+              command: cmd,
+              result,
+            };
+          }
+        }
+        return { ok: true, message: `Comando encolado para ${nodeId}.`, command: cmd };
+      } catch (e) {
+        return { ok: false, message: e.message };
+      }
+    }
+    case 'mini.screenshot': {
+      try {
+        const nodeId = params.nodeId || params.id;
+        const cmd = mini.enqueue(nodeId, { type: 'screenshot', payload: {} });
+        const result = await mini.waitForResult(nodeId, cmd.id, params.timeoutMs || 15000);
+        if (!result) return { ok: false, message: `Timeout esperando captura de ${nodeId}.`, command: cmd };
+        return {
+          ok: result.ok !== false,
+          message: result.message || 'Captura recibida.',
+          path: result.data?.path || result.stdout || '',
+          command: cmd,
+          result,
+        };
+      } catch (e) {
+        return { ok: false, message: e.message };
+      }
+    }
+    case 'mini.profile': {
+      try {
+        const cmd = mini.enqueue(params.nodeId || params.id, { type: 'run_profile', payload: { profile: params.profile, url: params.url } });
+        return { ok: true, message: `Perfil "${params.profile}" enviado a ${params.nodeId || params.id}.`, command: cmd };
+      } catch (e) {
+        return { ok: false, message: e.message };
+      }
+    }
     case 'notify.push': {
       const item = notify.add(params.kind || 'system', params.title || 'Corvy', params.body || '');
       return { ok: true, message: 'Aviso enviado.', item };

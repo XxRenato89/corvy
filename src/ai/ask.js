@@ -51,7 +51,7 @@ async function runOllama(model, prompt) {
   } catch (e) { return { ok: false, error: e.message }; }
 }
 
-async function runAgy(model, task, prompt, dir) {
+async function runAgy(model, task, prompt, dir, agent) {
   const config = readJson(path.join(ROOT, 'data', 'config.json'), {});
   const r = await agy.run(model, {
     message: prompt,
@@ -59,18 +59,19 @@ async function runAgy(model, task, prompt, dir) {
     addDirs: [config.projectsDir, config.downloadDir, path.join(os.homedir(), 'Documents'), path.join(os.homedir(), 'Downloads')].filter(Boolean),
     warm: false,
     noFallback: true,
+    agent,
     task: `delegado:${task}`,
   });
   return { ...r, model };
 }
 
 /** La escalera de agy para una tarea: baja de familia si la primera no tiene cuota o se queda sin ella. */
-async function viaLadder(task, wanted, prompt, dir) {
+async function viaLadder(task, wanted, prompt, dir, agent) {
   const available = agy.catalogView().filter((m) => m.available).map((m) => m.id);
   for (let tries = 0; tries < 3; tries++) {
     const pick = ladder.choose({ wanted, task, text: prompt, quota: await agy.fetchQuota().catch(() => null), available, externalModels: [], ollamaModels: [] });
     if (pick.kind !== 'agy') return { ok: false, error: pick.reason };
-    const r = await runAgy(pick.model, task, prompt, dir);
+    const r = await runAgy(pick.model, task, prompt, dir, agent);
     if (!oc.isQuotaError(r)) return r;
     ladder.markExhausted(pick.tier);
     wanted = '';
@@ -98,7 +99,7 @@ async function delegate({ target, dir, prompt }) {
   return viaLadder(isTask ? target : 'chat', isTask ? '' : target, message, dir);
 }
 
-module.exports = { delegate, parseArgs };
+module.exports = { delegate, parseArgs, viaLadder, FORMAT };
 
 if (require.main === module) {
   const a = parseArgs(process.argv);

@@ -58,6 +58,18 @@
             </details>
           </div>
 
+          <!-- Filtros rápidos del buzón -->
+          <div v-if="inboxItems.length" class="flex flex-wrap items-center gap-1.5 mb-3">
+            <button
+              v-for="f in INBOX_FILTERS"
+              :key="f.id"
+              type="button"
+              class="min-h-7 px-2.5 rounded-lg border text-xs cursor-pointer transition-colors"
+              :class="inboxFilter === f.id ? 'border-primary bg-soft text-primary font-semibold' : 'border-border bg-surface text-muted-foreground hover:text-foreground'"
+              @click="inboxFilter = f.id"
+            >{{ f.label }}</button>
+          </div>
+
           <div v-for="g in inboxGroups" :key="g.label" class="flex flex-col gap-2 mb-4">
             <h3 class="px-1 text-2xs font-semibold tracking-[0.08em] uppercase muted">{{ g.label }}</h3>
             <div v-for="n in g.items" :key="n.id" class="relative rounded-xl overflow-hidden">
@@ -83,8 +95,15 @@
                   <template v-if="filePathOf(n)">
                     <Button as="a" size="sm" class="mt-2 no-underline" :href="downloadHref(filePathOf(n))" :download="baseName(filePathOf(n))">Descargar {{ baseName(filePathOf(n)) }}</Button>
                   </template>
-                  <p v-else-if="n.body" class="text-ui leading-relaxed opacity-85 mt-1 whitespace-pre-wrap break-words line-clamp-6">{{ n.body }}</p>
-                  <div class="flex items-center gap-1.5 mt-2.5">
+                  <p v-else-if="n.body" class="text-ui leading-relaxed opacity-90 mt-1.5 whitespace-pre-wrap break-words line-clamp-8">{{ n.body }}</p>
+                  <div class="flex flex-wrap items-center gap-1.5 mt-2.5">
+                    <button
+                      v-for="(act, label) in (n.actions || {})"
+                      :key="label"
+                      type="button"
+                      class="min-h-8 px-3 rounded-lg border border-primary/50 bg-soft text-primary text-xs font-semibold cursor-pointer hover:bg-primary hover:text-primary-foreground transition-colors"
+                      @click="runNoticeAction(n, label, act)"
+                    >{{ label }}</button>
                     <Button v-if="noticeAction(n)" size="sm" @click="noticeAction(n).run()">{{ noticeAction(n).label }}</Button>
                     <Button variant="ghost" size="sm" class="ml-auto text-xs muted" :aria-label="`Borrar aviso: ${n.title}`" @click="deleteNotice(n)">Borrar</Button>
                   </div>
@@ -183,7 +202,18 @@ import Textarea from '@/components/ui/Textarea.vue';
 import QRCode from 'qrcode';
 import TailscaleSetup from '@/components/TailscaleSetup.vue';
 
-const NOTE_KIND = { routine: 'Rutina', alert: 'Alerta', mail: 'Correo', idea: 'Idea', file: 'Archivo', system: 'Sistema' };
+const NOTE_KIND = {
+  routine: 'Rutina',
+  alert: 'Alerta',
+  mail: 'Correo',
+  idea: 'Idea',
+  file: 'Archivo',
+  system: 'Sistema',
+  morning: 'Resumen matinal',
+  weekly: 'Resumen semanal',
+  reminder: 'Recordatorio',
+  inacap: 'Estudios'
+};
 const ntfyDraft = ref('');
 const cmdkQuery = ref('');
 const cmdkSel = ref(0);
@@ -201,15 +231,54 @@ const pushStatusText = computed(() => {
 
 const fmtDate = (t) => new Date(t).toLocaleString(LOCALE, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
+const INBOX_FILTERS = [
+  { id: 'all', label: 'Todos' },
+  { id: 'unread', label: 'Sin leer' },
+  { id: 'alert', label: 'Alertas' },
+  { id: 'morning', label: 'Resumen' },
+  { id: 'wa', label: 'WhatsApp' }
+];
+const inboxFilter = ref('all');
 const inboxItems = computed(() => (store.modal?.kind === 'inbox' ? store.modal.data?.items || [] : []));
-const unreadCount = computed(() => inboxItems.value.filter((n) => !n.read).length);
+const filteredInboxItems = computed(() => {
+  const list = inboxItems.value;
+  if (inboxFilter.value === 'unread') return list.filter((n) => !n.read);
+  if (inboxFilter.value === 'alert') return list.filter((n) => n.kind === 'alert' || n.kind === 'reminder');
+  if (inboxFilter.value === 'morning') return list.filter((n) => n.kind === 'morning' || n.kind === 'weekly');
+  if (inboxFilter.value === 'wa') return list.filter((n) => /whatsapp/i.test(`${n.title} ${n.body}`));
+  return list;
+});
+const unreadCount = computed(() => {
+  if (typeof store.status?.unread === 'number') return store.status.unread;
+  return inboxItems.value.filter((n) => !n.read).length;
+});
+
+async function runNoticeAction(n, label, act) {
+  try {
+    if (act?.type === 'wa.resolve' && act.chat) await api('/api/wa-auto', 'POST', { action: 'resolve_chat', chat: act.chat });
+    else if (act?.type === 'wa.pause' && act.chat) await api('/api/wa-auto', 'POST', { action: 'pause_chat', chat: act.chat, minutes: act.min || 15 });
+    else if (act?.type === 'wa.force_reply' && act.chat) await api('/api/wa-auto', 'POST', { action: 'force_reply', chat: act.chat });
+    else if (act?.type === 'mission.approve' && act.missionId) await api('/api/missions', 'POST', { action: 'approve', id: act.missionId });
+    else if (act?.type === 'mission.cancel' && act.missionId) await api('/api/missions', 'POST', { action: 'cancel', id: act.missionId });
+    else if (act?.type === 'task.done' && act.id) await api('/api/tasks', 'POST', { action: 'done', id: act.id });
+    else if (act?.type === 'task.snooze' && act.id) await api('/api/tasks', 'POST', { action: 'snooze', id: act.id, min: act.min || 60 });
+    else {
+      await api('/api/chat/send', 'POST', { chatId: 'c-avisos', value: label });
+    }
+    toast(`Listo: ${label}`);
+    await openInboxModal();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
 const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 const inboxGroups = computed(() => {
   const now = new Date();
   const today = dayKey(now);
   const yesterday = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
   const groups = [];
-  for (const n of inboxItems.value) {
+  for (const n of filteredInboxItems.value) {
     const d = new Date(n.t);
     const k = dayKey(d);
     const label = k === today ? 'Hoy' : k === yesterday ? 'Ayer' : d.toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'short' });

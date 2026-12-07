@@ -20,6 +20,7 @@ description: Controlar el navegador del usuario (pestañas, leer WhatsApp Web / 
   - Copia esas líneas tal cual en tu respuesta: el panel las muestra como tarjetas con miniatura y el usuario reproduce con un toque (sin pasar por ti).
   - "Uno al azar" o "elige tú": marca el elegido como `[OPCION*]`, muéstralo junto a los demás y NO lo reproduzcas hasta que el usuario confirme o lo toque.
   - Para reproducir uno ya elegido: `open <url del video>` (reutiliza la pestaña) y, si lo pidió, `fullscreen`.
+- Sacar datos en lote (anuncios, catálogos, reseñas, fotos): usa la skill `scraping` (`scrape.js` sin navegador y `query "<selector>"` en la pestaña). No uses `eval`: Chrome lo bloquea casi siempre.
 - Flujo completo cuando sí hay que analizar o interactuar:
   1. `tabs` -> lista pestañas abiertas (`[id] título — url`). Si ya está abierta (ej. WhatsApp Web, Gmail, Firebase), usa su `tabId` con `focus <tabId>` o `snapshot <tabId>`.
   2. `snapshot [tabId]` -> lee texto visible, URL y elementos `[c0]`, `[c1]`, ...

@@ -24,7 +24,7 @@ function getRecentEvents(limit = 15) {
 /**
  * Registra las reacciones automáticas por defecto sobre el bus de Corvy.
  */
-function registerDefaultHandlers({ brain, notify, gui, doPowerAction, tasks, config = {} } = {}) {
+function registerDefaultHandlers({ brain, notify, gui, doPowerAction, tasks, hardware, getGamingConfig, config = {} } = {}) {
   bus.on('presence:away', async (p = {}) => {
     brain?.logEvent?.('event:presence:away');
     try {
@@ -46,16 +46,24 @@ function registerDefaultHandlers({ brain, notify, gui, doPowerAction, tasks, con
 
   bus.on('gaming:enter', async (p = {}) => {
     brain?.logEvent?.(`event:gaming:enter:${p.app || 'app'}`);
-    // Activa plan de alto rendimiento si no está ya en ese modo.
-    if (doPowerAction && config.highPerfOnGaming !== false) {
+    const gCfg = typeof getGamingConfig === 'function' ? getGamingConfig() : {};
+    // Activa plan de alto rendimiento y perfil GPU si están habilitados.
+    if (doPowerAction && gCfg.powerOnGaming !== false && config.highPerfOnGaming !== false) {
       await doPowerAction('kind', 'high').catch(() => {});
+    }
+    if (hardware?.gpuApplyXml && gCfg.gpuProfile) {
+      await hardware.gpuApplyXml(gCfg.gpuProfile).catch(() => {});
     }
   });
 
   bus.on('gaming:exit', async (p = {}) => {
     brain?.logEvent?.(`event:gaming:exit:${p.app || 'app'}`);
-    if (doPowerAction && config.highPerfOnGaming !== false) {
+    const gCfg = typeof getGamingConfig === 'function' ? getGamingConfig() : {};
+    if (doPowerAction && gCfg.powerOnGaming !== false && config.highPerfOnGaming !== false) {
       await doPowerAction('kind', 'balanced').catch(() => {});
+    }
+    if (hardware?.gpuSetDefault && gCfg.gpuRestore !== 'none') {
+      await hardware.gpuSetDefault().catch(() => {});
     }
   });
 

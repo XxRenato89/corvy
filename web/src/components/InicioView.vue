@@ -138,6 +138,8 @@
             </span>
             <ArrowRight class="size-4 text-muted-foreground" aria-hidden="true" />
           </button>
+          <WaAutoCard v-if="featureOn('whatsapp')" />
+          <DevOpsCard />
         </div>
       </div>
 
@@ -177,6 +179,8 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { api, loadStatus, openClipboardModal, openInboxModal, store, takeScreenshot, toast, toggleVoiceNote, LOCALE, featureOn } from '@/store';
 import { bucketLabel, groupLabel } from '@/lib/quota';
 import MonitorButtons from '@/components/MonitorButtons.vue';
+import WaAutoCard from '@/components/WaAutoCard.vue';
+import DevOpsCard from '@/components/DevOpsCard.vue';
 import KebabMenu from '@/components/ui/KebabMenu.vue';
 import { ArrowRight, Bell, CalendarDays, Camera, Check, ClipboardList, Cpu, FolderGit2, Headphones, Lightbulb, ListTodo, Lock, Mail, Mic, Monitor, MonitorOff, Play, Plus, SkipBack, SkipForward, Smartphone, Sparkles, SquareTerminal, Thermometer, Volume2, VolumeX } from 'lucide-vue-next';
 

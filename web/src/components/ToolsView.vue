@@ -45,13 +45,70 @@
         </span>
       </button>
     </div>
+
+    <!-- Estudio rápido de Imagen y Voz (sin API key usando agy / Windows Speech, o Gemini API directo si hay clave) -->
+    <div class="rounded-xl border border-border bg-surface-2 p-5 md:p-6 flex flex-col gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <span class="grid place-items-center w-9 h-9 rounded-lg bg-soft text-primary"><Image class="size-4.5" aria-hidden="true" /></span>
+          <div>
+            <h3 class="m-0 font-display text-base font-semibold text-foreground">Estudio rápido: Imagen y Voz</h3>
+            <p class="m-0 text-xs text-muted-foreground">Genera imágenes o audio WAV directo desde el panel.</p>
+          </div>
+        </div>
+        <span v-if="studioBackend" class="px-2.5 py-1 rounded-full border border-border text-2xs text-muted-foreground">Motor: {{ studioBackend }}</span>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <form class="flex flex-col gap-2.5" @submit.prevent="runImage">
+          <label class="text-xs font-medium text-muted-foreground">Generar imagen</label>
+          <div class="flex gap-2">
+            <input
+              v-model="imgPrompt"
+              type="text"
+              placeholder="Ej: Un cuervo minimalista estilo neón"
+              class="flex-1 min-w-0 h-10 px-3 rounded-lg border border-border bg-surface text-ui text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+            />
+            <button
+              type="submit"
+              :disabled="imgBusy || !imgPrompt.trim()"
+              class="h-10 px-4 rounded-lg bg-primary text-primary-foreground text-ui font-semibold cursor-pointer disabled:opacity-50"
+            >{{ imgBusy ? 'Creando…' : 'Crear' }}</button>
+          </div>
+          <div v-if="imgUrl" class="mt-1 flex flex-col gap-2">
+            <img :src="imgUrl" alt="Imagen generada" class="max-h-56 w-auto rounded-lg border border-border object-contain bg-surface" />
+            <a :href="imgUrl" download class="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline">
+              <Download class="size-3.5" aria-hidden="true" /> Descargar imagen
+            </a>
+          </div>
+        </form>
+
+        <form class="flex flex-col gap-2.5" @submit.prevent="runTts">
+          <label class="text-xs font-medium text-muted-foreground">Texto a voz (WAV)</label>
+          <div class="flex gap-2">
+            <input
+              v-model="ttsText"
+              type="text"
+              placeholder="Ej: Buenos días, aquí tienes tu resumen."
+              class="flex-1 min-w-0 h-10 px-3 rounded-lg border border-border bg-surface text-ui text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+            />
+            <button
+              type="submit"
+              :disabled="ttsBusy || !ttsText.trim()"
+              class="h-10 px-4 rounded-lg border border-border bg-surface text-foreground text-ui font-semibold cursor-pointer hover:border-primary disabled:opacity-50"
+            >{{ ttsBusy ? 'Generando…' : 'Hablar' }}</button>
+          </div>
+          <audio v-if="ttsUrl" :src="ttsUrl" controls class="w-full h-10 mt-1" />
+        </form>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
-import { ArrowUpRight, Code2, FileText, Globe, LayoutGrid, PenLine, Sparkles } from 'lucide-vue-next';
-import { store } from '@/store';
+import { computed, onMounted, ref } from 'vue';
+import { ArrowUpRight, Code2, Download, FileText, Globe, Image, LayoutGrid, PenLine, Sparkles } from 'lucide-vue-next';
+import { api, store, toast } from '@/store';
 
 const FILTERS = ['Todas', 'Creatividad', 'Productividad', 'Desarrollo'];
 const TOOLS = [
@@ -70,5 +127,44 @@ const shown = computed(() => TOOLS.filter((t) => filter.value === 'Todas' || t.c
 function useTool(t) {
   store.chatPrefill = { text: t.prompt, newThread: true, title: t.name, send: false };
   store.tab = 'chat';
+}
+
+const studioBackend = ref('');
+const imgPrompt = ref('');
+const imgBusy = ref(false);
+const imgUrl = ref('');
+const ttsText = ref('');
+const ttsBusy = ref(false);
+const ttsUrl = ref('');
+
+onMounted(() => {
+  api('/api/gemini/status').then((r) => { studioBackend.value = r?.backend || ''; }).catch(() => {});
+});
+
+async function runImage() {
+  if (imgBusy.value || !imgPrompt.value.trim()) return;
+  imgBusy.value = true;
+  try {
+    const r = await api('/api/gemini/image', 'POST', { prompt: imgPrompt.value.trim() });
+    imgUrl.value = r.downloadUrl || '';
+    toast('Imagen lista');
+  } catch (e) {
+    toast(`Error creando imagen: ${e.message}`);
+  } finally {
+    imgBusy.value = false;
+  }
+}
+
+async function runTts() {
+  if (ttsBusy.value || !ttsText.value.trim()) return;
+  ttsBusy.value = true;
+  try {
+    const r = await api('/api/gemini/tts', 'POST', { text: ttsText.value.trim() });
+    ttsUrl.value = r.downloadUrl || '';
+  } catch (e) {
+    toast(`Error generando voz: ${e.message}`);
+  } finally {
+    ttsBusy.value = false;
+  }
 }
 </script>
