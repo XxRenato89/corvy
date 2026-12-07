@@ -182,7 +182,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Activity, ArrowUpRight, Calendar, Folder, LayoutGrid, MessageSquare, MoreHorizontal, Plus, Search, Settings, Sparkles, Terminal, UserRound, Wrench } from 'lucide-vue-next';
 import { api, initRealtime, loadModels, loadStatus, store, toast } from '@/store';
 import AuthGate from '@/components/AuthGate.vue';
@@ -190,16 +190,17 @@ import TopBar from '@/components/TopBar.vue';
 import PcSwitcher from '@/components/PcSwitcher.vue';
 import ActivityBar from '@/components/ActivityBar.vue';
 import InicioView from '@/components/InicioView.vue';
-import AgendaView from '@/components/AgendaView.vue';
-import ControlView from '@/components/ControlView.vue';
-import IaView from '@/components/IaView.vue';
-import ConsolaView from '@/components/ConsolaView.vue';
 import ChatView from '@/components/ChatView.vue';
-import HubView from '@/components/HubView.vue';
 import ModalsOverlay from '@/components/ModalsOverlay.vue';
-import SetupWizard from '@/components/SetupWizard.vue';
-import PerfilView from '@/components/PerfilView.vue';
-import ToolsView from '@/components/ToolsView.vue';
+
+const AgendaView = defineAsyncComponent(() => import('@/components/AgendaView.vue'));
+const ControlView = defineAsyncComponent(() => import('@/components/ControlView.vue'));
+const IaView = defineAsyncComponent(() => import('@/components/IaView.vue'));
+const ConsolaView = defineAsyncComponent(() => import('@/components/ConsolaView.vue'));
+const HubView = defineAsyncComponent(() => import('@/components/HubView.vue'));
+const SetupWizard = defineAsyncComponent(() => import('@/components/SetupWizard.vue'));
+const PerfilView = defineAsyncComponent(() => import('@/components/PerfilView.vue'));
+const ToolsView = defineAsyncComponent(() => import('@/components/ToolsView.vue'));
 // Lo sirve el servidor de Corvy (carpeta assets/), no Vite.
 const LOGO = '/assets/corvy.jpg';
 

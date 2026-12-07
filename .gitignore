@@ -13,6 +13,19 @@ data/history.jsonl
 data/chats/
 data/routines.json
 data/routines-state.json
+data/watch.json
+data/wa-auto.json
+data/wa-state.json
+data/prod-health.json
+data/prod-health-state.json
+data/projects-accounts.json
+data/pc-ui-refs.json
+data/missions.json
+data/gaming.json
+data/mini-auth.json
+data/emulators.json
+data/serve.json
+data/serve-logs/
 data/instructions.md
 data/events.jsonl
 data/shortcuts.json
@@ -70,6 +83,9 @@ mobile/google-services.json
 # Generados por Corvy al arrancar con el token del panel
 extension/local-config.js
 mobile/.env
+mini-corvy/config.json
+mini-corvy/archivos/*
+!mini-corvy/archivos/.gitkeep
 
 # Ajustes personales de modelos y aprendizajes de este PC
 data/model-ladder.json
@@ -110,6 +126,14 @@ workspace/.agents/skills/*
 !workspace/.agents/skills/metodo-corby/
 !workspace/.agents/skills/metodo-de-trabajo/
 !workspace/.agents/skills/navegador/
+!workspace/.agents/skills/scraping/
+!workspace/.agents/skills/entregables/
+!workspace/.agents/skills/imagenes/
+!workspace/.agents/skills/monitoreo/
+!workspace/.agents/skills/seguridad/
+!workspace/.agents/skills/qa-web/
+!workspace/.agents/skills/base-datos/
+!workspace/.agents/skills/agentes/
 !workspace/.agents/skills/pc/
 !workspace/.agents/skills/proyecto-corvy/
 !workspace/.agents/skills/proyectos/

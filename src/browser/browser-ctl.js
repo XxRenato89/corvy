@@ -160,6 +160,18 @@ async function main() {
     params = { code: args[1], tabId: parseTabArg(args[2]) };
     const r = await call('/api/ext/exec', 'POST', { action: 'eval', params });
     console.log(typeof r.data === 'string' ? r.data : JSON.stringify(r.data, null, 2));
+    if (/unsafe-eval/.test(JSON.stringify(r.data || ''))) console.log('PISTA: este sitio bloquea eval. Usa `query "<selector css>" [campos] [tabId]`.');
+    return;
+  } else if (cmd === 'query') {
+    // query "<selector>" [text,href,src,alt,lines,@atributo] [tabId] [--limit N] -> una línea por elemento, sin duplicados
+    const limitIdx = args.indexOf('--limit');
+    const limit = limitIdx > 0 ? Number(args.splice(limitIdx, 2)[1]) || 500 : 500;
+    const fields = String(args[2] || 'text').split(',').map((s) => s.trim()).filter(Boolean);
+    params = { selector: args[1], fields, limit, tabId: parseTabArg(args[3]) };
+    if (!params.selector) throw new Error('Uso: query "<selector css>" [text,href,src,alt,lines,@atributo] [tabId] [--limit N]');
+    const r = await call('/api/ext/exec', 'POST', { action: 'query', params });
+    const rows = [...new Set(r.data || [])];
+    console.log(`FILAS ${rows.length}\n${rows.join('\n')}`);
     return;
   } else if (cmd === 'click') {
     const target = args[1] || '';
@@ -383,6 +395,69 @@ async function main() {
       params: { selector: '#main footer [contenteditable="true"]', text, tabId: d.tabId, pressEnter: true, clear: true }
     });
     console.log(`ENVIADO a "${chatName}" (verificado: el cuadro de texto quedó vacío). No lo envíes otra vez.`);
+    return;
+  } else if (cmd === 'wa-send-file') {
+    const [chatName, filePath, ...capParts] = args.slice(1).filter((x) => !x.startsWith('--'));
+    const caption = capParts.join(' ').trim();
+    if (!chatName || !filePath) throw new Error('Uso: wa-send-file "<chat>" "<ruta_archivo>" [texto]');
+    const absPath = path.resolve(filePath);
+    if (!fs.existsSync(absPath)) throw new Error(`No existe el archivo: ${absPath}`);
+    const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
+    const isOpen = (d) => !d.error && norm(`${d.chatTitle}\n${d.headerText}`).includes(norm(chatName));
+    const openChat = () => call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, limit: 5 } })
+      .then((x) => x.data || {}).catch((e) => ({ error: e.message }));
+    let d = await openChat();
+    for (let attempt = 0; attempt < 2 && !isOpen(d); attempt++) {
+      await call('/api/ext/exec', 'POST', { action: 'open', params: { url: 'https://web.whatsapp.com', active: false, waitLoad: true } }).catch(() => {});
+      await new Promise((res) => setTimeout(res, attempt ? 8000 : 4500));
+      d = await openChat();
+    }
+    if (!isOpen(d)) throw new Error(`NO_ENVIADO: no pude abrir el chat "${chatName}".`);
+    await call('/api/ext/exec', 'POST', {
+      action: 'wa_send_file',
+      params: { tabId: d.tabId, filePath: absPath, caption }
+    });
+    console.log(`ARCHIVO_ENVIADO a "${chatName}": ${path.basename(absPath)}. No lo envíes otra vez.`);
+    return;
+  } else if (cmd === 'watch-tab') {
+    const rest = args.slice(1);
+    const takeOpt = (flag) => {
+      const i = rest.indexOf(flag);
+      if (i < 0) return '';
+      const v = rest[i + 1] || '';
+      rest.splice(i, 2);
+      return v;
+    };
+    const keep = rest.includes('--keep');
+    if (keep) rest.splice(rest.indexOf('--keep'), 1);
+    const goneText = takeOpt('--gone');
+    const label = takeOpt('--label');
+    const selector = takeOpt('--selector');
+    const target = rest.shift() || '';
+    const matchText = rest.join(' ').trim();
+    if (!target || (!matchText && !goneText)) {
+      throw new Error('Uso: watch-tab <tabId|urlMatch> "<texto>" [--gone "<texto>"] [--label "<nombre>"] [--selector "<css>"] [--keep]');
+    }
+    const tabId = /^\d+$/.test(target) ? Number(target) : null;
+    const urlMatch = tabId ? '' : target;
+    const r = await call('/api/ext/exec', 'POST', {
+      action: 'obs_add',
+      params: { tabId, urlMatch, matchText, goneText, label, selector, once: !keep }
+    });
+    const w = r.data?.watch || {};
+    console.log(`OBSERVANDO [${w.id}] "${w.label}" (${r.data?.attachedTabs || 0} pestaña(s) activas)`);
+    return;
+  } else if (cmd === 'unwatch-tab') {
+    const id = args[1];
+    if (!id) throw new Error('Uso: unwatch-tab <id>');
+    await call('/api/ext/exec', 'POST', { action: 'obs_remove', params: { id } });
+    console.log(`Observador eliminado: ${id}`);
+    return;
+  } else if (cmd === 'watches') {
+    const r = await call('/api/ext/exec', 'POST', { action: 'obs_list', params: {} });
+    const list = r.data?.watches || [];
+    if (!list.length) console.log('No hay observadores activos.');
+    for (const w of list) console.log(`- [${w.id}] ${w.label} (${w.urlMatch || `tab:${w.tabId}`}) match="${w.matchText || '-'}" gone="${w.goneText || '-'}"`);
     return;
   } else if (cmd === 'wa-audios') {
     const count = Number(args[1]);

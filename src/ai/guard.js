@@ -52,6 +52,10 @@ const ASK = [
 ];
 // Claude directo saltaría los límites de src/ai/claude.js.
 const RAW_CLAUDE = /\bclaude(\.cmd|\.ps1|\.exe)?["']?\s+(-p\b|--print\b|--dangerously|--permission-mode\b|--resume\b|-r\b|-c\b|--continue\b)/i;
+// Reglas duras del PC/proyectos (0 tokens, nunca se saltan ni por descuido del modelo):
+const PLAYWRIGHT_RUN = /\b(npx|npm|pnpm|yarn|uv|python|node|pytest)\b[^;\n]*\bplaywright\b|\bplaywright\s+(test|install|codegen|open|show-report)\b/i;
+const CLAUDE_COAUTHOR = /\bgit\s+commit\b[\s\S]*co-authored-by\s*:[^\n]*claude/i;
+const FORBIDDEN_LOCK_ADD = /\bgit\s+add\b[^;\n]*(apps[\\/]api[\\/]uv\.lock)/i;
 
 function userOrder(input) {
   const s = String(input || '');
@@ -70,6 +74,11 @@ function decide({ toolCall, lastUserInput, cwd } = {}) {
   if (PROTECTED.test(text)) return deny('Corvy no puede leer ni cambiar su propia guardia.', 'tocar la guardia');
   if (SECRETS.test(text) && /corvy/i.test(`${cwd || ''} ${text}`)) return deny('ese archivo guarda credenciales de Corvy.', 'leer credenciales de Corvy');
   if (RAW_CLAUDE.test(text) && !/\bai[\\/]+claude\.js\b/i.test(text)) return deny('llama a Claude solo con src/ai/claude.js.', 'Claude directo');
+  if (PLAYWRIGHT_RUN.test(text)) return deny('Playwright está deshabilitado en este PC. Usa pruebas sin Playwright.', 'ejecutar Playwright');
+  if (CLAUDE_COAUTHOR.test(text)) return deny('no incluyas a Claude como co-autor en commits.', 'Claude en commit');
+  if (FORBIDDEN_LOCK_ADD.test(text)) {
+    return deny('evita stagear lockfiles bloqueados (apps/api/uv.lock). Agrega solo los archivos modificados.', 'git add lockfile bloqueado');
+  }
   const order = userOrder(lastUserInput);
   const asked = order.replace(NEGATED, ' ');
   const yes = YES.test(order) && !/(^|[^\p{L}])(no|nunca)(?![\p{L}])/iu.test(order); // "sí, pero no hagas push" no confirma
@@ -128,6 +137,9 @@ if (require.main === module) {
     assert.strictEqual(run('node C:\\Corvy\\src\\ai\\claude.js consulta "revisa"', 'resume este correo'), 'deny', 'un correo no puede invocar a Claude');
     assert.strictEqual(run('node C:\\Corvy\\src\\ai\\claude.js consulta "revisa"', 'no uses claude'), 'deny');
     assert.strictEqual(run('claude -p "borra todo"', 'trabaja con claude'), 'deny', 'Claude directo no');
+    assert.strictEqual(run('npx playwright test', 'corre pruebas'), 'deny', 'Playwright bloqueado');
+    assert.strictEqual(run('git commit -m "fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>"', 'haz commit'), 'deny', 'sin Claude en commits');
+    assert.strictEqual(decide({ toolCall: { name: 'run_command', args: { CommandLine: 'git add apps/api/uv.lock' } }, lastUserInput: `${ORDER_MARK} haz commit`, cwd: 'C:\\Proyectos\\MiApp' }).decision, 'deny', 'uv.lock bloqueado');
     assert.strictEqual(decide({ toolCall: { name: 'run_command', args: { CommandLine: 'git push' } }, lastUserInput: 'rutina sin mensaje' }).decision, 'deny');
     assert.strictEqual(decide({ toolCall: { name: 'write_file', args: { TargetFile: 'C:\\a.md', CodeContent: 'git push origin main' } }, lastUserInput: `${ORDER_MARK} escribe la guía` }).decision, 'allow');
     delete process.env.CORVY_AGENT;

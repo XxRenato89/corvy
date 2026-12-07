@@ -7,11 +7,6 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0f172a",
-    "splash": {
-      "image": "./assets/icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0f172a"
-    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.corvy.os"
@@ -19,7 +14,6 @@
     "android": {
       "package": "com.corvy.os",
       "googleServicesFile": "./google-services.json",
-      "usesCleartextTraffic": true,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -31,7 +25,10 @@
         "RECORD_AUDIO",
         "MODIFY_AUDIO_SETTINGS",
         "VIBRATE",
-        "POST_NOTIFICATIONS"
+        "POST_NOTIFICATIONS",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_MICROPHONE",
+        "WAKE_LOCK"
       ]
     },
     "web": {
@@ -73,6 +70,7 @@
         }
       ],
       "expo-sharing",
+      "expo-asset",
       [
         "expo-location",
         {
@@ -80,7 +78,15 @@
           "locationAlwaysAndWhenInUsePermission": "corvyOS usa tu ubicación solo para saber si saliste o llegaste a casa."
         }
       ],
-      "react-native-document-scanner-plugin"
+      "react-native-document-scanner-plugin",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#0f172a"
+        }
+      ]
     ],
     "scheme": "corvyos"
   }

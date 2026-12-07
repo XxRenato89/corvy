@@ -14,7 +14,10 @@ const os = require('os');
 const { spawn, execFile } = require('child_process');
 
 const HOME = os.homedir();
-const AGY_BIN = path.join(HOME, '.gemini', 'bin', 'agy.exe');
+const AGY_BIN = [
+  path.join(HOME, '.gemini', 'bin', 'agy.exe'),
+  path.join(process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local'), 'agy', 'bin', 'agy.exe')
+].find((p) => fs.existsSync(p)) || path.join(HOME, '.gemini', 'bin', 'agy.exe');
 const CLAUDE_CMD = path.join(HOME, 'AppData', 'Roaming', 'npm', 'claude.cmd');
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const MODELS_PATH = path.join(DATA_DIR, 'models.json');
@@ -59,7 +62,9 @@ function writeAgent(instructions) {
   if (prev !== body) fs.writeFileSync(AGENT_PATH, body, 'utf8');
   return prev !== body;
 }
-const agentArgs = () => (fs.existsSync(AGENT_PATH) ? ['--agent', AGENT_NAME] : []);
+const agentPath = (name) => path.join(path.dirname(AGENT_PATH), `${name}.md`);
+// name: agente de agy a usar (por defecto corvy). Los especialistas (src/ai/agents.js) corren en frío con el suyo.
+const agentArgs = (name = AGENT_NAME) => (fs.existsSync(agentPath(name)) ? ['--agent', name] : []);
 
 // Cada sesión tibia ocupa ~225 MB: pocas y por poco tiempo.
 const SESSION_IDLE_MS = 10 * 60 * 1000;
@@ -226,11 +231,11 @@ const coldRuns = new Map(); // chatId -> proceso en frío en curso
 // Windows corta la línea de comandos en ~32K caracteres: los pedidos largos entran por stdin.
 const MAX_ARG_PROMPT = 20000;
 
-function runCold(model, prompt, { cwd, addDirs = [], onDelta, onTool, chatId = null } = {}) {
+function runCold(model, prompt, { cwd, addDirs = [], onDelta, onTool, chatId = null, agent } = {}) {
   const started = Date.now();
   return new Promise((resolve) => {
     const viaStdin = prompt.length > MAX_ARG_PROMPT;
-    const args = [...(viaStdin ? ['--input-format', 'stream-json'] : []), '--output-format', 'stream-json', '--model', model, '--dangerously-skip-permissions', ...agentArgs(),
+    const args = [...(viaStdin ? ['--input-format', 'stream-json'] : []), '--output-format', 'stream-json', '--model', model, '--dangerously-skip-permissions', ...agentArgs(agent),
       '--disable-slash-commands', ...addDirs.flatMap((d) => ['--add-dir', d]), ...(viaStdin ? ['-p='] : ['-p', prompt])];
     const proc = spawn(AGY_BIN, args, { cwd, env: AGY_ENV, windowsHide: true });
     if (chatId) {
@@ -312,20 +317,49 @@ setInterval(() => {
   }
 }, 60000).unref();
 
+const SNAPSHOT_SKIP = new Set(['node_modules', '.git', '.expo', 'dist', 'build', '.next', '.venv', '__pycache__', 'android', 'ios']);
+
+/** Snapshot liviano (máx. 2 niveles / 35 entradas) para evitar turnos explorando carpetas. */
+function workspaceSnapshot(dir, maxItems = 35) {
+  if (!dir) return '';
+  const root = path.resolve(dir);
+  if (!fs.existsSync(root)) return '';
+  const items = [];
+  const walk = (cur, prefix, depth) => {
+    if (items.length >= maxItems) return;
+    let entries;
+    try { entries = fs.readdirSync(cur, { withFileTypes: true }); } catch { return; }
+    entries.sort((a, b) => (a.isDirectory() === b.isDirectory() ? a.name.localeCompare(b.name) : (a.isDirectory() ? -1 : 1)));
+    for (const ent of entries) {
+      if (items.length >= maxItems) break;
+      if (SNAPSHOT_SKIP.has(ent.name)) continue;
+      const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+      items.push(ent.isDirectory() ? `${rel}/` : rel);
+      if (ent.isDirectory() && depth < 2) walk(path.join(cur, ent.name), rel, depth + 1);
+    }
+  };
+  walk(root, '', 1);
+  if (!items.length) return '';
+  return `Estructura de ${root}:\n${items.join('\n')}`;
+}
+
 /**
  * Ejecuta un prompt. `preamble` (instrucciones largas) solo se envía la primera vez en una sesión tibia.
  * Devuelve { ok, text, error, usage, ms, warm }.
  */
-async function run(model, { preamble = '', message, chatId = null, getDelta = null, cwd: askedCwd, addDirs: askedDirs = [], onDelta, onTool, warm = true, task = '', noFallback = false } = {}) {
+async function run(model, { preamble = '', message, chatId = null, getDelta = null, cwd: askedCwd, addDirs: askedDirs = [], onDelta, onTool, warm = true, task = '', noFallback = false, agent } = {}) {
   const cwd = WORK_DIR;
-  const addDirs = [...new Set([...askedDirs, ...(askedCwd && path.resolve(askedCwd) !== WORK_DIR ? [askedCwd] : [])])];
-  const session = warm ? getWarm(model, cwd, addDirs, chatId) : null;
+  const hasProjectDir = askedCwd && path.resolve(askedCwd) !== WORK_DIR;
+  const addDirs = [...new Set([...askedDirs, ...(hasProjectDir ? [askedCwd] : [])])];
+  const snap = hasProjectDir ? workspaceSnapshot(askedCwd) : '';
+  const fullPreamble = [preamble, snap].filter(Boolean).join('\n\n');
+  const session = warm && !agent ? getWarm(model, cwd, addDirs, chatId) : null;
   let r;
   if (session) {
     if (chatId) session.chatId = chatId;
     let content;
     if (!session.primed) {
-      content = [preamble, message].filter(Boolean).join('\n\n');
+      content = [fullPreamble, message].filter(Boolean).join('\n\n');
     } else {
       const delta = typeof getDelta === 'function' ? getDelta(session.lastSeq) : '';
       content = delta ? `${delta}\n\n${message}` : message;
@@ -334,13 +368,13 @@ async function run(model, { preamble = '', message, chatId = null, getDelta = nu
     r = await session.send(content, { onDelta, onTool });
     if ((r.usage?.input_tokens || 0) > HEAVY_TURN_INPUT || (r.usage?.cache_read_tokens || 0) > 8 * HEAVY_TURN_INPUT) session.retire = true;
     // Si la sesión murió sin responder nada, reintenta en frío una vez (salvo que la detuviera el usuario).
-    if (!r.ok && !r.text && !session.alive && !session.stopped) r = await runCold(model, [preamble, message].filter(Boolean).join('\n\n'), { cwd, addDirs, onDelta, onTool, chatId });
+    if (!r.ok && !r.text && !session.alive && !session.stopped) r = await runCold(model, [fullPreamble, message].filter(Boolean).join('\n\n'), { cwd, addDirs, onDelta, onTool, chatId });
     else r.warm = true;
   } else {
-    r = await runCold(model, [preamble, message].filter(Boolean).join('\n\n'), { cwd, addDirs, onDelta, onTool, chatId });
+    r = await runCold(model, [fullPreamble, message].filter(Boolean).join('\n\n'), { cwd, addDirs, onDelta, onTool, chatId, agent });
   }
   const u = r.usage || {};
-  logUsage({ model, task, ms: r.ms, ok: r.ok, warm: !!r.warm, in: u.input_tokens || 0, out: u.output_tokens || 0, think: u.thinking_tokens || 0, cache: u.cache_read_tokens || 0 });
+  logUsage({ model, task: agent ? `agente:${agent}` : task, ms: r.ms, ok: r.ok, warm: !!r.warm, in: u.input_tokens || 0, out: u.output_tokens || 0, think: u.thinking_tokens || 0, cache: u.cache_read_tokens || 0 });
   // Sin cuota en la familia de agy: responde un modelo de opencode (gratis u OpenRouter) en vez de quedarse mudo.
   // noFallback: quien llama usa la escalera (src/ai/ladder.js), que prueba antes la otra familia de agy.
   if (!noFallback && opencode.isQuotaError(r) && process.env.CORVY_OPENCODE !== 'off') {
@@ -766,7 +800,7 @@ function discoverSkills(dirs = []) {
 module.exports = {
   lowQuotaAlerts, dropIdle, parseSkillFile, discoverSkills,
   AGY_BIN, MODELS_PATH, splitLabel, parseModelList, mergeCatalog, loadCatalog, refreshModels, catalogView,
-  run, prewarm, poolInfo, shutdown, markSessionSeq, dropChatSessions, stopChat, usageStats, usageByWeek, weekBuckets, fetchQuota, parseQuotaJson, corvySpentToday, setSessionMaxTurns, writeAgent, AGENT_PATH
+  run, prewarm, poolInfo, shutdown, markSessionSeq, dropChatSessions, stopChat, usageStats, usageByWeek, weekBuckets, fetchQuota, parseQuotaJson, corvySpentToday, setSessionMaxTurns, writeAgent, AGENT_PATH, agentPath
 };
 
 if (require.main === module) {
@@ -845,5 +879,14 @@ if (require.main === module) {
   const wk = weekBuckets([{ t: new Date(2026, 10, 26, 9).toISOString(), in: 10, out: 5 }, { t: new Date(2026, 10, 20, 9).toISOString(), in: 1 }, { t: new Date(2026, 10, 1).toISOString() }], wkNow);
   assert.deepStrictEqual([wk.thisWeek[3].calls, wk.thisWeek[3].tokens, wk.lastWeek[4].calls], [1, 15, 1]);
   assert.strictEqual(wk.thisWeek.reduce((n, d) => n + d.calls, 0) + wk.lastWeek.reduce((n, d) => n + d.calls, 0), 2, 'lo de hace un mes no cuenta');
+  const tmpSnap = fs.mkdtempSync(path.join(os.tmpdir(), 'corvy-snap-'));
+  fs.mkdirSync(path.join(tmpSnap, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(tmpSnap, 'node_modules', 'pkg'), { recursive: true });
+  fs.writeFileSync(path.join(tmpSnap, 'package.json'), '{}');
+  fs.writeFileSync(path.join(tmpSnap, 'src', 'index.js'), '');
+  const snapTxt = workspaceSnapshot(tmpSnap);
+  assert.ok(snapTxt.includes('src/') && snapTxt.includes('src/index.js') && snapTxt.includes('package.json'));
+  assert.ok(!snapTxt.includes('node_modules'), 'omite node_modules del snapshot');
+  fs.rmSync(tmpSnap, { recursive: true, force: true });
   console.log('OK agy.js');
 }

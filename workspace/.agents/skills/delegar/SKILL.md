@@ -5,6 +5,8 @@ description: Convertir una idea suelta del usuario en encargos cortos y pasarlos
 
 # Delegar: el modelo grande piensa, los chicos ejecutan
 
+> Si el pedido es de QA, seguridad, base de datos, scraping, monitoreo, imágenes o entregables, usa primero la skill `agentes`: hay un especialista listo para eso.
+
 Tú (Gemini o Claude) eres el que entiende al usuario, decide y revisa. El trabajo que no necesita el navegador ni el PC se lo pasas a un modelo más barato con un encargo corto. Así la cuota de Gemini dura más.
 
 Comando (desde la carpeta `workspace` de Corvy, que es tu carpeta de trabajo):

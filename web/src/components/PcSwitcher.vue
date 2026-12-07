@@ -91,7 +91,30 @@
           {{ pairLink ? 'Pégalo solo en tus equipos: quien lo tenga puede usar este Corvy.' : 'Necesita Tailscale encendido en este PC.' }}
         </p>
       </div>
+
+      <div class="border-t border-border pt-2 px-1 pb-1 flex flex-col gap-1.5">
+        <div class="flex items-center justify-between px-1">
+          <span class="text-[10px] font-medium tracking-[0.14em] uppercase text-muted-foreground">Mini-Corvy (pendrive)</span>
+          <span v-if="miniNodes.length" class="text-2xs text-primary">{{ miniNodes.filter((m) => m.online).length }} en línea</span>
+        </div>
+        <button
+          type="button"
+          class="min-h-9 rounded-md border border-border bg-surface-2 text-ui text-foreground cursor-pointer hover:border-border-strong"
+          @click="openMiniModal"
+        >Descargar ZIP / Enviar archivos</button>
+        <div v-for="m in miniNodes" :key="m.id" class="p-2 rounded-lg border border-border bg-surface-2 flex flex-col gap-1.5">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="w-2 h-2 rounded-full shrink-0" :class="m.online ? 'bg-primary' : 'bg-border-strong'" aria-hidden="true" />
+            <span class="text-xs font-semibold truncate">{{ m.name }}</span>
+            <span class="ml-auto text-2xs text-muted-foreground truncate">{{ m.profile }}</span>
+          </div>
+          <div class="flex flex-wrap gap-1">
+            <button type="button" class="px-2 py-1 rounded border border-border bg-surface text-2xs text-foreground cursor-pointer hover:border-border-strong" @click="runMiniProfile(m, 'remoto')">Control remoto</button>
+          </div>
+        </div>
+      </div>
     </div>
+    <MiniCorvyModal :open="miniModalOpen" @close="miniModalOpen = false; load()" />
   </div>
 </template>
 
@@ -99,10 +122,13 @@
 defineProps({ card: { type: Boolean, default: false } });
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { api, inApp, nativeSend, store, toast } from '@/store';
+import MiniCorvyModal from '@/components/MiniCorvyModal.vue';
 
 const open = ref(false);
+const miniModalOpen = ref(false);
 const busy = ref(false);
 const server = ref({ self: { name: '' }, pcs: [], pairLink: null });
+const miniNodes = ref([]);
 const form = reactive({ name: '', link: '' });
 
 const pairLink = computed(() => server.value.pairLink);
@@ -121,7 +147,12 @@ const entries = computed(() => {
 
 async function load() {
   try {
-    server.value = await api('/api/pcs');
+    const [pcsRes, miniRes] = await Promise.all([
+      api('/api/pcs'),
+      api('/api/mini').catch(() => ({ nodes: [] })),
+    ]);
+    server.value = pcsRes;
+    miniNodes.value = miniRes.nodes || [];
   } catch {
     return;
   }
@@ -129,9 +160,23 @@ async function load() {
   if (inApp) nativeSend({ type: 'sync_pcs', selfName: server.value.self?.name, pcs: server.value.pcs.map(({ name, url, token }) => ({ name, url, token })) });
 }
 
+async function runMiniProfile(node, profile) {
+  try {
+    await api('/api/mini', 'POST', { action: 'exec', nodeId: node.id, type: 'run_profile', payload: { profile } });
+    toast(`Perfil ${profile} enviado a ${node.name}`);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
 function toggle() {
   open.value = !open.value;
   if (open.value) load();
+}
+
+function openMiniModal() {
+  open.value = false;
+  miniModalOpen.value = true;
 }
 
 function go(pc) {
