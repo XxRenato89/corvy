@@ -16,6 +16,9 @@ data/routines-state.json
 data/watch.json
 data/wa-auto.json
 data/wa-state.json
+data/wa-direct-chats.json
+data/wa-session/
+data/doc-index.json
 data/prod-health.json
 data/prod-health-state.json
 data/projects-accounts.json

@@ -124,9 +124,9 @@
           :key="e.path"
           :type="e.isDir ? 'button' : undefined"
           :href="e.isDir ? undefined : downloadHref(e.path)"
-          :download="e.isDir ? undefined : e.name"
+          :download="e.isDir || isPreviewableFile(e.path) ? undefined : e.name"
           class="group w-full grid grid-cols-[1fr_auto] md:grid-cols-[1fr_96px_110px_20px] items-center gap-5 px-5 py-3.5 border-0 border-b border-border last:border-b-0 bg-transparent text-left text-foreground no-underline cursor-pointer hover:bg-muted transition-colors"
-          @click="e.isDir && loadFiles(e.path)"
+          @click="onHubFileClick($event, e)"
         >
           <span class="flex items-center gap-3.5 min-w-0">
             <span class="grid place-items-center w-10 h-10 shrink-0 rounded-lg" :class="e.isDir ? 'bg-soft-cool text-cool' : FILE_TONES[i % FILE_TONES.length]">
@@ -284,6 +284,33 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ChevronRight, FileText, Folder, Plus, Search } from 'lucide-vue-next';
 import { api, inApp, nativeSend, openMobileModal, store, toast, featureOn, LOCALE } from '@/store';
+import { IMG_RE, downloadHref, isPreviewableFile, openFileViewer } from '@/lib/fileViewer';
+
+function onHubFileClick(ev, entry) {
+  if (entry.isDir) {
+    loadFiles(entry.path);
+    return;
+  }
+  if (isPreviewableFile(entry.path)) {
+    ev.preventDefault();
+    if (IMG_RE.test(entry.path)) {
+      const imgs = filteredFiles.value.filter((x) => !x.isDir && IMG_RE.test(x.path)).map((x) => x.path);
+      openFileViewer(entry.path, imgs);
+    } else {
+      openFileViewer(entry.path);
+    }
+    return;
+  }
+  if (typeof window !== 'undefined' && window.ReactNativeWebView) {
+    ev.preventDefault();
+    window.ReactNativeWebView.postMessage(JSON.stringify({
+      type: 'share_file',
+      url: new URL(downloadHref(entry.path), location.href).href,
+      name: entry.name
+    }));
+    toast('Preparando archivo para guardar o compartir…');
+  }
+}
 
 const SUBS = computed(() => [
   { id: 'archivos', label: 'Archivos' },
@@ -322,7 +349,6 @@ function fmtWhen(ms) {
   const days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86400000);
   return days <= 0 ? 'Hoy' : days === 1 ? 'Ayer' : d.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' });
 }
-const downloadHref = (p) => `/api/download?path=${encodeURIComponent(p)}`;
 const fileInput = ref(null);
 const uploading = ref(false);
 const dragging = ref(false);

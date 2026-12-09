@@ -555,18 +555,46 @@ export default function App() {
     }
   }
 
-  // ---- Archivo del PC -> menú Compartir de Android ----
+  // ---- Archivo del PC -> menú Compartir / Guardar de Android ----
+  function mimeForName(name) {
+    const ext = String(name || '').split('.').pop().toLowerCase();
+    return ({
+      pdf: 'application/pdf',
+      pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      ppt: 'application/vnd.ms-powerpoint',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      doc: 'application/msword',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      xls: 'application/vnd.ms-excel',
+      csv: 'text/csv',
+      txt: 'text/plain',
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      webp: 'image/webp',
+      mp4: 'video/mp4',
+      mp3: 'audio/mpeg',
+      ogg: 'audio/ogg',
+      zip: 'application/zip'
+    })[ext] || 'application/octet-stream';
+  }
+
   async function shareFile({ url, name }) {
     try {
-      setShareMsg('Bajando al teléfono…');
-      const dest = new File(Paths.cache, String(name || 'archivo').replace(/[\\/:*?"<>|]+/g, '_'));
+      const safeName = String(name || 'archivo').replace(/[\\/:*?"<>|]+/g, '_');
+      setShareMsg(`Copiando ${safeName} al teléfono…`);
+      const dest = new File(Paths.cache, safeName);
       if (dest.exists) dest.delete();
-      const f = await File.downloadFileAsync(url, dest);
+      const f = await File.downloadFileAsync(url, dest, { headers: authHeaders() });
       setShareMsg('');
-      await Sharing.shareAsync(f.uri);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      await Sharing.shareAsync(f.uri, {
+        mimeType: mimeForName(safeName),
+        dialogTitle: safeName
+      });
     } catch (e) {
       setShareMsg('');
-      toWeb({ message: `No pude compartir: ${e.message}` });
+      toWeb({ message: `No pude copiar o compartir: ${e.message}` });
     }
   }
 

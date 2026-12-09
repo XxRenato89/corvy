@@ -15,8 +15,8 @@ Delegar: `node "$env:CORVY_DIR\src\ai\agents.js" entregables "<cliente>, <tema>,
 5. Links: sitio publicado, vista previa.
 
 ## Formatos
-- Excel: CSV con `;` y UTF-8 con BOM (Excel en español lo abre bien) o `.xlsx` siguiendo la skill `documentos`.
-- PDF: HTML simple → `chrome --headless --print-to-pdf=<salida.pdf> <archivo.html>`.
+- Word / Presentaciones / Excel: usa `node "$env:CORVY_DIR\src\documents\office.js"` (`create-docx`, `create-pptx`, `create-xlsx`, `convert`) con LibreOffice siguiendo la skill `documentos`.
+- PDF: desde DOCX/PPTX/XLSX con `office.js convert "<archivo>" pdf`, o desde HTML con `office.js create-docx --html "<archivo.html>" --out "<salida.pdf>"`.
 - Guardar en `Downloads\Corvy\Entregables\<cliente>\<AAAA-MM-DD>-<tema>.<ext>`.
 
 ## Reglas

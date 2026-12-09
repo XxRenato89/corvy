@@ -27,6 +27,7 @@ async function pushChatDone(chatId, chatTitle, reply, { fromPc = false, ms = 0 }
   fcm.sendPushToAll({ ...buildChatPush({ chatId, chatTitle, reply }), dataOnly: true }).catch(() => {});
 }
 const downloadsWatcher = require('../pc/downloads-watcher');
+const office = require('../documents/office');
 const meeting = require('../meetings/meeting');
 const { matchWebIntent } = require('../browser/web-intents');
 const watcher = require('../pc/watch');
@@ -36,6 +37,8 @@ const uiPrefs = require('../ui-prefs');
 const tasks = require('../agenda/tasks');
 const devices = require('../pc/devices');
 const scanner = require('../documents/scan');
+const docIndex = require('../documents/doc-index');
+const radar = require('../projects/radar');
 const voiceNote = require('../meetings/voice-note');
 const vocabulary = require('../meetings/vocabulary');
 const audioIndex = require('../meetings/audio-index');
@@ -58,9 +61,11 @@ const mini = require('./mini');
 const exportMini = require('../../scripts/export-mini');
 const actions = require('./actions');
 const waAuto = require('../browser/wa-auto');
+const waDirect = require('../browser/wa-direct');
 const emulators = require('../pc/emulators');
 const prodHealth = require('../tools/prod-health');
 const planner = require('../ai/planner');
+const pcCtl = require('../pc/pc-ctl');
 const activity = require('./activity');
 
 // MAC y broadcast de la tarjeta Ethernet: la APK los guarda para encender el PC con Wake-on-LAN cuando está apagado.
@@ -837,7 +842,7 @@ self.addEventListener('notificationclick', (e) => {
 
     if (!isAuthorizedPanelRequest(req, config.panelToken)) {
       const dlSig = urlObj.searchParams.get('dl');
-      const validDl = req.method === 'GET' && pathname === '/api/download' && dlSig && safeEq(dlSig, signToken(config.panelToken));
+      const validDl = req.method === 'GET' && (pathname === '/api/download' || pathname === '/api/office/preview') && dlSig && safeEq(dlSig, signToken(config.panelToken));
       if (!validDl) {
         return sendJson(res, 401, { ok: false, message: 'No autorizado' });
       }
@@ -1377,6 +1382,26 @@ self.addEventListener('notificationclick', (e) => {
         return sendJson(res, 400, { ok: false, message: e.message });
       }
     }
+    if (req.method === 'POST' && pathname === '/api/pc/ctl') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      const p = body.params || {};
+      try {
+        let data = null;
+        if (body.action === 'windows') data = await pcCtl.listWindows();
+        else if (body.action === 'focus') data = await pcCtl.focusWindow(p.target);
+        else if (body.action === 'move') data = await pcCtl.moveWindow(p.target, p.mode);
+        else if (body.action === 'snapshot') data = await pcCtl.snapshotUi(p.target);
+        else if (body.action === 'click') data = await pcCtl.clickAt(p.target, { right: p.right, doubleClick: p.doubleClick });
+        else if (body.action === 'drag') data = await pcCtl.dragFromTo(p.from, p.to);
+        else if (body.action === 'type') data = await pcCtl.typeText(p.text, { pressEnter: p.pressEnter });
+        else if (body.action === 'hotkey') data = await pcCtl.sendHotkey(p.combo);
+        else if (body.action === 'scroll') data = await pcCtl.scrollWheel(p.dir, p.steps);
+        else return sendJson(res, 400, { ok: false, message: 'Acción pc/ctl desconocida.' });
+        return sendJson(res, 200, { ok: true, data });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
+    }
     if (req.method === 'GET' && pathname === '/api/emulators') {
       return sendJson(res, 200, { ok: true, ...emulators.status() });
     }
@@ -1472,7 +1497,7 @@ self.addEventListener('notificationclick', (e) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/gpu') {
-      return sendJson(res, 200, { ok: true, latest: gpu.latest(), history: gpu.history(), sensors: gpu.hasSensors(), alertC: config.gpuAlertC || 0 });
+      return sendJson(res, 200, { ok: true, available: gpu.isAvailable(), latest: gpu.latest(), history: gpu.history(), sensors: gpu.hasSensors(), alertC: config.gpuAlertC || 0 });
     }
     if (req.method === 'POST' && pathname === '/api/gpu') {
       const { alertC } = JSON.parse(await readBody(req) || '{}');
@@ -1625,12 +1650,22 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       }
       const name = path.basename(filePath);
       const ext = path.extname(name).toLowerCase();
-      const mimes = { '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.txt': 'text/plain; charset=utf-8', '.zip': 'application/zip', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation', '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav' };
+      const mimes = {
+        '.pdf': 'application/pdf',
+        '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.avif': 'image/avif',
+        '.txt': 'text/plain; charset=utf-8', '.zip': 'application/zip', '.rtf': 'application/rtf',
+        '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.odt': 'application/vnd.oasis.opendocument.text',
+        '.ppt': 'application/vnd.ms-powerpoint', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation', '.odp': 'application/vnd.oasis.opendocument.presentation',
+        '.xls': 'application/vnd.ms-excel', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.ods': 'application/vnd.oasis.opendocument.spreadsheet',
+        '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav',
+        '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg', '.mkv': 'video/x-matroska'
+      };
       const mime = mimes[ext] || 'application/octet-stream';
       const size = fs.statSync(filePath).size;
+      const canInline = /^(image|audio|video)\//.test(mime) || mime === 'application/pdf';
       const headers = {
         'Content-Type': mime,
-        'Content-Disposition': `${urlObj.searchParams.get('inline') === '1' && /^(image|audio)\//.test(mime) ? 'inline' : 'attachment'}; filename="${name}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        'Content-Disposition': `${urlObj.searchParams.get('inline') === '1' && canInline ? 'inline' : 'attachment'}; filename="${name}"; filename*=UTF-8''${encodeURIComponent(name)}`,
         'Accept-Ranges': 'bytes'
       };
       // Rangos: el reproductor de audio del chat los pide para adelantar o retroceder.
@@ -1644,6 +1679,26 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       }
       res.writeHead(200, { ...headers, 'Content-Length': size });
       return fs.createReadStream(filePath).pipe(res);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/office/preview') {
+      const filePath = path.resolve(urlObj.searchParams.get('path') || '');
+      if (!isAllowedPath(filePath, allowedRoots) || BLOCKED_FILES.test(filePath) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        return sendJson(res, 403, { ok: false, message: 'Archivo no disponible o bloqueado.' });
+      }
+      try {
+        const pdfPath = await office.previewPdf(filePath);
+        const size = fs.statSync(pdfPath).size;
+        const pdfName = path.basename(filePath, path.extname(filePath)) + '.pdf';
+        res.writeHead(200, {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `inline; filename="${pdfName}"; filename*=UTF-8''${encodeURIComponent(pdfName)}`,
+          'Content-Length': size
+        });
+        return fs.createReadStream(pdfPath).pipe(res);
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, message: e.message || 'No se pudo generar la vista PDF con LibreOffice.' });
+      }
     }
 
     if (req.method === 'POST' && pathname === '/api/upload') {
@@ -1677,6 +1732,46 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         try { text = await voiceNote.transcribe(p); audioIndex.put(p, text); } catch (e) { return sendJson(res, 500, { ok: false, message: `No pude transcribirlo: ${e.message}` }); }
       }
       return sendJson(res, 200, { ok: true, text });
+    }
+
+    // ---- Índice de documentos y Radar de proyectos (0 tokens) ----
+    if (req.method === 'GET' && pathname === '/api/docs/search') {
+      const q = urlObj.searchParams.get('q') || '';
+      const limit = Math.min(20, Math.max(1, Number(urlObj.searchParams.get('limit')) || 8));
+      return sendJson(res, 200, { ok: true, results: docIndex.search(q, { limit }) });
+    }
+    if (req.method === 'GET' && pathname === '/api/radar') {
+      const snap = await radar.snapshot({ projectsDirs: [PROYECTOS_DIR, path.join(os.homedir(), 'Desktop')] });
+      return sendJson(res, 200, { ok: true, ...snap });
+    }
+
+    // ---- WhatsApp independiente del navegador (Baileys en segundo plano) ----
+    if (req.method === 'GET' && pathname === '/api/wa-direct') {
+      return sendJson(res, 200, { ok: true, ...waDirect.status(), recent: waDirect.getRecent(10) });
+    }
+    if (req.method === 'POST' && pathname === '/api/wa-direct') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      try {
+        if (body.action === 'connect') return sendJson(res, 200, { ok: true, ...(await waDirect.connect()) });
+        if (body.action === 'disconnect') return sendJson(res, 200, { ok: true, ...(await waDirect.disconnect({ logout: false })) });
+        if (body.action === 'logout') return sendJson(res, 200, { ok: true, ...(await waDirect.disconnect({ logout: true })) });
+        if (body.action === 'chats') return sendJson(res, 200, { ok: true, chats: waDirect.listChats() });
+        if (body.action === 'send') {
+          const r = await waDirect.sendText(body.chat, body.text);
+          return sendJson(res, 200, { ok: true, ...r });
+        }
+        if (body.action === 'send_file') {
+          const filePath = path.resolve(String(body.path || ''));
+          if (!isAllowedPath(filePath, allowedRoots) || BLOCKED_FILES.test(filePath)) {
+            return sendJson(res, 403, { ok: false, message: 'Archivo bloqueado o fuera de rutas permitidas.' });
+          }
+          const r = await waDirect.sendFile(body.chat, filePath, body.caption || '');
+          return sendJson(res, 200, { ok: true, ...r });
+        }
+        return sendJson(res, 400, { ok: false, message: 'Acción wa-direct desconocida.' });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, message: e.message });
+      }
     }
 
     // ---- Pendientes y recordatorios ----
@@ -1801,7 +1896,8 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         ok: true,
         state: typeof getGamingState === 'function' ? getGamingState() : { active: false },
         config: gaming.loadConfig(),
-        gpuProfiles: hardware?.listGpuProfiles ? hardware.listGpuProfiles() : []
+        gpuProfiles: hardware?.listGpuProfiles ? hardware.listGpuProfiles() : [],
+        steamInstalled: typeof gaming.findSteamPath === 'function' ? Boolean(gaming.findSteamPath()) : false
       });
     }
     if (req.method === 'POST' && pathname === '/api/gaming') {
@@ -1944,6 +2040,16 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       const id = urlObj.searchParams.get('id') || '';
       const chat = brain.getChat(id);
       if (!chat) return sendJson(res, 404, { ok: false, message: 'Conversación no encontrada.' });
+      // Respaldo para turnos antiguos del Planificador guardados antes de persistir missionId.
+      const needsMission = (chat.turns || []).some((t) => !t.missionId && (t.task === 'plan' || (t.actions || []).includes('planner')));
+      if (needsMission) {
+        const chatMissions = planner.loadMissions().filter((m) => m.chatId === id);
+        for (const t of chat.turns || []) {
+          if (t.missionId || !(t.task === 'plan' || (t.actions || []).includes('planner'))) continue;
+          const hit = chatMissions.find((m) => (m.title && (t.a || '').includes(m.title)) || (m.goal && t.q === m.goal));
+          if (hit) t.missionId = hit.id;
+        }
+      }
       const jobs = [...chatJobs.values()]
         .filter((j) => j.chatId === id && (j.status === 'queued' || j.status === 'running'))
         .sort((a, b) => a.createdAt - b.createdAt)
@@ -1989,11 +2095,34 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       pruneJobs();
       const body = JSON.parse(await readBody(req, 200000) || '{}');
       // Atajo enseñado ("cuando diga X haz Y"): se procesa lo que representa, por las mismas vías que si lo escribiera.
-      const typed = String(body.value || '').trim();
+      let typed = String(body.value || '').trim();
+      let attachments = Array.isArray(body.attachments) ? body.attachments.filter(p => typeof p === 'string' && isAllowedPath(p, allowedRoots) && fs.existsSync(p)) : [];
+      if (!typed && !attachments.length) return sendJson(res, 400, { ok: false, message: 'Escribe un mensaje o adjunta un archivo.' });
+
+      // Comandos de voz (app móvil / notas de voz): transcribir primero en el servidor para que router,
+      // acciones rápidas, planificador y guardia reciban la orden real en vez de "Transcribe este mensaje de voz...".
+      const isVoiceOrder = attachments.length === 1
+        && /\.(m4a|ogg|oga|opus|mp3|wav|webm|aac)$/i.test(attachments[0])
+        && (body.voiceCommand === true || !typed || /^transcribe este mensaje de voz/i.test(typed));
+      let voiceAudioPath = '';
+      if (isVoiceOrder) {
+        voiceAudioPath = attachments[0];
+        let heard = '';
+        try { heard = await voiceNote.transcribe(voiceAudioPath, { punctuation: true, preferWhisper: true }); } catch {}
+        if (!heard) {
+          const chat0 = brain.ensureChat(body.chatId);
+          const job0 = `j${chatJobSeq++}-${Date.now().toString(36)}`;
+          const msg = 'No pude escuchar una instrucción clara en el audio. Intenta hablar un poco más cerca del micrófono.';
+          brain.appendChatTurn(chat0.id, { q: '(mensaje de voz sin audio claro)', a: msg, engine: 'Voz', task: 'chat', actions: ['voice:empty'] });
+          chatJobs.set(job0, { id: job0, chatId: chat0.id, chatTitle: chat0.title, status: 'done', engine: 'Voz', task: 'chat', reason: '0 tokens', text: '(mensaje de voz)', message: msg, actions: ['voice:empty'], partial: '', step: '', ms: 0, createdAt: Date.now() });
+          return sendJson(res, 200, { ok: true, jobId: job0, chatId: chat0.id, chatTitle: chat0.title, engine: 'Voz', task: 'chat' });
+        }
+        typed = heard;
+        attachments = [];
+      }
+
       const shortcut = brain.findShortcut(typed);
       const text = shortcut?.prompt || typed;
-      const attachments = Array.isArray(body.attachments) ? body.attachments.filter(p => typeof p === 'string' && isAllowedPath(p, allowedRoots) && fs.existsSync(p)) : [];
-      if (!text && !attachments.length) return sendJson(res, 400, { ok: false, message: 'Escribe un mensaje o adjunta un archivo.' });
       const promptText = text || 'Analiza los archivos adjuntos y dime qué contienen o qué puedo hacer con ellos.';
       const chat = brain.ensureChat(body.chatId);
       const chatId = chat.id;
@@ -2067,6 +2196,26 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       // Pendientes y recordatorios ("recuérdame en 20 min…", "anota pendiente…", "mis pendientes", "listo 2").
       const taskIntent = plain ? tasks.matchIntent(text) : null;
       if (taskIntent) return localReply(tasks.apply(taskIntent), 'Pendientes', 'chat', `tasks:${taskIntent.type}`);
+
+      // "busca el documento que habla de X": índice automático de descargas/documentos (0 tokens).
+      const docIntent = plain ? docIndex.matchIntent(text) : null;
+      if (docIntent) {
+        const hits = docIndex.search(docIntent.query, { limit: 6 }).filter((h) => isAllowedPath(h.path, allowedRoots) && !BLOCKED_FILES.test(h.path));
+        if (hits.length) {
+          const lines = hits.map((h) => `• ${h.name}${h.tags?.length ? ` [${h.tags.slice(0, 3).join(', ')}]` : ''}\n[ARCHIVO: ${h.path}]`);
+          const reply = `Encontré ${hits.length} documento(s) para "${docIntent.query}":\n${lines.join('\n')}`;
+          const files = hits.map((h) => h.path);
+          const { chat: updated } = brain.appendChatTurn(chatId, { q: promptText, a: reply, engine: 'Índice docs', task: 'files', actions: ['doc:search'], files });
+          chatJobs.set(jobId, { id: jobId, chatId, chatTitle: updated.title, status: 'done', engine: 'Índice docs', task: 'files', reason: '0 tokens', text: promptText, message: reply, actions: ['doc:search'], partial: '', step: '', ms: 0, createdAt: Date.now() });
+          return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: updated.title, engine: 'Índice docs', task: 'files' });
+        }
+      }
+
+      // "radar de proyectos" / "qué servidores están corriendo" (0 tokens).
+      if (plain && radar.matchIntent(text)) {
+        const snap = await radar.snapshot({ projectsDirs: [PROYECTOS_DIR, path.join(os.homedir(), 'Desktop')] });
+        return localReply(radar.formatSummary(snap), 'Radar', 'pc', 'radar:snapshot');
+      }
 
       // "busca el audio que habla del cesfam": índice de transcripciones locales.
       const audioIntent = plain ? audioIndex.matchIntent(text) : null;

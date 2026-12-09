@@ -89,14 +89,14 @@
               <span class="grid place-items-center w-10 h-10 shrink-0 rounded-xl bg-soft text-primary"><Monitor class="size-5" aria-hidden="true" /></span>
               <div class="min-w-0 flex-1">
                 <h3 id="ini-pc" class="m-0 font-display text-lg font-semibold truncate">{{ st?.host || 'Tu PC' }}</h3>
-                <span class="text-xs text-muted-foreground">{{ st ? `${st.uptimeHours} h encendido · ${gpuState.label.toLowerCase()}` : 'Conectando…' }}</span>
+                <span class="text-xs text-muted-foreground">{{ st ? (hasGpu ? `${st.uptimeHours} h encendido · ${gpuState.label.toLowerCase()}` : `${st.uptimeHours} h encendido`) : 'Conectando…' }}</span>
               </div>
-              <KebabMenu label="Ajustes de GPU y luces">
+              <KebabMenu v-if="hasHwMenu" label="Ajustes de hardware">
                 <template #default="{ close }">
-                  <button type="button" role="menuitem" :class="MENU_ITEM" :disabled="hwBusy" @click="hwAction('gpu_default'); close()"><Cpu class="size-4" aria-hidden="true" /> GPU en Default {{ hw.gpu?.isDefault ? '(activo)' : '' }}</button>
-                  <button type="button" role="menuitem" :class="MENU_ITEM" :disabled="hwBusy" @click="hwAction('gpu_apply', 'gpu_settings.xml'); close()"><Cpu class="size-4" aria-hidden="true" /> GPU con perfil XML {{ hw.gpu && !hw.gpu.isDefault ? '(activo)' : '' }}</button>
-                  <button type="button" role="menuitem" :class="MENU_ITEM" :disabled="hwBusy" @click="hwAction(hw.rgb?.off ? 'rgb_on' : 'rgb_off'); close()"><Lightbulb class="size-4" aria-hidden="true" /> {{ hw.rgb?.off ? 'Encender luces iCUE' : 'Apagar luces iCUE' }}</button>
-                  <form class="flex items-center gap-2 px-2.5 py-2 mt-1 border-t border-border text-[13px]" @submit.prevent="saveGpuAlert(); close()">
+                  <button v-if="hw.gpu?.ok" type="button" role="menuitem" :class="MENU_ITEM" :disabled="hwBusy" @click="hwAction('gpu_default'); close()"><Cpu class="size-4" aria-hidden="true" /> GPU en Default {{ hw.gpu?.isDefault ? '(activo)' : '' }}</button>
+                  <button v-if="hw.gpu?.ok && hw.gpu?.profiles?.length" type="button" role="menuitem" :class="MENU_ITEM" :disabled="hwBusy" @click="hwAction('gpu_apply', hw.gpu.profiles[0].name); close()"><Cpu class="size-4" aria-hidden="true" /> GPU con perfil XML {{ hw.gpu && !hw.gpu.isDefault ? '(activo)' : '' }}</button>
+                  <button v-if="hw.rgb?.installed" type="button" role="menuitem" :class="MENU_ITEM" :disabled="hwBusy" @click="hwAction(hw.rgb?.off ? 'rgb_on' : 'rgb_off'); close()"><Lightbulb class="size-4" aria-hidden="true" /> {{ hw.rgb?.off ? 'Encender luces iCUE' : 'Apagar luces iCUE' }}</button>
+                  <form v-if="hasGpuTemp" class="flex items-center gap-2 px-2.5 py-2 mt-1 border-t border-border text-[13px]" @submit.prevent="saveGpuAlert(); close()">
                     <Thermometer class="size-4 shrink-0" aria-hidden="true" /> Avisar sobre
                     <input v-model.number="gpuAlertC" type="number" min="0" max="110" placeholder="°C" class="w-16 min-h-8 px-2 rounded-md border border-border bg-field text-right tabular-nums" aria-label="Temperatura de aviso en grados">
                     <button type="submit" class="min-h-8 px-2.5 rounded-md bg-primary text-primary-foreground text-xs font-semibold cursor-pointer">OK</button>
@@ -115,14 +115,14 @@
                 </div>
               </div>
             </div>
-            <div class="grid grid-cols-2 gap-2.5 pt-4 border-t border-border">
+            <div class="grid gap-2.5 pt-4 border-t border-border" :class="devs.headset?.level != null ? 'grid-cols-2' : 'grid-cols-1'">
               <div class="flex items-center gap-2.5 min-w-0">
                 <Smartphone class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span class="min-w-0"><span class="block text-xs text-muted-foreground">Celular</span><span class="block text-sm font-semibold tabular-nums truncate">{{ devs.phone ? `${devs.phone.level}%${devs.phone.charging ? ' · cargando' : ''}` : 'abre la app' }}</span></span>
               </div>
-              <div class="flex items-center gap-2.5 min-w-0">
+              <div v-if="devs.headset?.level != null" class="flex items-center gap-2.5 min-w-0">
                 <Headphones class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span class="min-w-0"><span class="block text-xs text-muted-foreground">Audífono</span><span class="block text-sm font-semibold tabular-nums truncate">{{ devs.headset?.level != null ? `${devs.headset.level}%` : 'sin lectura' }}</span></span>
+                <span class="min-w-0"><span class="block text-xs text-muted-foreground">Audífono</span><span class="block text-sm font-semibold tabular-nums truncate">{{ devs.headset.level }}%</span></span>
               </div>
             </div>
             <button type="button" class="self-start inline-flex items-center gap-1.5 text-xs font-medium text-primary bg-transparent border-0 cursor-pointer hover:underline" @click="store.tab = 'control'">Más en Control <ArrowRight class="size-3.5" aria-hidden="true" /></button>
@@ -268,21 +268,34 @@ const dayTiles = computed(() => [
   ...(featureOn('correo') ? [{ id: 'mail', icon: Mail, tone: 'bg-tertiary text-tertiary-foreground', label: 'Correo', value: today.mail == null ? '—' : String(today.mail), sub: today.mail == null ? 'Sin datos' : today.mail === 1 ? 'sin leer' : 'sin leer', go: () => goHub('correo') }] : []),
   { id: 'inbox', icon: Bell, tone: 'bg-soft text-primary', label: 'Avisos', value: String(st.value?.unread ?? 0), sub: st.value?.unread ? 'sin leer' : 'Todo leído', hot: !!st.value?.unread, go: () => openInboxModal() }
 ]);
+const hasGpu = computed(() => gpu.value?.available !== false && Boolean(gpu.value?.latest?.name));
+const hasGpuTemp = computed(() => hasGpu.value && gpu.value?.latest?.tempC != null);
+const hasHwMenu = computed(() => Boolean(hw.gpu?.ok || hw.rgb?.installed || hasGpuTemp.value));
+
 const daySummary = computed(() => {
   const parts = [];
   const n = taskList.value.length;
   parts.push(n ? `${n} ${n === 1 ? 'pendiente' : 'pendientes'}` : 'sin pendientes');
   if (st.value?.unread) parts.push(`${st.value.unread} ${st.value.unread === 1 ? 'aviso' : 'avisos'}`);
-  return `Hoy tienes ${parts.join(' y ')}. Tu PC está ${gpuState.value.label === 'Al máximo' ? 'trabajando fuerte' : 'tranquilo'}.`;
+  const busyNow = hasGpu.value ? gpuState.value.label === 'Al máximo' : (st.value?.cpuPct ?? 0) >= 80;
+  return `Hoy tienes ${parts.join(' y ')}. Tu PC está ${busyNow ? 'trabajando fuerte' : 'tranquilo'}.`;
 });
 const pcMeters = computed(() => {
   const g = gpu.value?.latest;
-  return [
+  const rows = [
     { label: 'Procesador', value: st.value?.cpuPct != null ? `${st.value.cpuPct}%` : '—', pct: st.value?.cpuPct },
     { label: 'Memoria RAM', value: st.value ? `${st.value.ramUsedGb} de ${st.value.ramTotalGb} GB` : '—', pct: st.value?.ramPct },
-    { label: 'Disco', value: st.value ? `${st.value.diskFreeGb} GB libres` : '—', pct: st.value?.diskPct },
-    { label: 'Tarjeta de video', value: g ? `${Math.round(g.tempC ?? 0)} °C · ${Math.round(g.load ?? 0)}% uso` : '—', pct: g?.tempC != null ? Math.min(100, Math.round(g.tempC)) : 0 }
+    { label: 'Disco', value: st.value ? `${st.value.diskFreeGb} GB libres` : '—', pct: st.value?.diskPct }
   ];
+  if (hasGpu.value && g) {
+    const load = Math.round(g.load ?? 0);
+    rows.push({
+      label: 'Tarjeta de video',
+      value: g.tempC != null ? `${Math.round(g.tempC)} °C · ${load}% uso` : `${load}% uso`,
+      pct: g.tempC != null ? Math.min(100, Math.round(g.tempC)) : Math.min(100, load)
+    });
+  }
+  return rows;
 });
 const quickTiles = [
   { icon: Camera, label: 'Captura', run: () => takeScreenshot() },
@@ -393,7 +406,7 @@ onMounted(() => {
   loadAudio(); loadGpu(); loadHardware(); loadToday(); loadLearn(); loadTasks(); loadDevices(); loadLadderNow();
   gpuTimer = setInterval(() => {
     if (document.hidden || store.tab !== 'inicio') return;
-    loadGpu();
+    if (gpu.value?.available !== false) loadGpu();
     if (Date.now() - nowTick.value >= 60000) { nowTick.value = Date.now(); loadLearn(); loadTasks(); loadDevices(); }
   }, 3000);
   todayTimer = setInterval(() => { if (!document.hidden && store.tab === 'inicio') loadToday(); }, 10 * 60 * 1000);

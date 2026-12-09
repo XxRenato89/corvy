@@ -47,9 +47,20 @@ function resolveGpuXml(nameOrPath) {
   return fs.existsSync(full) ? full : null;
 }
 
+function hasIcueInstalled() {
+  if (!fs.existsSync(ICUE_EXE)) return false;
+  const dirs = [
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Corsair'),
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Corsair')
+  ];
+  return dirs.some((d) => fs.existsSync(d));
+}
+
 async function gpuStatus() {
+  const installed = fs.existsSync(GPU_EXE);
+  if (!installed) return { ok: false, installed: false, error: 'Sin helper GPU AMD', profiles: [] };
   const r = await execJson(GPU_EXE, ['status']);
-  return { ...r, profiles: listGpuProfiles() };
+  return { ...r, installed: true, profiles: listGpuProfiles() };
 }
 
 async function gpuSetDefault() {
@@ -81,10 +92,12 @@ function cleanupRgb() {
 process.on('exit', cleanupRgb);
 
 async function rgbStatus() {
-  if (rgbProc) return { ok: true, off: true, state: 'Connected', devices: rgbDevices };
+  if (rgbProc) return { ok: true, installed: true, off: true, state: 'Connected', devices: rgbDevices };
+  const installed = hasIcueInstalled();
+  if (!installed) return { ok: false, installed: false, off: false, error: 'iCUE no instalado' };
   const r = await execJson(ICUE_EXE, ['status']);
   if (r.ok && Array.isArray(r.devices)) rgbDevices = r.devices.map((d) => d.model || d);
-  return { ...r, off: false };
+  return { ...r, installed: true, off: false };
 }
 
 function rgbOff() {

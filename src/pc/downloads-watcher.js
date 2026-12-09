@@ -19,7 +19,7 @@ function normalizeRules(raw = {}) {
   };
 }
 
-function startDownloadsWatcher({ dirs = [], mediaTools, getRules, onConverted, onLargeFile, debounceMs = 1500 } = {}) {
+function startDownloadsWatcher({ dirs = [], mediaTools, getRules, onConverted, onLargeFile, onDocument, debounceMs = 1500 } = {}) {
   const watchers = [];
   const pending = new Map();
   const seen = new Map();
@@ -62,6 +62,10 @@ function startDownloadsWatcher({ dirs = [], mediaTools, getRules, onConverted, o
     if (thresholdBytes > 0 && st.size >= thresholdBytes) {
       const sizeMb = Math.round((st.size / (1024 * 1024)) * 10) / 10;
       onLargeFile?.({ filePath, name: base, sizeMb, sizeBytes: st.size });
+    }
+
+    if (/\.(pdf|docx?|pptx?|xlsx?|txt|md|csv|rtf|odt|odp)$/i.test(ext) && st.size <= 40 * 1024 * 1024) {
+      try { await onDocument?.({ filePath, name: base, ext, sizeBytes: st.size }); } catch {}
     }
   }
 

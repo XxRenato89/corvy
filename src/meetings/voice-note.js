@@ -155,13 +155,22 @@ async function transcribeGoogle(audioPath, { punctuation = true } = {}) {
   }
 }
 
+// Limpia alucinaciones típicas de Whisper en silencios y marcadores rotos.
+const HALLUCINATION_RE = /^(gracias por ver( el v[ií]deo)?|subt[ií]tulos realizados por.*|suscr[ií]bete.*|amara\.org.*|\[\u2026\]|\.{2,})$/i;
+function cleanTranscript(raw) {
+  const s = String(raw || '').replace(/\[…\]/g, '').replace(/\s+/g, ' ').trim();
+  if (!s || HALLUCINATION_RE.test(s)) return '';
+  return fixVocabulary(s);
+}
+
 async function transcribeWhisper(audioPath) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'corvy-voz-'));
   try {
     const wav = path.join(tmp, 'nota.wav');
-    await run(FFMPEG, ['-y', '-i', audioPath, '-ac', '1', '-ar', '16000', '-t', '300', wav], 60000);
+    // Normaliza volumen y filtra ruido grave (<80 Hz) para micrófonos de celular/notebook.
+    await run(FFMPEG, ['-y', '-i', audioPath, '-ac', '1', '-ar', '16000', '-af', 'highpass=f=80,dynaudnorm=f=150:g=11', '-t', '300', wav], 60000);
     const json = path.join(tmp, 'nota.json');
-    await run(WHISPER_PY, [SCRIPT, wav, path.join(tmp, 'nota.txt'), json, '1'], 240000);
+    await run(WHISPER_PY, [SCRIPT, wav, path.join(tmp, 'nota.txt'), json, '2'], 240000);
     const { segments = [] } = JSON.parse(fs.readFileSync(json, 'utf8'));
     return segments.map((s) => s.text).join(' ').replace(/\s+/g, ' ').trim();
   } finally {
@@ -169,14 +178,26 @@ async function transcribeWhisper(audioPath) {
   }
 }
 
-// punctuation:false para tramos sueltos del dictado en vivo del PC: cada tramo es un pedazo de frase, no una oración.
-async function transcribe(audioPath, { punctuation = true } = {}) {
+const hasWhisper = () => Boolean(WHISPER_PY && fs.existsSync(WHISPER_PY) && fs.existsSync(SCRIPT));
+
+// punctuation:false para tramos sueltos del dictado en vivo del PC (prioriza velocidad <1 s con Google).
+// Notas completas y comandos de voz: prioriza Whisper local (beam_size=3 + vocabulario) si está instalado; Google como respaldo.
+async function transcribe(audioPath, { punctuation = true, preferWhisper = punctuation } = {}) {
+  if (preferWhisper && hasWhisper()) {
+    try {
+      const w = cleanTranscript(await transcribeWhisper(audioPath));
+      if (w) return w;
+    } catch {}
+  }
   try {
-    const g = await transcribeGoogle(audioPath, { punctuation });
-    if (g) return fixVocabulary(g);
+    const g = cleanTranscript(await transcribeGoogle(audioPath, { punctuation }));
+    if (g) return g;
   } catch {}
-  const w = await transcribeWhisper(audioPath);
-  return fixVocabulary(w);
+  if (hasWhisper()) {
+    const w = cleanTranscript(await transcribeWhisper(audioPath));
+    if (w) return w;
+  }
+  return '';
 }
 
 module.exports = { transcribe, transcribeGoogle, transcribeWhisper, fixVocabulary, planCuts, punctuate };

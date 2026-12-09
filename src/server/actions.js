@@ -325,7 +325,10 @@ async function classifyActionWithAI(text, liveContext, runJsonClassifier) {
 module.exports = { CATALOG, runAction, matchQuickAction, classifyActionWithAI };
 
 if (require.main === module) {
-  const arg = process.argv[2];
+  const rawArgs = process.argv.slice(2);
+  const asJson = rawArgs.includes('--json');
+  const posArgs = rawArgs.filter((x) => x !== '--json');
+  const arg = posArgs[0];
   if (!arg || arg === 'test') {
     const assert = require('assert');
     assert.deepStrictEqual(matchQuickAction('haz sonar mi celular'), { action: 'phone.ring', params: {} });
@@ -341,7 +344,7 @@ if (require.main === module) {
     console.log('OK actions.js');
     process.exit(0);
   }
-  const params = process.argv[3] ? JSON.parse(process.argv[3]) : {};
+  const params = posArgs[1] ? JSON.parse(posArgs[1]) : {};
   const DAEMON_MAP = { 'rgb.off': 'rgb_off', 'rgb.on': 'rgb_on', 'pc.stealth': 'stealth_on', 'pc.wake': 'stealth_off' };
   const exec = DAEMON_MAP[arg]
     ? fetch('http://127.0.0.1:4322/api/hardware', {
@@ -351,10 +354,12 @@ if (require.main === module) {
       }).then((res) => res.json())
     : runAction(arg, params);
   exec.then((r) => {
-    console.log(JSON.stringify(r, null, 2));
+    if (asJson) console.log(JSON.stringify({ ok: r.ok !== false, data: r, error: r.ok === false ? (r.error || r.message || 'error') : null }));
+    else console.log(JSON.stringify(r, null, 2));
     process.exit(r.ok === false ? 1 : 0);
   }).catch((e) => {
-    console.error(e.message);
+    if (asJson) console.log(JSON.stringify({ ok: false, data: null, error: e.message }));
+    else console.error(e.message);
     process.exit(1);
   });
 }

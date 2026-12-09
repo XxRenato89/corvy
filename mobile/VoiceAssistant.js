@@ -123,12 +123,14 @@ export default function VoiceAssistant({
       }
 
       const chatId = `voice-${Date.now().toString(36)}`;
+      setMessage('Transcribiendo y enviando a Corvy...');
       const sendRes = await fetch(`${activeBase}/api/chat/send`, {
         method: 'POST',
         headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chatId,
-          value: 'Transcribe este mensaje de voz y responde o ejecuta lo que pido.',
+          value: '',
+          voiceCommand: true,
           attachments: [upData.path],
         }),
       });

@@ -58,7 +58,14 @@
       <div class="p-3 rounded-md bg-background border border-border">
         <div class="text-xs font-semibold text-primary mb-1.5">Archivos vinculados ({{ threadFiles.length }})</div>
         <div v-if="threadFiles.length" class="flex flex-col gap-1.5">
-          <a v-for="f in threadFiles" :key="f" :href="downloadHref(f)" :download="baseName(f)" class="font-mono tabular-nums text-2xs text-primary underline break-all">{{ baseName(f) }}</a>
+          <a
+            v-for="f in threadFiles"
+            :key="f"
+            :href="downloadHref(f)"
+            :download="isPreviewableFile(f) ? undefined : baseName(f)"
+            class="font-mono tabular-nums text-2xs text-primary underline break-all cursor-pointer"
+            @click="onFileLinkClick($event, f)"
+          >{{ baseName(f) }}</a>
         </div>
         <div v-else class="font-mono tabular-nums text-2xs text-muted-foreground">Ningún archivo vinculado aún.</div>
       </div>
@@ -155,9 +162,9 @@
         v-for="(m, idx) in displayedMessages"
         :key="msgKey(m, idx)"
         class="group shrink-0 min-w-0 text-sm leading-relaxed [overflow-wrap:anywhere]"
-        :class="m.role === 'user' ? 'self-end flex flex-col items-end max-w-[88%] md:max-w-[72%]' : 'self-start w-full flex gap-3'"
+        :class="m.role === 'user' ? 'self-end flex flex-col items-end max-w-[90%] md:max-w-[72%]' : 'self-start w-full flex gap-2 sm:gap-3'"
       >
-        <img v-if="m.role === 'bot'" :src="LOGO" alt="" class="size-8 shrink-0 rounded-full object-cover ring-1 ring-border mt-0.5" :class="m.streaming && 'ring-2 ring-primary/60'">
+        <img v-if="m.role === 'bot'" :src="LOGO" alt="" class="size-7 sm:size-8 shrink-0 rounded-full object-cover ring-1 ring-border mt-0.5" :class="m.streaming && 'ring-2 ring-primary/60'">
         <div class="min-w-0" :class="m.role === 'bot' ? 'flex-1' : 'flex flex-col items-end'">
         <!-- Cabecera de Corvy: nombre del agente activo en tiempo real, modelo y tipo de trabajo -->
         <div v-if="m.role === 'bot'" class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1.5 text-xs">
@@ -190,11 +197,10 @@
             >{{ expanded.has(msgKey(m, idx)) ? 'Ver menos' : 'Ver más' }}</button>
           </template>
         </div>
-        <ChatMarkdown v-if="m.role === 'bot' && m.displayText" :text="m.displayText" :streaming="m.streaming" />
         <MissionCard v-if="m.role === 'bot' && (m.mission || m.missionId)" :mission="m.mission" :mission-id="m.missionId" />
 
         <!-- Estado mientras trabaja: muestra qué agente está activo y su acción actual en tiempo real -->
-        <div v-if="m.step" class="mt-2 inline-flex w-fit max-w-full items-center gap-2.5 pl-2.5 pr-2 py-1.5 rounded-lg bg-surface border border-border text-xs" :title="m.step" role="status">
+        <div v-if="m.step" class="mt-2 mb-2 inline-flex flex-wrap w-fit max-w-full items-center gap-2 pl-2.5 pr-2 py-1.5 rounded-lg bg-surface border border-border text-xs" :title="m.step" role="status">
           <span class="relative flex size-3 shrink-0 items-center justify-center" aria-hidden="true">
             <span v-if="m.jobStatus === 'running'" class="absolute inset-0 rounded-full bg-primary/40 motion-safe:animate-ping"></span>
             <span class="relative size-2 rounded-full" :class="m.jobStatus === 'running' ? 'bg-primary' : 'bg-muted-foreground'"></span>
@@ -221,6 +227,8 @@
           </button>
         </div>
 
+        <ChatMarkdown v-if="m.role === 'bot' && m.displayText" :text="m.displayText" :streaming="m.streaming" />
+
         <div v-if="imagesOf(m).length" class="mt-2.5 grid gap-2 whitespace-normal" :class="imagesOf(m).length > 1 ? 'grid-cols-2' : 'grid-cols-1 max-w-105'">
           <a v-for="f in imagesOf(m)" :key="f" :href="imageHref(f)" target="_blank" class="block rounded-xl overflow-hidden border border-border bg-background" :aria-label="`Ver imagen ${baseName(f)}`" @click.prevent="openViewer(f)">
             <img :src="imageHref(f)" :alt="baseName(f)" loading="lazy" class="w-full max-h-[45dvh] object-contain">
@@ -230,32 +238,83 @@
         <AudioCard v-for="a in (m.streaming ? [] : m.audios || [])" :key="a.path" :path="a.path" :quote="a.quote" />
 
         <div v-if="chipFiles(m).length" class="flex flex-wrap gap-2 mt-2.5" :class="m.role === 'user' && 'justify-end'">
-          <a
-            v-for="f in chipFiles(m)"
-            :key="f"
-            :href="downloadHref(f)"
-            :download="baseName(f)"
-            class="inline-flex max-w-full min-w-0 items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 rounded-xl border border-border bg-surface hover:border-primary/50 text-foreground no-underline transition-colors"
-            :aria-label="`Descargar ${baseName(f)}`"
-            :title="`Descargar ${baseName(f)}`"
-          >
-            <span class="size-8 shrink-0 inline-flex items-center justify-center rounded-lg bg-primary/10 text-primary"><FileText class="size-4" aria-hidden="true" /></span>
-            <span class="min-w-0 flex flex-col leading-tight">
-              <span class="truncate text-xs font-medium">{{ baseName(f) }}</span>
-              <span class="text-2xs text-muted-foreground inline-flex items-center gap-1"><Download class="size-3" aria-hidden="true" />Descargar</span>
-            </span>
-          </a>
-          <button
-            v-for="f in (inApp ? chipFiles(m) : [])"
-            :key="`s-${f}`"
-            type="button"
-            class="inline-flex max-w-full min-w-0 items-center gap-1.5 px-3 min-h-11 rounded-xl border border-border bg-surface text-xs text-foreground cursor-pointer"
-            :aria-label="`Compartir ${baseName(f)}`"
-            @click="shareToPhone(f)"
-          >
-            <Share2 class="size-3.5 shrink-0" aria-hidden="true" />
-            <span class="truncate">Compartir</span>
-          </button>
+          <template v-for="f in chipFiles(m)" :key="f">
+            <div
+              v-if="isPreviewableFile(f)"
+              class="inline-flex max-w-full min-w-0 items-stretch rounded-xl border border-border bg-surface hover:border-primary/50 overflow-hidden transition-colors"
+            >
+              <button
+                type="button"
+                class="inline-flex min-w-0 items-center gap-2.5 pl-1.5 pr-3 py-1.5 bg-transparent border-0 text-left text-foreground cursor-pointer hover:bg-muted/50 transition-colors"
+                :aria-label="`${fileViewerMeta(f).action}: ${baseName(f)}`"
+                :title="`${fileViewerMeta(f).action}: ${baseName(f)}`"
+                @click="openViewer(f)"
+              >
+                <span class="size-8 shrink-0 inline-flex items-center justify-center rounded-lg" :class="fileViewerMeta(f).tone">
+                  <component :is="fileChipIcon(f)" class="size-4" aria-hidden="true" />
+                </span>
+                <span class="min-w-0 flex flex-col leading-tight">
+                  <span class="truncate text-xs font-medium">{{ baseName(f) }}</span>
+                  <span class="text-2xs text-primary inline-flex items-center gap-1">
+                    <component :is="getFileViewerKind(f) === 'video' ? Play : Eye" class="size-3" aria-hidden="true" />
+                    {{ fileViewerMeta(f).action }}
+                  </span>
+                </span>
+              </button>
+              <button
+                v-if="inApp"
+                type="button"
+                class="inline-flex items-center justify-center px-3 border-l border-border bg-transparent text-muted-foreground hover:text-foreground hover:bg-muted/50 border-y-0 border-r-0 cursor-pointer transition-colors"
+                :aria-label="`Guardar o compartir ${baseName(f)}`"
+                :title="`Guardar o compartir ${baseName(f)}`"
+                @click="shareToPhone(f)"
+              >
+                <Share2 class="size-4" aria-hidden="true" />
+              </button>
+              <a
+                v-else
+                :href="downloadHref(f)"
+                :download="baseName(f)"
+                class="inline-flex items-center justify-center px-2.5 border-l border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 no-underline transition-colors"
+                :aria-label="`Descargar ${baseName(f)}`"
+                :title="`Descargar ${baseName(f)}`"
+              >
+                <Download class="size-3.5" aria-hidden="true" />
+              </a>
+            </div>
+            <div
+              v-else
+              class="inline-flex max-w-full min-w-0 items-stretch rounded-xl border border-border bg-surface hover:border-primary/50 overflow-hidden transition-colors"
+            >
+              <a
+                v-if="!inApp"
+                :href="downloadHref(f)"
+                :download="baseName(f)"
+                class="inline-flex max-w-full min-w-0 items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 text-foreground no-underline transition-colors hover:bg-muted/50"
+                :aria-label="`Descargar ${baseName(f)}`"
+                :title="`Descargar ${baseName(f)}`"
+              >
+                <span class="size-8 shrink-0 inline-flex items-center justify-center rounded-lg bg-primary/10 text-primary"><FileText class="size-4" aria-hidden="true" /></span>
+                <span class="min-w-0 flex flex-col leading-tight">
+                  <span class="truncate text-xs font-medium">{{ baseName(f) }}</span>
+                  <span class="text-2xs text-muted-foreground inline-flex items-center gap-1"><Download class="size-3" aria-hidden="true" />Descargar</span>
+                </span>
+              </a>
+              <button
+                v-else
+                type="button"
+                class="inline-flex max-w-full min-w-0 items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 bg-transparent border-0 text-left text-foreground cursor-pointer hover:bg-muted/50 transition-colors"
+                :aria-label="`Guardar o compartir ${baseName(f)}`"
+                @click="shareToPhone(f)"
+              >
+                <span class="size-8 shrink-0 inline-flex items-center justify-center rounded-lg bg-primary/10 text-primary"><FileText class="size-4" aria-hidden="true" /></span>
+                <span class="min-w-0 flex flex-col leading-tight">
+                  <span class="truncate text-xs font-medium">{{ baseName(f) }}</span>
+                  <span class="text-2xs text-primary inline-flex items-center gap-1"><Share2 class="size-3" aria-hidden="true" />Guardar / compartir</span>
+                </span>
+              </button>
+            </div>
+          </template>
         </div>
 
         <div v-if="m.options?.length && !m.streaming" class="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2 whitespace-normal">
@@ -594,60 +653,13 @@
       </div>
     </section>
     </section>
-
-    <Teleport to="body">
-      <div
-        v-if="viewer.open"
-        class="fixed inset-0 z-[100] flex flex-col bg-black/95 select-none"
-        role="dialog"
-        aria-modal="true"
-        :aria-label="`Imagen ${viewer.index + 1} de ${viewer.list.length}`"
-        @touchstart.passive="onViewerTouchStart"
-        @touchend="onViewerTouchEnd"
-      >
-        <div class="flex items-center gap-2 px-2 py-2 text-white">
-          <button type="button" class="size-11 inline-flex items-center justify-center rounded-full bg-white/10 border-0 text-white cursor-pointer" aria-label="Cerrar imagen" @click="closeViewer()">
-            <X class="size-5" aria-hidden="true" />
-          </button>
-          <span class="flex-1 text-center text-sm tabular-nums">{{ viewer.index + 1 }} / {{ viewer.list.length }}</span>
-          <button v-if="inApp" type="button" class="size-11 inline-flex items-center justify-center rounded-full bg-white/10 border-0 text-white cursor-pointer" aria-label="Guardar o compartir imagen" @click="shareToPhone(viewerSrc)">
-            <Share2 class="size-5" aria-hidden="true" />
-          </button>
-          <a v-else :href="downloadHref(viewerSrc)" :download="baseName(viewerSrc)" class="size-11 inline-flex items-center justify-center rounded-full bg-white/10 text-white" aria-label="Descargar imagen">
-            <Download class="size-5" aria-hidden="true" />
-          </a>
-        </div>
-        <div class="relative flex-1 min-h-0 flex items-center justify-center" @click.self="closeViewer()">
-          <img :src="imageHref(viewerSrc)" :alt="baseName(viewerSrc)" class="max-w-full max-h-full object-contain">
-          <button v-if="viewer.index > 0" type="button" class="absolute left-2 top-1/2 -translate-y-1/2 size-11 inline-flex items-center justify-center rounded-full bg-white/10 border-0 text-white cursor-pointer" aria-label="Imagen anterior" @click="stepViewer(-1)">
-            <ChevronLeft class="size-6" aria-hidden="true" />
-          </button>
-          <button v-if="viewer.index < viewer.list.length - 1" type="button" class="absolute right-2 top-1/2 -translate-y-1/2 size-11 inline-flex items-center justify-center rounded-full bg-white/10 border-0 text-white cursor-pointer" aria-label="Imagen siguiente" @click="stepViewer(1)">
-            <ChevronRight class="size-6" aria-hidden="true" />
-          </button>
-        </div>
-        <div v-if="viewer.list.length > 1" class="flex gap-2 overflow-x-auto px-2 py-2">
-          <button
-            v-for="(f, i) in viewer.list"
-            :key="f"
-            type="button"
-            class="shrink-0 size-14 rounded-md overflow-hidden border-2 bg-transparent p-0 cursor-pointer"
-            :class="i === viewer.index ? 'border-white' : 'border-transparent opacity-60'"
-            :aria-label="`Ver imagen ${i + 1}`"
-            :aria-current="i === viewer.index"
-            @click="viewer.index = i"
-          >
-            <img :src="imageHref(f)" alt="" loading="lazy" class="w-full h-full object-cover">
-          </button>
-        </div>
-      </div>
-    </Teleport>
   </div>
 </template>
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, ChevronDown, Globe, ChevronLeft, ChevronRight, Copy, Sparkles, Cpu, FolderGit2, Mail, Zap, Download, FileText, Info, ListPlus, Menu, Mic, Paperclip, Pencil, Share2, Square, SquarePen, ThumbsDown, ThumbsUp, Volume2, VolumeX, X } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, ChevronDown, Globe, Copy, Sparkles, Cpu, Eye, Film, FolderGit2, Image as ImageIcon, Mail, Play, Presentation, Zap, Download, FileText, Info, ListPlus, Menu, Mic, Paperclip, Pencil, Share2, Square, SquarePen, ThumbsDown, ThumbsUp, Volume2, VolumeX, X } from 'lucide-vue-next';
+import { IMG_RE, baseName, downloadHref, fileViewerMeta, getFileViewerKind, inlineHref, isPreviewableFile, openFileViewer } from '@/lib/fileViewer';
 import { api, copyToClipboard, groupFamilies, inApp, nativeSend, showOsNotification, store, toast, LOCALE, featureOn, loadStatus } from '@/store';
 import { answersToText, parseOptions, parseQuestions } from '@/questions';
 import { FATAL_SPEECH, fixTerms, joinText, mergeResults, punctuate } from '@/dictation';
@@ -792,9 +804,6 @@ const displayedMessages = computed(() => {
 const threadActions = computed(() => [...new Set(displayedMessages.value.flatMap(m => m.actions || []))].slice(-14).reverse());
 const threadFiles = computed(() => [...new Set(displayedMessages.value.flatMap(m => [...(m.files || []), ...(m.attachPaths || [])]))].slice(-14).reverse());
 
-const baseName = (p) => String(p || '').split(/[\\/]/).pop();
-const downloadHref = (p) => `/api/download?path=${encodeURIComponent(p)}${store.dlToken ? `&dl=${encodeURIComponent(store.dlToken)}` : ''}`;
-
 function parseMessageParts(raw) {
   const s = String(raw || '');
   const files = [];
@@ -857,50 +866,33 @@ Más detalles en https://ejemplo.cl/mirador`, 'gemini-4-hydrogen-medium · code'
   ];
 }
 
-const IMG_RE = /\.(png|jpe?g|webp|gif)$/i;
 const AUDIO_RE = /\.(ogg|oga|opus|m4a|mp3|wav|aac)$/i;
 const chipFiles = (m) => [...new Set([...(m.files || []), ...(m.attachPaths || []).filter((f) => !IMG_RE.test(f))])].filter((f) => !AUDIO_RE.test(f));
 const imagesOf = (m) => [...new Set([...(m.files || []), ...(m.attachPaths || [])])].filter((f) => IMG_RE.test(f));
-const imageHref = (p) => `${downloadHref(p)}&inline=1`;
+const imageHref = inlineHref;
 
-// Visor de imágenes: galería con todas las imágenes del chat abierto.
-// Atrás cierra el visor: en la app lo intercepta el BackHandler nativo (mensaje "overlay");
-// en el navegador, una entrada de historial. En la app no se usa pushState porque la APK
-// lo toma como una carga nueva y muestra "Conectando".
-const viewer = reactive({ open: false, list: [], index: 0 });
-const viewerSrc = computed(() => viewer.list[viewer.index] || '');
-const inNativeApp = () => !!window.ReactNativeWebView;
+function fileChipIcon(f) {
+  const k = getFileViewerKind(f);
+  if (k === 'pptx' || k === 'legacy-ppt') return Presentation;
+  if (k === 'video') return Film;
+  if (k === 'image') return ImageIcon;
+  return FileText;
+}
+
 function openViewer(f) {
-  const list = [...new Set(displayedMessages.value.flatMap(imagesOf))];
-  viewer.list = list.length ? list : [f];
-  viewer.index = Math.max(0, viewer.list.indexOf(f));
-  viewer.open = true;
-  if (inNativeApp()) window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'overlay', open: true }));
-  else history.pushState({ corvyViewer: true }, '');
+  if (IMG_RE.test(f)) {
+    const list = [...new Set(displayedMessages.value.flatMap(imagesOf))];
+    openFileViewer(f, list.length ? list : [f]);
+  } else {
+    openFileViewer(f);
+  }
 }
-function closeViewer(fromHistory = false) {
-  if (!viewer.open) return;
-  viewer.open = false;
-  if (inNativeApp()) window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'overlay', open: false }));
-  else if (!fromHistory && history.state?.corvyViewer) history.back();
-}
-function stepViewer(d) {
-  viewer.index = Math.min(viewer.list.length - 1, Math.max(0, viewer.index + d));
-}
-let touchX = null;
-const onViewerTouchStart = (e) => { touchX = e.touches.length === 1 ? e.touches[0].clientX : null; };
-function onViewerTouchEnd(e) {
-  if (touchX === null) return;
-  const dx = e.changedTouches[0].clientX - touchX;
-  touchX = null;
-  if (Math.abs(dx) > 50) stepViewer(dx < 0 ? 1 : -1);
-}
-const onViewerPop = () => closeViewer(true);
-function onViewerKey(e) {
-  if (!viewer.open) return;
-  if (e.key === 'Escape') closeViewer();
-  else if (e.key === 'ArrowLeft') stepViewer(-1);
-  else if (e.key === 'ArrowRight') stepViewer(1);
+
+function onFileLinkClick(e, f) {
+  if (isPreviewableFile(f)) {
+    e.preventDefault();
+    openViewer(f);
+  }
 }
 function shareToPhone(p) {
   window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'share_file', url: new URL(downloadHref(p), location.href).href, name: baseName(p) }));
@@ -1759,10 +1751,6 @@ const closeDrawers = (e) => {
 
 onMounted(async () => {
   window.addEventListener('keydown', closeDrawers);
-  window.addEventListener('keydown', onViewerKey);
-  window.addEventListener('popstate', onViewerPop);
-  // La APK llama a esto con el botón atrás mientras el visor está abierto.
-  window.corvyBack = () => { closeViewer(); };
   const list = await refreshThreads().catch(() => []);
   const wanted = store.chatOpenId;
   store.chatOpenId = '';
@@ -1778,9 +1766,6 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', closeDrawers);
-  window.removeEventListener('keydown', onViewerKey);
-  window.removeEventListener('popstate', onViewerPop);
-  closeViewer();
   clearTimeout(stopTimer);
   clearTimeout(clearTimer);
   liveStop?.(true);

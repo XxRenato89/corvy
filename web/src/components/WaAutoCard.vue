@@ -29,6 +29,38 @@
       </div>
     </div>
 
+    <!-- Canal independiente sin navegador (Baileys) -->
+    <div class="p-3 rounded-lg border border-border bg-surface flex flex-col gap-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-xs font-semibold text-foreground">Canal directo (sin navegador)</div>
+          <div class="text-2xs text-muted-foreground">
+            {{ direct.state === 'connected' ? `Conectado en segundo plano · ${direct.chatsCount} chats` : direct.state === 'qr' ? 'Escanea el QR desde WhatsApp → Dispositivos vinculados' : 'Envía y lee sin tener Brave abierto' }}
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button
+            v-if="direct.state !== 'connected'"
+            type="button"
+            :disabled="directBusy"
+            class="min-h-7 px-2.5 rounded-md bg-primary text-primary-foreground text-2xs font-semibold border-0 cursor-pointer disabled:opacity-50"
+            @click="connectDirect"
+          >{{ direct.state === 'qr' ? 'Actualizar QR' : 'Conectar QR' }}</button>
+          <button
+            v-if="direct.state === 'connected' || direct.state === 'qr'"
+            type="button"
+            :disabled="directBusy"
+            class="min-h-7 px-2.5 rounded-md border border-border bg-transparent text-muted-foreground text-2xs cursor-pointer hover:text-foreground disabled:opacity-50"
+            @click="disconnectDirect"
+          >Desconectar</button>
+        </div>
+      </div>
+      <div v-if="direct.state === 'qr' && direct.qrDataUrl" class="flex justify-center p-2 rounded-lg bg-white w-fit mx-auto">
+        <img :src="direct.qrDataUrl" alt="Código QR de WhatsApp directo" class="w-44 h-44 block">
+      </div>
+      <p v-if="direct.lastError" class="m-0 text-2xs text-bad">{{ direct.lastError }}</p>
+    </div>
+
     <div v-if="data.chats.length" class="flex flex-col gap-2">
       <div v-for="c in data.chats" :key="c.name" class="p-3 rounded-lg border border-border bg-surface flex flex-col gap-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -76,6 +108,14 @@ const MODES = [
 
 const loaded = ref(false);
 const busyChat = ref('');
+const directBusy = ref(false);
+const direct = reactive({
+  installed: false,
+  state: 'disconnected',
+  qrDataUrl: '',
+  chatsCount: 0,
+  lastError: ''
+});
 const data = reactive({
   enabled: true,
   freeOnly: false,
@@ -92,8 +132,42 @@ function apply(res) {
   loaded.value = true;
 }
 
+async function refreshDirect() {
+  try {
+    const r = await api('/api/wa-direct');
+    if (r?.ok) Object.assign(direct, { installed: !!r.installed, state: r.state || 'disconnected', qrDataUrl: r.qrDataUrl || '', chatsCount: r.chatsCount || 0, lastError: r.lastError || '' });
+  } catch {}
+}
+
+async function connectDirect() {
+  directBusy.value = true;
+  try {
+    const r = await api('/api/wa-direct', 'POST', { action: 'connect' });
+    if (r?.ok) Object.assign(direct, { state: r.state || 'connecting', qrDataUrl: r.qrDataUrl || '', lastError: r.lastError || '' });
+    setTimeout(refreshDirect, 1800);
+    setTimeout(refreshDirect, 4500);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    directBusy.value = false;
+  }
+}
+
+async function disconnectDirect() {
+  directBusy.value = true;
+  try {
+    const r = await api('/api/wa-direct', 'POST', { action: 'disconnect' });
+    if (r?.ok) Object.assign(direct, { state: r.state || 'disconnected', qrDataUrl: '', lastError: '' });
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    directBusy.value = false;
+  }
+}
+
 async function refresh() {
   try { apply(await api('/api/wa-auto')); } catch {}
+  refreshDirect();
 }
 
 async function post(payload, okMsg) {
