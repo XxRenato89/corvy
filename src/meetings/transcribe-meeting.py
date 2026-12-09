@@ -30,17 +30,33 @@ def transcribe(audio, total_sec, cpu_threads):
     from faster_whisper import BatchedInferencePipeline, WhisperModel
 
     model = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=cpu_threads)
-    # Por lotes: 1,7 veces más rápido que el modo secuencial en este CPU (Xeon sin AVX2) y un solo modelo en RAM.
-    segments, _ = BatchedInferencePipeline(model=model).transcribe(
-        audio,
-        batch_size=max(2, cpu_threads),
-        language="es",
-        beam_size=1,
-        without_timestamps=False,
-        initial_prompt=PROMPT,
-        vad_filter=True,
-        vad_parameters=dict(min_silence_duration_ms=500)
-    )
+    # Notas cortas (<60 s): beam_size=3 mejora notablemente la precisión en español técnico/chileno con mínima latencia.
+    short_clip = total_sec <= 60
+    if short_clip:
+        segments, _ = model.transcribe(
+            audio,
+            language="es",
+            beam_size=3,
+            best_of=3,
+            temperature=0.0,
+            condition_on_previous_text=True,
+            without_timestamps=False,
+            initial_prompt=PROMPT,
+            vad_filter=True,
+            vad_parameters=dict(min_silence_duration_ms=350, speech_pad_ms=250)
+        )
+    else:
+        # Reuniones largas: por lotes (1,7x más rápido en Xeon sin AVX2) y un solo modelo en RAM.
+        segments, _ = BatchedInferencePipeline(model=model).transcribe(
+            audio,
+            batch_size=max(2, cpu_threads),
+            language="es",
+            beam_size=2,
+            without_timestamps=False,
+            initial_prompt=PROMPT,
+            vad_filter=True,
+            vad_parameters=dict(min_silence_duration_ms=450)
+        )
 
     results = []
     last_pct = 0

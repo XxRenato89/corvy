@@ -20,6 +20,7 @@ let procInterval = 0;
 let last = null;
 let lastRead = 0;
 let keepAlive = false;
+let gpuAvailable = null; // null = aún no comprobado, true/false tras la primera muestra
 const hist = [];
 const listeners = new Set();
 
@@ -30,6 +31,7 @@ function trim(sample) {
 }
 
 function start(interval = FAST_S) {
+  if (gpuAvailable === false) return;
   if (proc && procInterval === interval) return;
   stop();
   const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SAMPLER, '-Interval', String(interval)], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -44,7 +46,15 @@ function start(interval = FAST_S) {
       buf = buf.slice(i + 1);
       if (!line.startsWith('{')) continue;
       try {
-        last = trim(JSON.parse(line));
+        const parsed = JSON.parse(line);
+        if (parsed.available === false || !parsed.name) {
+          gpuAvailable = false;
+          last = null;
+          stop();
+          return;
+        }
+        gpuAvailable = true;
+        last = trim(parsed);
         hist.push({ t: last.t, load: last.load, tempC: last.tempC ?? null, vram: last.vramUsedMb });
         if (hist.length > HISTORY_MAX) hist.shift();
         for (const fn of listeners) { try { fn(last); } catch {} }
@@ -96,6 +106,7 @@ function watch(getThreshold, cb) {
 }
 
 const hasSensors = () => fs.existsSync(LHM_DLL);
+const isAvailable = () => gpuAvailable !== false;
 
 function describe(s) {
   if (!s) return 'No pude leer la GPU.';
@@ -109,7 +120,7 @@ function describe(s) {
   return parts.join(' · ');
 }
 
-module.exports = { latest, history, once, watch, describe, hasSensors, stop, LHM_DLL };
+module.exports = { latest, history, once, watch, describe, hasSensors, isAvailable, stop, LHM_DLL };
 
 if (require.main === module) {
   const assert = require('assert');

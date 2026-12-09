@@ -28,14 +28,31 @@ const readJson = (f, fb) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')
 
 function parseArgs(argv) {
   const args = argv.slice(2);
+  const jsonIdx = args.indexOf('--json');
+  const json = jsonIdx >= 0;
+  if (json) args.splice(jsonIdx, 1);
   const target = args.shift();
   let dir = null;
   const i = args.indexOf('--dir');
   if (i >= 0) { dir = args[i + 1]; args.splice(i, 2); }
-  return { target, dir, prompt: args.join(' ').trim() };
+  return { target, dir, json, prompt: args.join(' ').trim() };
 }
 
-const FORMAT = '\n\nResponde directo y completo, sin introducciones. Al final, una línea "Hecho:" con lo que cambiaste o entregaste, o "No pude:" con el motivo.';
+const FORMAT = '\n\nResponde directo y completo, sin introducciones. Al final agrega:\nHecho: <resumen breve>\nArchivos: <rutas modificadas o "ninguno">\nVerificación: <comando/prueba ejecutada y resultado, o "sin pruebas">';
+
+function gitVerifySummary(dir) {
+  if (!dir || !fs.existsSync(path.join(dir, '.git'))) return null;
+  try {
+    const { execFileSync } = require('child_process');
+    const st = execFileSync('git', ['status', '--short'], { cwd: dir, encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (!st) return null;
+    const files = st.split(/\r?\n/).map((l) => l.trim()).slice(0, 12);
+    const stat = execFileSync('git', ['diff', '--shortstat'], { cwd: dir, encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return { files, stat };
+  } catch {
+    return null;
+  }
+}
 
 async function ollamaModels() {
   try {
@@ -79,15 +96,15 @@ async function viaLadder(task, wanted, prompt, dir, agent) {
   return { ok: false, error: 'Sin cuota en las familias de agy.' };
 }
 
-async function delegate({ target, dir, prompt }) {
+async function delegate({ target, dir, prompt, noBrowser = false }) {
   const message = prompt + FORMAT;
   const cwd = dir || path.join(ROOT, 'workspace');
   if (target.startsWith('ollama:')) return runOllama(target.slice(7), message);
   if (oc.isExternalModel(target)) return oc.run(target, message, { cwd });
   if (target === 'libre') return oc.runFallback(message, { cwd });
   if (target === 'auto') {
-    const task = router.classify(prompt);
-    if (ladder.needsBrowser(task, prompt)) return viaLadder(task, '', message, dir);
+    const task = noBrowser ? 'chat' : router.classify(prompt);
+    if (!noBrowser && ladder.needsBrowser(task, prompt)) return viaLadder(task, '', message, dir);
     const viaOc = await oc.runFallback(message, { cwd });
     if (viaOc.ok) return viaOc;
     // Ollama no edita archivos: solo sirve si el encargo no pide tocar una carpeta.
@@ -105,17 +122,23 @@ if (require.main === module) {
   const a = parseArgs(process.argv);
   if (a.target === '--test') {
     const assert = require('assert');
-    assert.deepStrictEqual(parseArgs(['node', 'ask', 'auto', '--dir', 'C:/x', 'haz', 'esto']), { target: 'auto', dir: 'C:/x', prompt: 'haz esto' });
-    assert.deepStrictEqual(parseArgs(['node', 'ask', 'libre', 'resume']), { target: 'libre', dir: null, prompt: 'resume' });
+    assert.deepStrictEqual(parseArgs(['node', 'ask', 'auto', '--dir', 'C:/x', 'haz', 'esto']), { target: 'auto', dir: 'C:/x', json: false, prompt: 'haz esto' });
+    assert.deepStrictEqual(parseArgs(['node', 'ask', 'libre', '--json', 'resume']), { target: 'libre', dir: null, json: true, prompt: 'resume' });
     console.log('OK ask.js');
     process.exit(0);
   }
   if (!a.target || !a.prompt) {
-    console.error('Uso: node src/ai/ask.js <auto|libre|proveedor/modelo|ollama:modelo|tarea|modelo> [--dir carpeta] "encargo"');
+    console.error('Uso: node src/ai/ask.js <auto|libre|proveedor/modelo|ollama:modelo|tarea|modelo> [--dir carpeta] [--json] "encargo"');
     process.exit(1);
   }
   delegate(a).then((r) => {
-    process.stdout.write(`${(r.text || r.error || 'Sin respuesta.').trim()}\n${r.model ? `[modelo: ${r.model}]\n` : ''}`);
+    const git = a.dir ? gitVerifySummary(a.dir) : null;
+    if (a.json) {
+      console.log(JSON.stringify({ ok: Boolean(r.ok), data: r.ok ? { text: (r.text || '').trim(), model: r.model || '', git } : null, error: r.ok ? null : (r.error || 'Sin respuesta.') }));
+      process.exit(r.ok ? 0 : 1);
+    }
+    const gitLine = git ? `[git: ${git.files.length} archivo(s)${git.stat ? ` · ${git.stat}` : ''} -> ${git.files.slice(0, 6).join(', ')}]\n` : '';
+    process.stdout.write(`${(r.text || r.error || 'Sin respuesta.').trim()}\n${gitLine}${r.model ? `[modelo: ${r.model}]\n` : ''}`);
     process.exit(r.ok ? 0 : 1);
   });
 }

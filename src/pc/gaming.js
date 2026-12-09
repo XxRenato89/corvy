@@ -27,7 +27,7 @@ const DEFAULT_GAMES = [
 const DEFAULT_CONFIG = {
   enabled: true,
   powerOnGaming: true,
-  gpuProfile: 'gpu_settings_optimizado.xml',
+  gpuProfile: '',
   gpuRestore: 'default',
   waToast: true,
   waFilter: 'all',

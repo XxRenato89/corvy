@@ -143,6 +143,27 @@ async function main() {
     return;
   } else if (cmd === 'focus' || cmd === 'close' || cmd === 'back' || cmd === 'forward' || cmd === 'reload') {
     params = { tabId: parseTabArg(args[1]) };
+  } else if (cmd === 'compact') {
+    params = { tabId: parseTabArg(args[1]), maxText: 600 };
+    const r = await call('/api/ext/exec', 'POST', { action: 'snapshot', params });
+    const d = r.data || {};
+    const items = (d.interactive || []).slice(0, 35).map((el) => ({
+      ref: el.ref,
+      tag: el.tag,
+      type: el.type || undefined,
+      role: el.role || undefined,
+      label: String(el.label || '').slice(0, 80)
+    }));
+    if (args.includes('--json')) {
+      console.log(JSON.stringify({ ok: true, data: { url: d.url, title: d.title, sensitive: d.sensitive || null, items }, error: null }));
+      return;
+    }
+    console.log(`URL: ${d.url}\nTITULO: ${d.title}`);
+    if (d.sensitive) console.log(`AVISO: Sitio sensible (${d.sensitive}).`);
+    for (const el of items) {
+      console.log(`[${el.ref}] <${el.tag}${el.type ? ` type=${el.type}` : ''}> ${el.label}`);
+    }
+    return;
   } else if (cmd === 'snapshot') {
     params = { tabId: parseTabArg(args[1]) };
     const r = await call('/api/ext/exec', 'POST', { action: 'snapshot', params });
@@ -376,6 +397,14 @@ async function main() {
     const [chatName, ...textParts] = args.slice(1).filter((x) => !x.startsWith('--'));
     const text = textParts.join(' ').trim();
     if (!chatName || !text) throw new Error('Uso: wa-send "<chat>" "<texto>"');
+    // Intenta primero el canal directo en segundo plano (sin depender de Brave abierto).
+    try {
+      const direct = await call('/api/wa-direct', 'POST', { action: 'send', chat: chatName, text });
+      if (direct?.ok) {
+        console.log(`ENVIADO a "${direct.chat || chatName}" (WhatsApp directo sin navegador).`);
+        return;
+      }
+    } catch {}
     // Corvy abre el chat solo: si WhatsApp no estaba abierto, seguía cargando o la extensión recién reconectó, lo abre y reintenta.
     const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
     const isOpen = (d) => !d.error && norm(`${d.chatTitle}\n${d.headerText}`).includes(norm(chatName));
@@ -402,6 +431,14 @@ async function main() {
     if (!chatName || !filePath) throw new Error('Uso: wa-send-file "<chat>" "<ruta_archivo>" [texto]');
     const absPath = path.resolve(filePath);
     if (!fs.existsSync(absPath)) throw new Error(`No existe el archivo: ${absPath}`);
+    // Intenta primero el canal directo en segundo plano (sin depender de Brave abierto).
+    try {
+      const direct = await call('/api/wa-direct', 'POST', { action: 'send_file', chat: chatName, path: absPath, caption });
+      if (direct?.ok) {
+        console.log(`ARCHIVO_ENVIADO "${path.basename(absPath)}" a "${direct.chat || chatName}" (WhatsApp directo sin navegador).`);
+        return;
+      }
+    } catch {}
     const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
     const isOpen = (d) => !d.error && norm(`${d.chatTitle}\n${d.headerText}`).includes(norm(chatName));
     const openChat = () => call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, limit: 5 } })
@@ -418,6 +455,12 @@ async function main() {
       params: { tabId: d.tabId, filePath: absPath, caption }
     });
     console.log(`ARCHIVO_ENVIADO a "${chatName}": ${path.basename(absPath)}. No lo envíes otra vez.`);
+    return;
+  } else if (cmd === 'move-window') {
+    const mode = args[1] || 'monitor1';
+    const tabId = parseTabArg(args[2]);
+    const r = await call('/api/ext/exec', 'POST', { action: 'move_window', params: { mode, tabId } });
+    console.log(`VENTANA_MOVIDA (${mode}): ${JSON.stringify(r.data || {})}`);
     return;
   } else if (cmd === 'watch-tab') {
     const rest = args.slice(1);

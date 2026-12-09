@@ -31,4 +31,29 @@ const whisperPython = () => config().whisperPython || process.env.CORVY_WHISPER_
 const ffmpeg = () => config().ffmpeg || process.env.CORVY_FFMPEG
   || firstExisting([path.join(process.env.ProgramData || 'C:\\ProgramData', 'chocolatey', 'bin', 'ffmpeg.exe'), path.join(ROOT, 'tools', 'ffmpeg.exe')]) || 'ffmpeg';
 
-module.exports = { ROOT, DATA_DIR, projectsDir, backupDir, whisperPython, ffmpeg };
+function libreoffice() {
+  const configured = config().libreoffice || process.env.CORVY_LIBREOFFICE;
+  if (configured && fs.existsSync(configured)) return configured;
+  const pf = process.env.ProgramFiles || 'C:\\Program Files';
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  return firstExisting([
+    path.join(pf, 'LibreOffice', 'program', 'soffice.com'),
+    path.join(pf, 'LibreOffice', 'program', 'soffice.exe'),
+    path.join(pf86, 'LibreOffice', 'program', 'soffice.com'),
+    path.join(pf86, 'LibreOffice', 'program', 'soffice.exe'),
+    path.join(local, 'Programs', 'LibreOffice', 'program', 'soffice.com'),
+    path.join(local, 'Programs', 'LibreOffice', 'program', 'soffice.exe')
+  ]) || 'soffice';
+}
+
+function libreofficePython() {
+  const soffice = libreoffice();
+  if (soffice && path.isAbsolute(soffice)) {
+    const py = path.join(path.dirname(soffice), 'python.exe');
+    if (fs.existsSync(py)) return py;
+  }
+  return null;
+}
+
+module.exports = { ROOT, DATA_DIR, projectsDir, backupDir, whisperPython, ffmpeg, libreoffice, libreofficePython };

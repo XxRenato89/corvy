@@ -18,6 +18,20 @@ if (Test-Path $lhmDll) {
 }
 
 $name = (Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic|Remote|Virtual' } | Select-Object -First 1).Name
+if (-not $name) {
+  [ordered]@{
+    t = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    available = $false
+    name = $null
+    load = 0
+    engines = @{}
+    vramUsedMb = 0
+    vramTotalMb = 0
+    top = @()
+    sensors = $false
+  } | ConvertTo-Json -Compress -Depth 4
+  exit 0
+}
 # AdapterRAM es de 32 bits (tope 4 GB): el tamaño real está en el registro del driver.
 $vramTotal = 0
 Get-ChildItem 'HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' | ForEach-Object {
@@ -51,6 +65,7 @@ while ($true) {
 
   $out = [ordered]@{
     t = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    available = $true
     name = $name
     load = [math]::Round([math]::Min(100, $load), 1)
     engines = @{}

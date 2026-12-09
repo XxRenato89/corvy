@@ -93,7 +93,21 @@
                   </div>
                   <div class="text-2xs muted">{{ NOTE_KIND[n.kind] || n.kind }}</div>
                   <template v-if="filePathOf(n)">
-                    <Button as="a" size="sm" class="mt-2 no-underline" :href="downloadHref(filePathOf(n))" :download="baseName(filePathOf(n))">Descargar {{ baseName(filePathOf(n)) }}</Button>
+                    <div class="flex flex-wrap items-center gap-1.5 mt-2">
+                      <Button
+                        v-if="isPreviewableFile(filePathOf(n))"
+                        size="sm"
+                        @click="openFileViewer(filePathOf(n))"
+                      >Ver {{ baseName(filePathOf(n)) }}</Button>
+                      <Button
+                        as="a"
+                        :variant="isPreviewableFile(filePathOf(n)) ? 'chip' : 'default'"
+                        size="sm"
+                        class="no-underline"
+                        :href="downloadHref(filePathOf(n))"
+                        :download="baseName(filePathOf(n))"
+                      >Descargar</Button>
+                    </div>
                   </template>
                   <p v-else-if="n.body" class="text-ui leading-relaxed opacity-90 mt-1.5 whitespace-pre-wrap break-words line-clamp-8">{{ n.body }}</p>
                   <div class="flex flex-wrap items-center gap-1.5 mt-2.5">
@@ -201,6 +215,7 @@ import Input from '@/components/ui/Input.vue';
 import Textarea from '@/components/ui/Textarea.vue';
 import QRCode from 'qrcode';
 import TailscaleSetup from '@/components/TailscaleSetup.vue';
+import { isPreviewableFile, openFileViewer } from '@/lib/fileViewer';
 
 const NOTE_KIND = {
   routine: 'Rutina',

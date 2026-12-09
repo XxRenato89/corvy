@@ -1,0 +1,25 @@
+# Evita subir carpetas del PC/servidor al compilar mobile/ en Expo EAS Build
+node_modules/
+mobile/node_modules/
+mobile/.expo/
+mobile/android/
+mobile/ios/
+mobile/dist/
+web/
+tools/
+files/
+data/
+assets/
+docs/
+extension/
+mini-corvy/
+scripts/
+src/
+tray/
+workspace/
+.designs/
+.git/
+*.apk
+*.aab
+*.exe
+*.log

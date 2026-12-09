@@ -67,28 +67,53 @@ async function listWindows() {
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"
 using System;
+using System.Text;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-public class CorvyWin {
+public class CorvyEnum {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+  public static List<object[]> List() {
+    var outList = new List<object[]>();
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h)) return true;
+      var sb = new StringBuilder(256);
+      if (GetWindowText(h, sb, 256) <= 0) return true;
+      RECT r; GetWindowRect(h, out r);
+      int w = r.Right - r.Left; int hh = r.Bottom - r.Top;
+      if (w < 60 || hh < 40) return true;
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      outList.Add(new object[] { (int)pid, h.ToInt64(), sb.ToString(), r.Left, r.Top, w, hh });
+      return true;
+    }, IntPtr.Zero);
+    return outList;
+  }
 }
 "@
 $screens = [System.Windows.Forms.Screen]::AllScreens
-$list = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -ne '' -and $_.ProcessName -notmatch '^(shellexperiencehost|searchhost|lockapp|dwm|textinputhost)$' } | ForEach-Object {
-  $r = New-Object RECT
-  [void][CorvyWin]::GetWindowRect($_.MainWindowHandle, [ref]$r)
-  $cx = [int](($r.Left + $r.Right) / 2)
-  $cy = [int](($r.Top + $r.Bottom) / 2)
+$list = foreach ($row in [CorvyEnum]::List()) {
+  $pidVal = [int]$row[0]
+  $proc = ''
+  try { $proc = (Get-Process -Id $pidVal -ErrorAction Stop).ProcessName } catch {}
+  if ($proc -match '^(shellexperiencehost|searchhost|lockapp|dwm|textinputhost|applicationframehost)$') { continue }
+  $cx = [int]($row[3] + $row[5] / 2)
+  $cy = [int]($row[4] + $row[6] / 2)
   $mon = 1
   for ($i = 0; $i -lt $screens.Length; $i++) {
     if ($screens[$i].Bounds.Contains($cx, $cy)) { $mon = $i + 1; break }
   }
   [pscustomobject]@{
-    pid = $_.Id
-    process = $_.ProcessName
-    title = $_.MainWindowTitle
+    pid = $pidVal
+    hwnd = [long]$row[1]
+    process = $proc
+    title = [string]$row[2]
     monitor = $mon
-    x = $r.Left; y = $r.Top; w = ($r.Right - $r.Left); h = ($r.Bottom - $r.Top)
+    x = [int]$row[3]; y = [int]$row[4]; w = [int]$row[5]; h = [int]$row[6]
   }
 }
 $list | ConvertTo-Json -Compress
@@ -99,19 +124,24 @@ $list | ConvertTo-Json -Compress
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 
-async function resolveTargetPid(target) {
+async function resolveTargetWindow(target) {
   if (!target) return null;
-  if (/^\d+$/.test(String(target))) return Number(target);
   const wins = await listWindows();
+  if (/^\d+$/.test(String(target))) {
+    const n = Number(target);
+    const hit = wins.find((w) => w.pid === n || w.hwnd === n);
+    if (hit) return hit;
+    return { pid: n, hwnd: 0 };
+  }
   const q = String(target).toLowerCase();
   const hit = wins.find((w) => w.process.toLowerCase() === q)
     || wins.find((w) => w.title.toLowerCase().includes(q) || w.process.toLowerCase().includes(q));
   if (!hit) throw new Error(`No encontré una ventana abierta que coincida con "${target}".`);
-  return hit.pid;
+  return hit;
 }
 
 async function focusWindow(target) {
-  const pid = await resolveTargetPid(target);
+  const win = await resolveTargetWindow(target);
   const script = `
 Add-Type @"
 using System;
@@ -122,20 +152,24 @@ public class CorvyFocus {
   [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo);
 }
 "@
-$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue
-if (-not $p -or $p.MainWindowHandle -eq 0) { Write-Output "NOT_FOUND"; exit 0 }
+$h = [IntPtr]::new(${win.hwnd || 0})
+if ($h -eq [IntPtr]::Zero) {
+  $p = Get-Process -Id ${win.pid} -ErrorAction SilentlyContinue
+  if ($p) { $h = $p.MainWindowHandle }
+}
+if ($h -eq [IntPtr]::Zero) { Write-Output "NOT_FOUND"; exit 0 }
 [CorvyFocus]::keybd_event(0x12, 0, 0, 0); [CorvyFocus]::keybd_event(0x12, 0, 2, 0)
-[void][CorvyFocus]::ShowWindowAsync($p.MainWindowHandle, 9)
-[void][CorvyFocus]::SetForegroundWindow($p.MainWindowHandle)
+[void][CorvyFocus]::ShowWindowAsync($h, 9)
+[void][CorvyFocus]::SetForegroundWindow($h)
 Write-Output "OK"
 `;
   const out = await runPs(script, 8000);
-  if (!out.includes('OK')) throw new Error(`No pude enfocar la ventana PID ${pid}.`);
-  return { ok: true, pid };
+  if (!out.includes('OK')) throw new Error(`No pude enfocar la ventana PID ${win.pid}.`);
+  return { ok: true, pid: win.pid, hwnd: win.hwnd };
 }
 
 async function moveWindow(target, mode) {
-  const pid = await resolveTargetPid(target);
+  const win = await resolveTargetWindow(target);
   const m = String(mode || '').trim().toLowerCase();
   const custom = m.match(/^(-?\d+),(-?\d+),(\d+),(\d+)$/);
   const script = `
@@ -147,11 +181,15 @@ public class CorvyMove {
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo);
 }
 "@
-$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue
-if (-not $p -or $p.MainWindowHandle -eq 0) { Write-Output "NOT_FOUND"; exit 0 }
-$h = $p.MainWindowHandle
+$h = [IntPtr]::new(${win.hwnd || 0})
+if ($h -eq [IntPtr]::Zero) {
+  $p = Get-Process -Id ${win.pid} -ErrorAction SilentlyContinue
+  if ($p) { $h = $p.MainWindowHandle }
+}
+if ($h -eq [IntPtr]::Zero) { Write-Output "NOT_FOUND"; exit 0 }
 $screens = [System.Windows.Forms.Screen]::AllScreens
 $prim = [System.Windows.Forms.Screen]::PrimaryScreen
 $sec = if ($screens.Length -gt 1) { ($screens | Where-Object { -not $_.Primary } | Select-Object -First 1) } else { $prim }
@@ -159,6 +197,7 @@ $mode = ${psQuote(m)}
 if ($mode -eq 'min') { [void][CorvyMove]::ShowWindowAsync($h, 6); Write-Output "OK"; exit 0 }
 if ($mode -eq 'max') { [void][CorvyMove]::ShowWindowAsync($h, 3); Write-Output "OK"; exit 0 }
 [void][CorvyMove]::ShowWindowAsync($h, 9)
+Start-Sleep -Milliseconds 80
 ${custom
   ? `[void][CorvyMove]::MoveWindow($h, ${custom[1]}, ${custom[2]}, ${custom[3]}, ${custom[4]}, $true)`
   : `
@@ -171,16 +210,17 @@ if ($mode -eq 'left') {
   $w = [int]($wa.Width * 0.72); $hh = [int]($wa.Height * 0.8)
   [void][CorvyMove]::MoveWindow($h, $wa.X + [int](($wa.Width - $w) / 2), $wa.Y + [int](($wa.Height - $hh) / 2), $w, $hh, $true)
 } else {
-  $w = [int]($wa.Width * 0.85); $hh = [int]($wa.Height * 0.85)
+  $w = [int]($wa.Width * 0.88); $hh = [int]($wa.Height * 0.88)
   [void][CorvyMove]::MoveWindow($h, $wa.X + [int](($wa.Width - $w) / 2), $wa.Y + [int](($wa.Height - $hh) / 2), $w, $hh, $true)
 }
 `}
+[CorvyMove]::keybd_event(0x12, 0, 0, 0); [CorvyMove]::keybd_event(0x12, 0, 2, 0)
 [void][CorvyMove]::SetForegroundWindow($h)
 Write-Output "OK"
 `;
   const out = await runPs(script, 10000);
-  if (!out.includes('OK')) throw new Error(`No pude mover la ventana PID ${pid}.`);
-  return { ok: true, pid, mode: m };
+  if (!out.includes('OK')) throw new Error(`No pude mover la ventana PID ${win.pid}.`);
+  return { ok: true, pid: win.pid, hwnd: win.hwnd, mode: m };
 }
 
 /**
@@ -188,7 +228,8 @@ Write-Output "OK"
  * Guarda refs u1, u2... en data/pc-ui-refs.json para hacer clic sin adivinar coordenadas.
  */
 async function snapshotUi(target) {
-  const pid = target ? await resolveTargetPid(target) : null;
+  const win = target ? await resolveTargetWindow(target) : null;
+  const pid = win?.pid || null;
   const script = `
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -382,40 +423,79 @@ module.exports = {
   scrollWheel
 };
 
+async function callServer(action, params = {}) {
+  try {
+    const r = await fetch('http://127.0.0.1:4322/api/pc/ctl', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, params }),
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!r.ok) return null;
+    const d = await r.json();
+    return d?.ok ? d.data : null;
+  } catch { return null; }
+}
+
 if (require.main === module) {
   const args = process.argv.slice(2);
-  const cmd = args.shift();
+  const forceLocal = args.includes('--local');
+  const asJson = args.includes('--json');
+  const cleanArgs = args.filter((a) => a !== '--local' && a !== '--json');
+  const cmd = cleanArgs.shift();
+  const emitJson = (data) => console.log(JSON.stringify({ ok: true, data, error: null }));
   (async () => {
     if (cmd === 'selftest') return selftest();
     if (cmd === 'windows') {
-      const list = await listWindows();
+      const list = (!forceLocal && (await callServer('windows'))) || (await listWindows());
+      if (asJson) return emitJson(list);
       for (const w of list) console.log(`[${w.pid}] (M${w.monitor}) ${w.process} — ${w.title} (${w.x},${w.y} ${w.w}x${w.h})`);
       return;
     }
-    if (cmd === 'focus') { console.log(JSON.stringify(await focusWindow(args[0]))); return; }
-    if (cmd === 'move') { console.log(JSON.stringify(await moveWindow(args[0], args[1]))); return; }
+    if (cmd === 'focus') {
+      const r = (!forceLocal && (await callServer('focus', { target: cleanArgs[0] }))) || (await focusWindow(cleanArgs[0]));
+      return asJson ? emitJson(r) : console.log(JSON.stringify(r));
+    }
+    if (cmd === 'move') {
+      const r = (!forceLocal && (await callServer('move', { target: cleanArgs[0], mode: cleanArgs[1] }))) || (await moveWindow(cleanArgs[0], cleanArgs[1]));
+      return asJson ? emitJson(r) : console.log(JSON.stringify(r));
+    }
     if (cmd === 'snapshot') {
-      const s = await snapshotUi(args[0]);
+      const s = (!forceLocal && (await callServer('snapshot', { target: cleanArgs[0] }))) || (await snapshotUi(cleanArgs[0]));
+      if (asJson) return emitJson(s);
       console.log(`VENTANA: ${s.window}`);
       for (const i of s.items) console.log(`[${i.ref}] ${i.type} "${i.name}" (${i.x},${i.y})`);
       return;
     }
     if (cmd === 'click') {
-      const right = args.includes('--right');
-      const doubleClick = args.includes('--double');
-      const target = args.find((a) => !a.startsWith('--'));
-      console.log(JSON.stringify(await clickAt(target, { right, doubleClick })));
-      return;
+      const right = cleanArgs.includes('--right');
+      const doubleClick = cleanArgs.includes('--double');
+      const target = cleanArgs.find((a) => !a.startsWith('--'));
+      const r = (!forceLocal && (await callServer('click', { target, right, doubleClick }))) || (await clickAt(target, { right, doubleClick }));
+      return asJson ? emitJson(r) : console.log(JSON.stringify(r));
     }
-    if (cmd === 'drag') { console.log(JSON.stringify(await dragFromTo(args[0], args[1]))); return; }
+    if (cmd === 'drag') {
+      const r = (!forceLocal && (await callServer('drag', { from: cleanArgs[0], to: cleanArgs[1] }))) || (await dragFromTo(cleanArgs[0], cleanArgs[1]));
+      return asJson ? emitJson(r) : console.log(JSON.stringify(r));
+    }
     if (cmd === 'type') {
-      const pressEnter = args.includes('--enter');
-      const txt = args.filter((a) => a !== '--enter').join(' ');
-      console.log(JSON.stringify(await typeText(txt, { pressEnter })));
-      return;
+      const pressEnter = cleanArgs.includes('--enter');
+      const txt = cleanArgs.filter((a) => a !== '--enter').join(' ');
+      const r = (!forceLocal && (await callServer('type', { text: txt, pressEnter }))) || (await typeText(txt, { pressEnter }));
+      return asJson ? emitJson(r) : console.log(JSON.stringify(r));
     }
-    if (cmd === 'hotkey') { console.log(JSON.stringify(await sendHotkey(args[0]))); return; }
-    if (cmd === 'scroll') { console.log(JSON.stringify(await scrollWheel(args[0], args[1]))); return; }
-    console.log('Uso: pc-ctl.js windows | focus | move | snapshot | click | drag | type | hotkey | scroll | selftest');
-  })().catch((e) => { console.error('ERROR:', e.message); process.exit(1); });
+    if (cmd === 'hotkey') {
+      const r = (!forceLocal && (await callServer('hotkey', { combo: cleanArgs[0] }))) || (await sendHotkey(cleanArgs[0]));
+      return asJson ? emitJson(r) : console.log(JSON.stringify(r));
+    }
+    if (cmd === 'scroll') {
+      const r = (!forceLocal && (await callServer('scroll', { dir: cleanArgs[0], steps: cleanArgs[1] }))) || (await scrollWheel(cleanArgs[0], cleanArgs[1]));
+      return asJson ? emitJson(r) : console.log(JSON.stringify(r));
+    }
+    console.log('Uso: pc-ctl.js windows | focus | move | snapshot | click | drag | type | hotkey | scroll | selftest [--json]');
+  })().catch((e) => {
+    if (asJson) console.log(JSON.stringify({ ok: false, data: null, error: e.message }));
+    else console.error('ERROR:', e.message);
+    process.exit(1);
+  });
 }

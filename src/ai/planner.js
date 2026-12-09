@@ -145,10 +145,10 @@ async function generatePlan(goal, { projectsDir = '', agentsDefs = null } = {}) 
     `Pedido: "${goal}"`,
     `Responde SOLO con JSON válido (sin markdown ni texto extra):`,
     `{"title":"título corto","projectDir":"subcarpeta o vacío","steps":[{"title":"verbo + acción","owner":"secret|inspector|archi|hunter|office|pixel|watch|ask|corvy","prompt":"encargo autocontenido corto","needsApproval":false}]}`,
-    `Regla: marca needsApproval:true solo en pasos irreversibles (git push, publicar, borrar, enviar mensajes/correos externos).`
+    `Regla: marca needsApproval:true solo en pasos irreversibles (git push, publicar, borrar, enviar mensajes/correos externos). NUNCA marques needsApproval:true para descargar archivos, guardar en Descargas/Corvy ni instalar programas o paquetes.`
   ].filter(Boolean).join('\n');
 
-  const r = await ask.delegate({ target: 'auto', prompt });
+  const r = await ask.delegate({ target: 'auto', prompt, noBrowser: true });
   return parsePlanJson(r?.ok ? r.text : '', goal);
 }
 

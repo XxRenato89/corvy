@@ -7,9 +7,11 @@ const path = require('path');
 const { execFile } = require('child_process');
 
 const FFMPEG_BIN = require('../paths').ffmpeg();
+const office = require('../documents/office');
 
-// Conversiones locales (sin IA, sin internet): formato de salida -> argumentos de ffmpeg.
-const FORMATS = {
+// Conversiones locales (sin IA, sin internet):
+// Audio/video/imagen -> argumentos de ffmpeg; Office -> LibreOffice (office.js).
+const FFMPEG_FORMATS = {
   mp3: ['-vn', '-c:a', 'libmp3lame', '-q:a', '2'],
   ogg: ['-vn', '-c:a', 'libopus', '-b:a', '48k'],
   mp4: ['-c:v', 'libx264', '-crf', '28', '-preset', 'veryfast', '-c:a', 'aac', '-b:a', '96k'],
@@ -17,11 +19,23 @@ const FORMATS = {
   png: ['-frames:v', '1']
 };
 
+const OFFICE_FORMATS = {
+  pdf: 'libreoffice',
+  docx: 'libreoffice',
+  pptx: 'libreoffice',
+  xlsx: 'libreoffice',
+  odt: 'libreoffice',
+  odp: 'libreoffice',
+  ods: 'libreoffice'
+};
+
+const FORMATS = { ...FFMPEG_FORMATS, ...OFFICE_FORMATS };
+
 const EXT_KIND = {
   audio: ['.ogg', '.oga', '.opus', '.mp3', '.wav', '.m4a', '.aac', '.flac', '.wma', '.amr'],
   video: ['.mp4', '.mov', '.mkv', '.webm', '.avi', '.3gp'],
   image: ['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.heic', '.gif'],
-  doc: ['.pdf', '.docx', '.doc', '.pptx', '.xlsx', '.txt', '.md', '.csv']
+  doc: ['.pdf', '.docx', '.doc', '.odt', '.rtf', '.pptx', '.ppt', '.odp', '.xlsx', '.xls', '.ods', '.txt', '.md', '.csv']
 };
 
 // Botones que se ofrecen al recibir un archivo: [acción, etiqueta]. Las acciones que no están en FORMATS las resuelve la IA.
@@ -29,7 +43,7 @@ const TOOLS = {
   audio: [['transcribe', '📝 Transcribir'], ['mp3', '🎵 A MP3'], ['ogg', '🎙 A OGG']],
   video: [['transcribe', '📝 Transcribir'], ['mp3', '🎵 Extraer MP3'], ['mp4', '🗜 Comprimir']],
   image: [['ocr', '📝 Sacar texto'], ['describe', '🖼 Describir'], ['jpg', 'A JPG'], ['png', 'A PNG']],
-  doc: [['summary', '📝 Resumir']]
+  doc: [['summary', '📝 Resumir'], ['pdf', '📄 A PDF'], ['docx', '📝 A DOCX']]
 };
 
 const AI_PROMPTS = {
@@ -54,6 +68,10 @@ function captionTool(kind, caption) {
     /\bogg\b/.test(c) ? 'ogg' :
     /\bpng\b/.test(c) ? 'png' :
     /\bjpe?g\b/.test(c) ? 'jpg' :
+    /\bpdf\b/.test(c) ? 'pdf' :
+    /\bdocx?\b/.test(c) ? 'docx' :
+    /\bpptx?\b/.test(c) ? 'pptx' :
+    /\bxlsx?\b/.test(c) ? 'xlsx' :
     /comprim/.test(c) ? 'mp4' :
     /\b(texto|ocr)\b/.test(c) ? 'ocr' :
     /descri/.test(c) ? 'describe' :
@@ -62,12 +80,15 @@ function captionTool(kind, caption) {
 }
 
 function convert(inputPath, format) {
+  if (OFFICE_FORMATS[format]) {
+    return office.convert(inputPath, format);
+  }
   return new Promise((resolve, reject) => {
-    if (!FORMATS[format]) return reject(new Error(`Formato no soportado: ${format}`));
+    if (!FFMPEG_FORMATS[format]) return reject(new Error(`Formato no soportado: ${format}`));
     if (!fs.existsSync(FFMPEG_BIN)) return reject(new Error('FFmpeg no está instalado.'));
     // Sufijo fijo para no pisar nunca el archivo original (p. ej. convertir un .mp3 a .mp3).
     const outPath = inputPath.replace(/\.[^.\\/]+$/, '') + `-corvy.${format}`;
-    execFile(FFMPEG_BIN, ['-y', '-i', inputPath, ...FORMATS[format], outPath], { timeout: 300000, windowsHide: true }, (err) => {
+    execFile(FFMPEG_BIN, ['-y', '-i', inputPath, ...FFMPEG_FORMATS[format], outPath], { timeout: 300000, windowsHide: true }, (err) => {
       if (err || !fs.existsSync(outPath) || fs.statSync(outPath).size === 0) {
         reject(new Error('FFmpeg no pudo convertir el archivo' + (err && err.killed ? ' (tardó más de 5 minutos).' : '.')));
       } else resolve(outPath);

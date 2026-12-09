@@ -492,7 +492,25 @@ async function corvyTabs() {
 }
 
 let lastWorkTab = null;
+let lastCorvyActionAt = 0;
+const corvyDownloadIds = new Set();
+
+// Cuando Corvy descarga un archivo (vía acción download o haciendo clic en un enlace),
+// lo guarda directo en Descargas\Corvy\ sin abrir el diálogo "Guardar como" del navegador.
+if (chrome.downloads?.onDeterminingFilename) {
+  chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+    const isCorvyDl = corvyDownloadIds.has(item.id) || (Date.now() - lastCorvyActionAt < 25000);
+    if (!isCorvyDl) return;
+    corvyDownloadIds.delete(item.id);
+    const raw = String(item.filename || 'archivo').replace(/^[/\\]+/, '');
+    const base = raw.split(/[\\/]/).pop() || 'archivo';
+    const target = /^corvy[/\\]/i.test(raw) ? raw.replace(/\\/g, '/') : `Corvy/${base}`;
+    suggest({ filename: target, conflictAction: 'uniquify' });
+  });
+}
+
 async function runAction(action, params = {}) {
+  lastCorvyActionAt = Date.now();
   const mark = !NO_MARK.has(action);
   if (mark && params.tabId) await setGlow(Number(params.tabId), true);
   const data = await handleAction(action, params);
@@ -567,14 +585,17 @@ async function handleAction(action, params = {}) {
     return { dataUrl, title: tab.title, url: tab.url };
   }
   if (action === 'download') {
+    lastCorvyActionAt = Date.now();
     if (params.url) {
-      const downloadId = await chrome.downloads.download({ url: params.url });
+      const downloadId = await chrome.downloads.download({ url: params.url, saveAs: false, conflictAction: 'uniquify' });
+      corvyDownloadIds.add(downloadId);
       return { downloadId, url: params.url };
     }
     const tab = await getTargetTab(params.tabId);
     const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: domAct, args: ['resolve_download', params] });
     if (result?.url) {
-      const downloadId = await chrome.downloads.download({ url: result.url });
+      const downloadId = await chrome.downloads.download({ url: result.url, saveAs: false, conflictAction: 'uniquify' });
+      corvyDownloadIds.add(downloadId);
       return { downloadId, url: result.url };
     }
     return result || { ok: true };
@@ -1322,6 +1343,38 @@ async function handleAction(action, params = {}) {
     }
     if (!sent) throw new Error('El archivo se cargó pero no apareció el botón Enviar a tiempo.');
     return { ok: true, tabId: tab.id, filePath };
+  }
+  if (action === 'move_window') {
+    const tab = await getTargetTab(params.tabId);
+    const win = await chrome.windows.get(tab.windowId);
+    const mode = String(params.mode || 'monitor1').toLowerCase();
+    const wasFs = win.state === 'fullscreen';
+    if (mode === 'fullscreen') {
+      await chrome.windows.update(win.id, { state: 'fullscreen', focused: true });
+      return { ok: true, windowId: win.id, mode };
+    }
+    if (mode === 'max') {
+      await chrome.windows.update(win.id, { state: 'maximized', focused: true });
+      return { ok: true, windowId: win.id, mode };
+    }
+    // Primero pasa a estado normal para poder mover entre monitores (incluso si estaba en fullscreen).
+    if (win.state !== 'normal') {
+      await chrome.windows.update(win.id, { state: 'normal' });
+      await sleep(120);
+    }
+    const left = Number.isFinite(Number(params.left)) ? Number(params.left) : (mode === 'monitor2' || mode === 'm2' ? 1960 : 40);
+    const top = Number.isFinite(Number(params.top)) ? Number(params.top) : 40;
+    const width = Number.isFinite(Number(params.width)) ? Number(params.width) : 1400;
+    const height = Number.isFinite(Number(params.height)) ? Number(params.height) : 900;
+    await chrome.windows.update(win.id, { left, top, width, height, focused: true });
+    if (wasFs || params.keepFullscreen) {
+      await sleep(180);
+      await chrome.windows.update(win.id, { state: 'fullscreen', focused: true });
+    } else if (params.maximize !== false) {
+      await sleep(120);
+      await chrome.windows.update(win.id, { state: 'maximized', focused: true });
+    }
+    return { ok: true, windowId: win.id, mode, restoredFullscreen: wasFs };
   }
   if (action === 'obs_add') {
     const id = String(params.id || `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`);

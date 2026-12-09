@@ -5,7 +5,7 @@
       <div class="min-w-0">
         <span class="eyebrow">Tu espacio de trabajo</span>
         <h2 class="m-0 mt-4 font-display headline text-[32px] md:text-[42px] text-foreground">Tu PC y tu celular.<br><em>A un toque.</em></h2>
-        <p class="m-0 mt-3 text-sm md:text-[15px] text-muted-foreground">Pantallas, luces, música, ventanas y portapapeles, sin gastar tokens.</p>
+        <p class="m-0 mt-3 text-sm md:text-[15px] text-muted-foreground">Pantallas, {{ showRgbCard ? 'luces, ' : '' }}música, ventanas y portapapeles, sin gastar tokens.</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <button type="button" class="inline-flex items-center gap-2 min-h-10 px-4 rounded-md border border-border bg-surface-2 text-ui font-medium text-foreground cursor-pointer hover:border-border-strong" :disabled="loading" @click="refreshAll(true)">
@@ -79,30 +79,31 @@
       </div>
     </section>
 
-    <!-- Hardware: GPU y luces RGB -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-label="Tarjeta de video">
+    <!-- Hardware: GPU y luces RGB (solo si están presentes en este PC) -->
+    <div v-if="showGpuCard || showRgbCard" :class="showGpuCard && showRgbCard ? 'grid grid-cols-1 lg:grid-cols-2 gap-4' : 'grid grid-cols-1 gap-4'">
+      <section v-if="showGpuCard" class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-label="Tarjeta de video">
         <div class="flex items-center gap-3.5">
           <span class="grid place-items-center w-11 h-11 shrink-0 rounded-xl bg-soft text-primary"><Cpu class="size-5.5" aria-hidden="true" /></span>
           <div class="min-w-0 flex-1">
-            <h3 class="m-0 font-display text-lg font-semibold truncate">{{ hw.gpu?.name || 'GPU AMD Radeon' }}</h3>
-            <div class="text-xs text-muted-foreground tabular-nums truncate">{{ hw.gpu?.ok ? `${hw.gpu.isDefault ? 'Default · Zero RPM' : 'Perfil XML activo'} · ${hw.gpu.fan?.curSpeed ?? 0} RPM` : 'Sin lectura ADL2' }}</div>
+            <h3 class="m-0 font-display text-lg font-semibold truncate">{{ hw.gpu?.name || 'GPU' }}</h3>
+            <div class="text-xs text-muted-foreground tabular-nums truncate">{{ `${hw.gpu.isDefault ? 'Default · Zero RPM' : 'Perfil XML activo'} · ${hw.gpu.fan?.curSpeed ?? 0} RPM` }}</div>
           </div>
           <span class="px-2.5 py-1 rounded-md text-2xs font-semibold" :class="hw.gpu?.isDefault ? 'bg-muted text-muted-foreground' : 'bg-soft text-primary'">{{ hw.gpu?.isDefault ? 'Default' : 'XML' }}</span>
         </div>
         <div class="flex flex-wrap items-center gap-2 mt-auto">
           <CustomSelect
+            v-if="gpuProfiles.length"
             v-model="selectedXml"
             :options="gpuProfiles.map((p) => ({ value: p.name, label: p.name }))"
             aria-label="Perfil XML de GPU"
             class="flex-1 min-w-44"
           />
-          <button type="button" class="min-h-10 px-4 rounded-lg bg-primary text-primary-foreground text-ui font-semibold cursor-pointer hover:brightness-110 disabled:opacity-50" :disabled="hwBusy || !selectedXml" @click="runHardware('gpu_apply', selectedXml)">Aplicar perfil</button>
+          <button v-if="gpuProfiles.length" type="button" class="min-h-10 px-4 rounded-lg bg-primary text-primary-foreground text-ui font-semibold cursor-pointer hover:brightness-110 disabled:opacity-50" :disabled="hwBusy || !selectedXml" @click="runHardware('gpu_apply', selectedXml)">Aplicar perfil</button>
           <button type="button" class="min-h-10 px-3.5 rounded-lg border border-border bg-surface text-ui font-medium text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50" :disabled="hwBusy" @click="runHardware('gpu_default')">Default</button>
         </div>
       </section>
 
-      <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-label="Luces RGB">
+      <section v-if="showRgbCard" class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-label="Luces RGB">
         <div class="flex items-center gap-3.5">
           <span class="grid place-items-center w-11 h-11 shrink-0 rounded-xl" :class="!hw.rgb?.ok || hw.rgb?.off ? 'bg-muted text-muted-foreground' : 'bg-soft-cool text-cool'"><Lightbulb class="size-5.5" aria-hidden="true" /></span>
           <div class="min-w-0 flex-1">
@@ -227,7 +228,7 @@ const ROUND = 'grid place-items-center w-11 h-11 rounded-full border border-bord
 const loading = ref(false);
 const hwBusy = ref(false);
 const hw = ref({ gpu: null, rgb: null, away: false });
-const selectedXml = ref('gpu_settings.xml');
+const selectedXml = ref('');
 const windows = ref([]);
 const windowSearch = ref('');
 const clipText = ref('');
@@ -236,7 +237,9 @@ const openUrlModal = ref(false);
 const urlToSend = ref('');
 
 const phoneDev = computed(() => store.status?.devices?.phone || null);
-const gpuProfiles = computed(() => (hw.value.gpu?.profiles?.length ? hw.value.gpu.profiles : [{ name: 'gpu_settings.xml' }]));
+const showGpuCard = computed(() => Boolean(hw.value.gpu?.ok));
+const showRgbCard = computed(() => Boolean(hw.value.rgb?.installed || hw.value.rgb?.ok));
+const gpuProfiles = computed(() => (hw.value.gpu?.profiles?.length ? hw.value.gpu.profiles : []));
 const rgbDevicesText = computed(() => {
   const devs = hw.value.rgb?.devices || [];
   if (!hw.value.rgb?.ok) return hw.value.rgb?.error || 'iCUE SDK desconectado';

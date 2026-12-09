@@ -78,7 +78,19 @@ function installOpencode() {
 
 async function act(action, { agy }) {
   if (action === 'agy-login') {
-    if (!fs.existsSync(agy.AGY_BIN)) { openOnDesktop([LINKS.agy]); return { ok: true, message: 'Abrí la página de descarga de Antigravity. Instálalo y vuelve aquí.' }; }
+    if (!fs.existsSync(agy.AGY_BIN)) {
+      // Intenta instalar Antigravity automáticamente con winget antes de abrir la web de descarga.
+      const installed = await new Promise((resolve) => {
+        const child = spawn('winget', ['install', '--id', 'Google.Antigravity', '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements'], { windowsHide: true });
+        const timer = setTimeout(() => { try { child.kill(); } catch {} resolve(false); }, 6 * 60 * 1000);
+        child.on('error', () => { clearTimeout(timer); resolve(false); });
+        child.on('close', () => { clearTimeout(timer); resolve(fs.existsSync(agy.AGY_BIN)); });
+      });
+      if (!installed) {
+        openOnDesktop([LINKS.agy]);
+        return { ok: true, message: 'No pude instalarlo automático por winget; abrí la descarga oficial de Antigravity.' };
+      }
+    }
     // Ventana visible con agy: la primera vez pide entrar con la cuenta de Google en el navegador.
     openOnDesktop(['powershell', '-NoExit', '-Command', `& '${agy.AGY_BIN}' models`]);
     return { ok: true, message: 'Abrí una ventana con agy. Si pide iniciar sesión, entra con tu cuenta de Google y vuelve aquí.' };

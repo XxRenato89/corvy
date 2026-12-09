@@ -171,6 +171,7 @@
 
     <SetupWizard v-if="setupNeeded" :owner-name="setupPreview ? '' : setupOwner" :preview="setupPreview" @done="onSetupDone" />
     <ModalsOverlay />
+    <FileViewerModal />
 
     <div
       class="fixed left-1/2 bottom-20 -translate-x-1/2 z-[90] px-4 py-2 rounded-sm text-xs font-semibold shadow-2xl transition-all duration-300 ease-out pointer-events-none flex items-center gap-2 border border-black/20 bg-primary text-primary-foreground"
@@ -192,6 +193,7 @@ import ActivityBar from '@/components/ActivityBar.vue';
 import InicioView from '@/components/InicioView.vue';
 import ChatView from '@/components/ChatView.vue';
 import ModalsOverlay from '@/components/ModalsOverlay.vue';
+import FileViewerModal from '@/components/FileViewerModal.vue';
 
 const AgendaView = defineAsyncComponent(() => import('@/components/AgendaView.vue'));
 const ControlView = defineAsyncComponent(() => import('@/components/ControlView.vue'));

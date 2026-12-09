@@ -1,17 +1,18 @@
 <template>
-  <section v-if="loaded" class="p-4 md:p-5 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-labelledby="devops-title">
+  <section v-if="loaded && (hasEmus || hasSites)" class="p-4 md:p-5 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-labelledby="devops-title">
     <div class="flex items-center justify-between gap-2">
       <button type="button" class="flex items-center gap-2.5 min-w-0 bg-transparent border-0 p-0 text-left cursor-pointer xl:cursor-default" @click="mobileOpen = !mobileOpen">
         <span class="grid place-items-center w-9 h-9 shrink-0 rounded-xl bg-soft-cool text-cool">
           <Smartphone class="size-4.5" aria-hidden="true" />
         </span>
         <div class="min-w-0">
-          <h3 id="devops-title" class="m-0 font-display text-base font-medium tracking-[-0.01em] truncate">Emuladores y Producción</h3>
-          <p class="m-0 text-2xs text-muted-foreground">Flags sin AVX2 · salud de sitios</p>
+          <h3 id="devops-title" class="m-0 font-display text-base font-medium tracking-[-0.01em] truncate">{{ cardTitle }}</h3>
+          <p class="m-0 text-2xs text-muted-foreground">{{ cardSubtitle }}</p>
         </div>
       </button>
       <div class="flex items-center gap-1.5">
         <button
+          v-if="hasSites"
           type="button"
           class="min-h-8 px-2.5 rounded-lg border border-border bg-surface text-2xs text-foreground cursor-pointer hover:border-border-strong"
           :disabled="checking"
@@ -28,8 +29,8 @@
 
     <div :class="mobileOpen ? 'flex flex-col gap-4' : 'hidden xl:flex xl:flex-col xl:gap-4'">
 
-    <!-- Emuladores Android sin AVX2 -->
-    <div class="flex flex-col gap-2">
+    <!-- Emuladores Android -->
+    <div v-if="hasEmus" class="flex flex-col gap-2">
       <div class="flex items-center justify-between gap-2">
         <span class="text-xs font-semibold text-muted-foreground">Emuladores ({{ emu.running.length }} activos)</span>
         <button
@@ -60,7 +61,7 @@
     </div>
 
     <!-- Salud de Producción -->
-    <div v-if="health.sites.length" class="flex flex-col gap-2 pt-3 border-t border-border">
+    <div v-if="hasSites" class="flex flex-col gap-2" :class="hasEmus ? 'pt-3 border-t border-border' : ''">
       <div class="flex items-center justify-between gap-2">
         <span class="text-xs font-semibold text-muted-foreground">Producción</span>
         <button
@@ -87,7 +88,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { api, toast } from '@/store';
 import { Smartphone } from 'lucide-vue-next';
 
@@ -98,6 +99,11 @@ const mobileOpen = ref(false);
 
 const emu = reactive({ running: [], profiles: [] });
 const health = reactive({ keepWarm: false, sites: [] });
+
+const hasEmus = computed(() => emu.profiles.length > 0 || emu.running.length > 0);
+const hasSites = computed(() => health.sites.length > 0);
+const cardTitle = computed(() => (hasEmus.value && hasSites.value ? 'Emuladores y Producción' : hasEmus.value ? 'Emuladores Android' : 'Salud de Producción'));
+const cardSubtitle = computed(() => (hasEmus.value && hasSites.value ? 'Emuladores locales · salud de sitios' : hasEmus.value ? 'Emuladores locales' : 'Monitoreo de sitios'));
 
 async function refresh() {
   try {

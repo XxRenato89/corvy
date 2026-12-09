@@ -1,14 +1,14 @@
 <template>
-  <div v-if="m" class="mt-3 p-4 rounded-xl border border-border bg-surface flex flex-col gap-3 whitespace-normal">
-    <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-border/70">
-      <div class="min-w-0">
-        <div class="flex items-center gap-2">
+  <div v-if="m" class="mt-1 mb-2.5 p-3.5 sm:p-4 rounded-xl border border-border bg-surface flex flex-col gap-3 whitespace-normal">
+    <div class="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-border/70">
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-2">
           <span class="eyebrow">Plan de ejecución</span>
           <span class="px-2 py-0.5 rounded-md text-2xs font-semibold" :class="statusTone">{{ statusText }}</span>
         </div>
-        <h4 class="m-0 mt-1 text-sm font-semibold text-foreground truncate">{{ m.title }}</h4>
+        <h4 class="m-0 mt-1 text-sm font-semibold text-foreground leading-snug break-words">{{ m.title }}</h4>
       </div>
-      <span class="font-mono text-xs tabular-nums text-muted-foreground">{{ doneCount }}/{{ m.steps.length }} pasos</span>
+      <span class="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{{ doneCount }}/{{ m.steps.length }} pasos</span>
     </div>
 
     <!-- Barra de progreso -->
@@ -24,20 +24,27 @@
         class="p-2.5 rounded-lg border transition-colors"
         :class="stepBorder(s)"
       >
-        <div class="flex items-center gap-2.5">
-          <span class="w-5 h-5 shrink-0 grid place-items-center rounded text-2xs font-mono font-semibold" :class="stepIconTone(s)">
+        <div class="flex items-start gap-2.5">
+          <span class="w-5 h-5 mt-0.5 shrink-0 grid place-items-center rounded text-2xs font-mono font-semibold" :class="stepIconTone(s)">
             <Check v-if="s.status === 'done'" class="size-3.5" aria-hidden="true" />
             <span v-else-if="s.status === 'running'" class="w-2.5 h-2.5 rounded-full border-2 border-current border-t-transparent animate-spin"></span>
             <span v-else-if="s.status === 'skipped'">↷</span>
             <span v-else-if="s.status === 'failed'">!</span>
             <span v-else>{{ i + 1 }}</span>
           </span>
-          <span class="flex-1 min-w-0 text-xs font-medium text-foreground">{{ s.title }}</span>
-          <span class="shrink-0 px-2 py-0.5 rounded bg-surface-2 border border-border text-2xs text-muted-foreground font-mono">
-            {{ ownerLabel(s.owner) }}
-          </span>
+          <div class="flex-1 min-w-0 flex flex-col gap-1">
+            <span class="text-xs font-medium text-foreground leading-snug break-words">{{ s.title }}</span>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="px-2 py-0.5 rounded bg-surface-2 border border-border text-2xs text-muted-foreground font-mono">
+                {{ ownerLabel(s.owner) }}
+              </span>
+              <span v-if="s.model && s.model !== ownerLabel(s.owner)" class="max-w-full truncate px-2 py-0.5 rounded bg-soft/60 border border-border text-2xs text-primary font-mono">
+                {{ s.model }}
+              </span>
+            </div>
+          </div>
         </div>
-        <p v-if="s.output && s.status !== 'pending'" class="m-0 mt-1.5 pl-7 text-2xs text-muted-foreground line-clamp-3 whitespace-pre-wrap">{{ s.output }}</p>
+        <p v-if="s.output && s.status !== 'pending'" class="m-0 mt-1.5 pl-0 sm:pl-7 text-2xs text-muted-foreground line-clamp-3 whitespace-pre-wrap break-words">{{ s.output }}</p>
       </div>
     </div>
 
@@ -88,6 +95,7 @@ const busy = ref(false);
 let timer = null;
 
 watch(() => props.mission, (v) => { if (v) localMission.value = v; });
+watch(() => props.missionId, (id) => { if (id && localMission.value?.id !== id) fetchMission(); });
 
 const m = computed(() => localMission.value);
 const doneCount = computed(() => (m.value?.steps || []).filter((s) => s.status === 'done' || s.status === 'skipped').length);

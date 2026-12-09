@@ -14,11 +14,12 @@
               :class="state.active ? 'bg-soft text-primary' : 'bg-muted text-muted-foreground'"
             >{{ state.active ? `En partida · ${state.app}` : 'En espera' }}</span>
           </div>
-          <div class="text-xs text-muted-foreground truncate">Detecta tus juegos, ajusta energía/GPU y avisa sin robar foco</div>
+          <div class="text-xs text-muted-foreground truncate">Detecta tus juegos, ajusta energía{{ gpuOptions.length ? '/GPU' : '' }} y avisa sin robar foco</div>
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <button
+          v-if="steamInstalled"
           type="button"
           class="inline-flex items-center gap-1.5 min-h-9 px-3 rounded-md border border-border bg-surface text-xs font-medium text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50"
           :disabled="busy"
@@ -39,7 +40,7 @@
     </div>
 
     <!-- Ajustes automáticos -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-flow-col xl:auto-cols-fr gap-3">
       <label class="flex items-center justify-between gap-2 p-3 rounded-lg border border-border bg-surface cursor-pointer">
         <div class="min-w-0">
           <div class="text-xs font-medium text-foreground truncate">Plan de energía</div>
@@ -48,7 +49,7 @@
         <Switch :model-value="cfg.powerOnGaming" aria-label="Plan de alto rendimiento al jugar" @update:model-value="updateCfg({ powerOnGaming: $event })" />
       </label>
 
-      <div class="flex flex-col gap-1.5 p-3 rounded-lg border border-border bg-surface">
+      <div v-if="gpuOptions.length" class="flex flex-col gap-1.5 p-3 rounded-lg border border-border bg-surface">
         <label class="text-2xs font-medium text-muted-foreground" for="gaming-gpu-xml">Perfil GPU</label>
         <CustomSelect
           id="gaming-gpu-xml"
@@ -60,7 +61,7 @@
         />
       </div>
 
-      <label class="flex items-center justify-between gap-2 p-3 rounded-lg border border-border bg-surface cursor-pointer">
+      <label v-if="featureOn('whatsapp')" class="flex items-center justify-between gap-2 p-3 rounded-lg border border-border bg-surface cursor-pointer">
         <div class="min-w-0">
           <div class="text-xs font-medium text-foreground truncate">Toast WhatsApp</div>
           <div class="text-2xs text-muted-foreground truncate">Solo ícono + aviso corto</div>
@@ -89,7 +90,7 @@
     </div>
 
     <!-- Filtro de WhatsApp si el toast está activo -->
-    <div v-if="cfg.waToast" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border border-border bg-surface">
+    <div v-if="featureOn('whatsapp') && cfg.waToast" class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border border-border bg-surface">
       <div class="flex items-center gap-2.5 flex-wrap">
         <span class="text-xs font-medium text-muted-foreground">Avisar en toast</span>
         <div class="inline-flex p-0.5 rounded-lg border border-border bg-field" role="radiogroup" aria-label="Filtro de WhatsApp en toast">
@@ -195,7 +196,7 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue';
-import { api, toast } from '@/store';
+import { api, featureOn, toast } from '@/store';
 import { Bell, Gamepad2, Plus, RefreshCw, Search, Trash2, X } from 'lucide-vue-next';
 import Switch from '@/components/ui/Switch.vue';
 import CustomSelect from '@/components/ui/CustomSelect.vue';
@@ -216,10 +217,11 @@ const newProc = ref('');
 const vipInput = ref('');
 const state = ref({ active: false, app: '' });
 const gpuProfiles = ref([]);
+const steamInstalled = ref(false);
 const cfg = ref({
   enabled: true,
   powerOnGaming: true,
-  gpuProfile: 'gpu_settings_optimizado.xml',
+  gpuProfile: '',
   waToast: true,
   waFilter: 'all',
   waVipChats: [],
@@ -227,11 +229,7 @@ const cfg = ref({
   games: []
 });
 
-const gpuOptions = computed(() => {
-  const names = gpuProfiles.value.map((p) => p.name);
-  if (cfg.value.gpuProfile && !names.includes(cfg.value.gpuProfile)) names.unshift(cfg.value.gpuProfile);
-  return names;
-});
+const gpuOptions = computed(() => gpuProfiles.value.map((p) => p.name));
 
 const filteredGames = computed(() => {
   const q = search.value.trim().toLowerCase();
@@ -246,6 +244,7 @@ async function load() {
       state.value = res.state || { active: false };
       cfg.value = res.config || cfg.value;
       gpuProfiles.value = res.gpuProfiles || [];
+      steamInstalled.value = Boolean(res.steamInstalled);
       vipInput.value = (cfg.value.waVipChats || []).join(', ');
     }
   } catch {}

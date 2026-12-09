@@ -82,14 +82,18 @@ function extractFiles(text) {
 
 function getRecentFiles(limit = 12) {
   const list = readJson(RECENT_FILES_PATH, []);
-  return Array.isArray(list) ? list.slice(-limit).reverse() : [];
+  return (Array.isArray(list) ? list : [])
+    .filter((x) => x && typeof x.path === 'string' && x.path.length <= 260 && !/[\r\n]/.test(x.path) && fs.existsSync(x.path))
+    .slice(-limit)
+    .reverse();
 }
 
 function recordRecentFile(filePath, action = 'tocado') {
   const clean = String(filePath || '').trim();
-  if (!clean) return;
+  // Filtra basura (texto multilínea, respuestas de modelo o rutas inexistentes).
+  if (!clean || clean.length > 260 || /[\r\n]/.test(clean) || !fs.existsSync(clean)) return;
   const list = readJson(RECENT_FILES_PATH, []);
-  const next = (Array.isArray(list) ? list : []).filter((x) => x && x.path !== clean);
+  const next = (Array.isArray(list) ? list : []).filter((x) => x && x.path !== clean && !/[\r\n]/.test(x.path || ''));
   next.push({ path: clean, name: path.basename(clean), action: String(action || 'tocado'), at: new Date().toISOString() });
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(RECENT_FILES_PATH, JSON.stringify(next.slice(-25), null, 2), 'utf8');
@@ -186,7 +190,7 @@ function rateTurn(chatId, seq, rating, note = '') {
   return { rating: turn.rating || null, note: cleanNote, q: turn.q };
 }
 
-function appendChatTurn(chatId,{ q = '', a = '', attachments = [], engine = '', task = '', actions = [], files = [] } = {}) {
+function appendChatTurn(chatId,{ q = '', a = '', attachments = [], engine = '', task = '', actions = [], files = [], missionId = '' } = {}) {
   const chat = ensureChat(chatId);
   const seq = (chat.turns[chat.turns.length - 1]?.seq || 0) + 1;
   const now = new Date().toISOString();
@@ -201,7 +205,8 @@ function appendChatTurn(chatId,{ q = '', a = '', attachments = [], engine = '', 
     engine: String(engine || ''),
     task: String(task || ''),
     actions: cleanActions,
-    files: mergedFiles
+    files: mergedFiles,
+    ...(missionId ? { missionId: String(missionId) } : {})
   };
   chat.turns.push(turn);
   if (chat.turns.length > 120) chat.turns = chat.turns.slice(-120);
@@ -258,24 +263,44 @@ function recentTurns(n = 6) {
 
 const historyCount = () => readLines().length;
 
-function memoryHeader() {
+const PROJECT_SEC_RE = /^##\s+(proyecto|trabajo|app|web|cliente|ramo|curso|estudio)/i;
+const COMPACT_MEM_MAX = 6500;
+
+function selectMemory(raw, query = '') {
+  const text = String(raw || '').trim();
+  if (text.length <= COMPACT_MEM_MAX) return text;
+  const sections = text.split(/(?=^##\s+)/m).map((s) => s.trim()).filter(Boolean);
+  if (sections.length <= 1) return text.slice(-COMPACT_MEM_MAX);
+  const qNorm = String(query || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const picked = [];
+  const omitted = [];
+  for (const sec of sections) {
+    const firstLine = sec.split(/\r?\n/)[0] || '';
+    const isProj = PROJECT_SEC_RE.test(firstLine);
+    if (!isProj) {
+      picked.push(sec);
+    } else {
+      const keywords = firstLine.replace(/^##\s+/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+      if (!qNorm || keywords.some((k) => qNorm.includes(k))) picked.push(sec);
+      else omitted.push(firstLine.replace(/^##\s+/, '').trim());
+    }
+  }
+  let out = picked.join('\n\n');
+  if (out.length > COMPACT_MEM_MAX) out = out.slice(-COMPACT_MEM_MAX);
+  if (omitted.length) out += `\n\n[Secciones de proyectos omitidas para ahorrar tokens (lee "${MEMORY_PATH}" si las necesitas): ${omitted.join(', ')}]`;
+  return out;
+}
+
+function memoryHeader(query = '') {
   let memory = '';
-  // Hasta 24000 caracteres (~3500-4000 palabras); si supera el límite, corta en salto de línea limpio.
   try {
     const stored = fs.readFileSync(MEMORY_PATH, 'utf8');
     const clean = scrubPersonal(stored);
     // La IA edita este archivo directamente: si coló un dato personal, se quita antes de enviarlo.
     if (clean !== stored) fs.writeFileSync(MEMORY_PATH, clean, 'utf8');
-    const raw = clean.trim();
-    if (raw.length <= MEMORY_PROMPT_MAX) {
-      memory = raw;
-    } else {
-      const sliced = raw.slice(-MEMORY_PROMPT_MAX);
-      const nl = sliced.indexOf('\n');
-      memory = nl >= 0 ? sliced.slice(nl + 1) : sliced;
-    }
+    memory = selectMemory(clean, query);
   } catch {}
-  const recents = getRecentFiles(8);
+  const recents = getRecentFiles(6);
   const recentBlock = recents.length
     ? `Últimos archivos tocados/descargados/convertidos (más reciente primero):\n${recents.map((f, i) => `• [${i + 1}] ${f.name} (${f.action}) -> "${f.path}"`).join('\n')}`
     : '';
@@ -290,21 +315,21 @@ function memoryHeader() {
 }
 
 // Bloque que se antepone a cada petición: memoria + cómo aprender + rutinas + últimos mensajes.
-function context() {
+function context({ query = '' } = {}) {
   const turns = recentTurns(6);
   return [
-    ...memoryHeader(),
+    ...memoryHeader(query),
     turns.length ? 'Conversación reciente (de más antigua a más nueva):' : '',
     ...turns.map(t => `Usuario: ${scrubPersonal(t.q)}\nCorvy: ${scrubPersonal(t.a)}`)
   ].filter(Boolean).join('\n');
 }
 
-function chatContext(chatId, { limit = 10 } = {}) {
+function chatContext(chatId, { limit = 10, query = '' } = {}) {
   const chat = getChat(chatId);
-  if (!chat) return context();
+  if (!chat) return context({ query });
   const turns = chat.turns.slice(-limit);
   return [
-    ...memoryHeader(),
+    ...memoryHeader(query),
     turns.length ? `Conversación actual "${chat.title}" (de más antigua a más nueva):` : '',
     ...formatTurnsForPrompt(turns)
   ].filter(Boolean).join('\n');

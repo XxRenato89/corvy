@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
+const office = require('./office');
 
 const ROOT = path.join(__dirname, '..', '..');
 const MARKITDOWN = path.join(ROOT, 'tools', 'markitdown-venv', 'Scripts', 'markitdown.exe');
@@ -22,24 +23,39 @@ function cachePath(file, st) {
   return path.join(CACHE_DIR, `${key}.md`);
 }
 
+function saveCache(cached, text) {
+  fs.mkdirSync(CACHE_DIR, { recursive: true });
+  try { fs.writeFileSync(cached, text, 'utf8'); } catch {}
+  return text;
+}
+
 // Devuelve el texto completo del documento (cacheado por ruta + tamaño + fecha).
-function toText(file) {
-  return new Promise((resolve, reject) => {
-    let st;
-    try { st = fs.statSync(file); } catch { return reject(new Error(`No existe: ${file}`)); }
-    const ext = path.extname(file).toLowerCase();
-    if (PLAIN.has(ext) && ext !== '.html' && ext !== '.htm') return resolve(fs.readFileSync(file, 'utf8'));
-    const cached = cachePath(file, st);
-    if (fs.existsSync(cached)) return resolve(fs.readFileSync(cached, 'utf8'));
+// Intenta MarkItDown y, si falla o falta, extrae el texto vía LibreOffice para archivos Office.
+async function toText(file) {
+  let st;
+  try { st = fs.statSync(file); } catch { throw new Error(`No existe: ${file}`); }
+  const ext = path.extname(file).toLowerCase();
+  if (PLAIN.has(ext) && ext !== '.html' && ext !== '.htm') return fs.readFileSync(file, 'utf8');
+  const cached = cachePath(file, st);
+  if (fs.existsSync(cached)) return fs.readFileSync(cached, 'utf8');
+
+  const tryMarkItDown = () => new Promise((resolve, reject) => {
     if (!fs.existsSync(MARKITDOWN)) return reject(new Error('Falta MarkItDown en tools/markitdown-venv'));
     execFile(MARKITDOWN, [file], { windowsHide: true, timeout: 120000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } }, (err, out, errOut) => {
       if (err && !out) return reject(new Error(String(errOut || err.message).trim().split('\n').pop()));
-      const text = String(out).replace(/\n{3,}/g, '\n\n').trim();
-      fs.mkdirSync(CACHE_DIR, { recursive: true });
-      try { fs.writeFileSync(cached, text, 'utf8'); } catch {}
-      resolve(text);
+      resolve(String(out).replace(/\n{3,}/g, '\n\n').trim());
     });
   });
+
+  try {
+    return saveCache(cached, await tryMarkItDown());
+  } catch (mdErr) {
+    if (office.OFFICE_EXTS.has(ext)) {
+      const text = await office.extractText(file);
+      return saveCache(cached, text);
+    }
+    throw mdErr;
+  }
 }
 
 // Fragmento acotado + aviso de cuánto falta, para que la IA pida más solo si lo necesita.
