@@ -50,6 +50,7 @@ export const store = reactive({
   hubSub: '', // 'correo' | 'archivos' | 'cloud': abre el Hub en esa pestaña
   recording: false, // nota de voz grabándose en el navegador
   tasksVersion: 0, // sube cuando cambian los pendientes fuera de la tarjeta (nota de voz, APK)
+  voice: null, // voz local del PC: estado, voces y configuración (evento SSE 'voice')
   activity: null, // foto en vivo: { items, running, queued, maxParallel }
   activityOffline: false,
   chatOpenId: '' // abre este hilo en el chat (desde la barra de actividad)
@@ -240,6 +241,7 @@ export function initRealtime() {
     es.addEventListener('activity', (ev) => {
       try { store.activity = JSON.parse(ev.data); store.activityOffline = false; } catch {}
     });
+    es.addEventListener('voice', (ev) => { try { store.voice = JSON.parse(ev.data); } catch {} });
     es.addEventListener('notify', (ev) => {
       try {
         const item = JSON.parse(ev.data);

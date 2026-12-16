@@ -7,6 +7,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
@@ -29,6 +30,7 @@ import dgram from 'react-native-udp';
 import { WebView } from 'react-native-webview';
 import OfflineHub from './OfflineHub';
 import { syncOfflineQueue } from './offlineQueue';
+import VoiceSettings, { pauseVoice, useVoiceService } from './VoiceSettings';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: true }),
@@ -318,6 +320,7 @@ export default function App() {
 
   const routes = routesOf({ serverUrl, lanUrl, fallbackUrl });
   const activeBase = routes[Math.min(routeIdx, routes.length - 1)] || normalizeBaseUrl(serverUrl);
+  useVoiceService(ready, routes, token);
 
   // Antes de cargar el panel, prueba cada ruta (2,5 s) y usa la primera que contesta: sin Tailscale no espera
   // el largo tiempo de espera del WebView. Cualquier respuesta HTTP, incluso 401, significa que el PC está ahí.
@@ -527,12 +530,13 @@ export default function App() {
       const p = await requestRecordingPermissionsAsync();
       if (!p.granted) return toWeb({ type: 'dictate_error', message: 'Sin permiso de micrófono' });
       recModeRef.current = mode;
+      pauseVoice(true);
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
       recorder.record();
       if (mode !== 'dictate') setRecOpen(true);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    } catch (e) { toWeb({ type: 'dictate_error', message: `No pude grabar: ${e.message}` }); }
+    } catch (e) { pauseVoice(false); toWeb({ type: 'dictate_error', message: `No pude grabar: ${e.message}` }); }
   }
   async function stopNote(send) {
     const mode = recModeRef.current;
@@ -541,6 +545,7 @@ export default function App() {
     try {
       await recorder.stop();
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+      pauseVoice(false);
       if (!send || !recorder.uri) return;
       setShareMsg(mode === 'dictate' ? 'Transcribiendo…' : 'Transcribiendo en el PC…');
       const blob = await (await fetch(recorder.uri)).blob();
@@ -551,6 +556,7 @@ export default function App() {
     } catch (e) {
       toWeb({ type: 'dictate_error', message: `No pude enviar la nota: ${e.message}` });
     } finally {
+      pauseVoice(false);
       setShareMsg('');
     }
   }
@@ -910,7 +916,7 @@ export default function App() {
 
       <Modal visible={settingsOpen} transparent animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+          <ScrollView style={[styles.modalCard, styles.settingsCard]} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
             <Text style={styles.eyebrow}>TAILSCALE &amp; PUENTE REMOTO</Text>
             <Text style={styles.modalTitle}>Conexión corvyOS</Text>
             <Text style={styles.label}>URL del PC (Tailscale IP o Túnel)</Text>
@@ -947,6 +953,7 @@ export default function App() {
               )}
             </View>
             {!!homeMsg && <Text style={styles.hint}>{homeMsg}</Text>}
+            <VoiceSettings base={activeBase} headers={authHeaders()} />
             <View style={[styles.btnRow, { marginTop: 18 }]}>
               <Pressable style={styles.btnSec} onPress={() => setSettingsOpen(false)}>
                 <Text style={styles.btnSecTxt}>Cancelar</Text>
@@ -955,7 +962,7 @@ export default function App() {
                 <Text style={styles.btnPrimaryTxt}>Guardar y Conectar</Text>
               </Pressable>
             </View>
-          </View>
+          </ScrollView>
         </View>
       </Modal>
     </View>
@@ -990,6 +997,8 @@ const styles = StyleSheet.create({
   loadingTxt: { color: '#f1f5f9', fontSize: 12, fontWeight: '700' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end', padding: 16 },
   modalCard: { backgroundColor: '#1e293b', borderRadius: 14, padding: 20, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  settingsCard: { maxHeight: '88%', flexGrow: 0, padding: 0 },
+  settingsBody: { padding: 20 },
   eyebrow: { color: '#818cf8', fontSize: 12, fontWeight: '700', letterSpacing: 1.2, marginBottom: 4 },
   modalTitle: { color: '#f1f5f9', fontSize: 20, fontWeight: '800', marginBottom: 14 },
   label: { color: 'rgba(241,245,249,0.72)', fontSize: 12, fontWeight: '600', marginTop: 10, marginBottom: 6 },

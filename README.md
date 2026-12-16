@@ -73,6 +73,18 @@ Listo: Corvy queda en la bandeja (junto al reloj) y arranca con Windows. Abre `h
 - La extensión no hace clic ni escribe en sitios de banca o pagos. Los atajos sin IA solo repiten acciones que leen o abren cosas, nunca envíos.
 - Nada de este repositorio trae claves, tokens ni datos personales; un hook revisa cada commit. Si encuentras algo, abre un issue.
 
+## Voz: «Oye Corvy»
+
+Háblale a Corvy sin tocar el teclado. Todo corre en la CPU de tu PC y el audio no sale de él.
+
+- **Activarla:** Sobre ti › Voz en el PC › Instalar voz local, y enciende el interruptor. Nace apagada.
+- **Usarla:** «Oye Corvy, abre Spotify», o solo «Corvy» y, tras el sonido, tu orden. «Corvy, para» lo interrumpe.
+- **Elegir la voz:** en la misma tarjeta, con botón para oír cada una.
+- **Solo tu voz (opcional):** graba 5 frases y Corvy ignora a otras personas, la TV y los videos. Es un filtro, no una contraseña.
+- **En el teléfono (Android):** Conexión corvyOS › Responder a «Oye Corvy». Escucha con la pantalla apagada; Android muestra una notificación fija mientras el micrófono está abierto.
+
+Motores: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), Parakeet TDT 0.6b v3 (NVIDIA, CC-BY-4.0), FastConformer es (NVIDIA, CC-BY-4.0), Silero VAD, WeSpeaker, Piper y Supertonic.
+
 ## Módulos opcionales
 
 Se activan solos si su herramienta está instalada:

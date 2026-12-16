@@ -1,0 +1,45 @@
+import java.security.MessageDigest
+
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.corvy.voice'
+version = '1.0.0'
+
+// Motor oficial sherpa-onnx (Apache-2.0). No está en Maven con sus .so: se baja de su página de versiones, se comprueba
+// su huella y se desempaqueta solo lo necesario (sin las API de C y C++).
+def sherpaVersion = '1.13.8'
+def sherpaSha = '633c24321e06b1fe79feafa03ea16cbc0f8a286641e2da3559bac91bdb13bd96'
+def sherpaDir = new File(projectDir, ".sherpa/${sherpaVersion}")
+if (!new File(sherpaDir, '.ok').exists()) {
+  sherpaDir.mkdirs()
+  def aar = new File(sherpaDir, 'sherpa.aar')
+  new URL("https://github.com/k2-fsa/sherpa-onnx/releases/download/v${sherpaVersion}/sherpa-onnx-${sherpaVersion}.aar").withInputStream { i -> aar.withOutputStream { o -> o << i } }
+  def md = MessageDigest.getInstance('SHA-256')
+  aar.eachByte(1 << 16) { buf, n -> md.update(buf, 0, n) }
+  if (md.digest().encodeHex().toString() != sherpaSha) throw new GradleException('La huella de sherpa-onnx no coincide')
+  copy {
+    from(zipTree(aar)) { include 'classes.jar', 'jni/*/libonnxruntime.so', 'jni/*/libsherpa-onnx-jni.so' }
+    into sherpaDir
+  }
+  aar.delete()
+  new File(sherpaDir, '.ok').text = sherpaSha
+}
+
+android {
+  namespace 'com.corvy.voice'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+    consumerProguardFiles 'proguard-rules.pro'
+  }
+  sourceSets { main { jniLibs.srcDirs += new File(sherpaDir, 'jni') } }
+}
+
+dependencies {
+  implementation files(new File(sherpaDir, 'classes.jar'))
+  implementation 'org.apache.commons:commons-compress:1.27.1'
+  testImplementation 'junit:junit:4.13.2'
+}

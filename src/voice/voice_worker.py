@@ -592,7 +592,11 @@ def main():
         if cmd == "transcribe":
             t0 = time.time()
             audio = read_audio(m["path"], m.get("ffmpeg"))
-            text = eng.transcribe_long(audio)
+            if m.get("skip") is None:
+                text = eng.transcribe_long(audio)
+            else:
+                text = split_wake(eng.transcribe(audio, float(m["skip"])))[1]
+                text = text[:1].upper() + text[1:]
             return {"text": text, "seconds": round(len(audio) / RATE, 1), "ms": int((time.time() - t0) * 1000)}
         if cmd == "synth":
             a = []
