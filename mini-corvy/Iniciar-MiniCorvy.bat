@@ -44,10 +44,10 @@ echo ==================================================
 echo   MINI-CORVY  ^|  Acceso Remoto y Control Total
 echo ==================================================
 echo.
+:loop
 echo Instalando/configurando Tailscale y conectando con corvyOS...
 "%NODE_EXE%" "%~dp0mini-agent.js" --remote
-if %errorlevel% neq 0 (
-    echo.
-    echo Mini-Corvy termino con error.
-    pause
-)
+echo.
+echo [!] Mini-Corvy se detuvo (codigo %errorlevel%). Reiniciando en 5 segundos...
+timeout /t 5 /nobreak >nul
+goto :loop

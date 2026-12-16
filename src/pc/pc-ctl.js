@@ -15,10 +15,37 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
+const pcDaemon = require('./pc-daemon');
+const pcCache = require('./pc-cache');
 
 const ROOT = path.join(__dirname, '..', '..');
 const REFS_FILE = path.join(ROOT, 'data', 'pc-ui-refs.json');
+
+function resolveMiniTarget(argv = []) {
+  let forceMini = !!process.env.MINI_CORVY_URL;
+  let miniUrl = (process.env.MINI_CORVY_URL || 'http://127.0.0.1:4329').replace(/\/+$/, '');
+  let miniToken = process.env.MINI_CORVY_TOKEN || '';
+  const rest = [];
+  for (const a of argv) {
+    if (a === '--mini' || a === '--remote') { forceMini = true; continue; }
+    if (a.startsWith('--remote=')) { forceMini = true; miniUrl = a.slice(9).trim().replace(/\/+$/, ''); continue; }
+    if (a.startsWith('--mini=')) { forceMini = true; miniUrl = a.slice(7).trim().replace(/\/+$/, ''); continue; }
+    if (a.startsWith('--token=')) { miniToken = a.slice(8).trim(); continue; }
+    rest.push(a);
+  }
+  if (!miniToken) {
+    for (const p of [
+      path.join(ROOT, 'data', 'mini-remote.json'),
+      path.join(ROOT, 'mini-corvy', 'remote-auth.json'),
+    ]) {
+      try {
+        const d = JSON.parse(fs.readFileSync(p, 'utf8'));
+        if (d.remoteToken) { miniToken = String(d.remoteToken); break; }
+      } catch {}
+    }
+  }
+  return { forceMini, miniUrl, miniToken, rest };
+}
 
 function runPs(script, timeout = 15000) {
   return new Promise((resolve, reject) => {
@@ -63,163 +90,48 @@ function parseHotkey(combo) {
 }
 
 async function listWindows() {
-  const script = `
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type @"
-using System;
-using System.Text;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-public class CorvyEnum {
-  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
-  public static List<object[]> List() {
-    var outList = new List<object[]>();
-    EnumWindows((h, l) => {
-      if (!IsWindowVisible(h)) return true;
-      var sb = new StringBuilder(256);
-      if (GetWindowText(h, sb, 256) <= 0) return true;
-      RECT r; GetWindowRect(h, out r);
-      int w = r.Right - r.Left; int hh = r.Bottom - r.Top;
-      if (w < 60 || hh < 40) return true;
-      uint pid; GetWindowThreadProcessId(h, out pid);
-      outList.Add(new object[] { (int)pid, h.ToInt64(), sb.ToString(), r.Left, r.Top, w, hh });
-      return true;
-    }, IntPtr.Zero);
-    return outList;
-  }
-}
-"@
-$screens = [System.Windows.Forms.Screen]::AllScreens
-$list = foreach ($row in [CorvyEnum]::List()) {
-  $pidVal = [int]$row[0]
-  $proc = ''
-  try { $proc = (Get-Process -Id $pidVal -ErrorAction Stop).ProcessName } catch {}
-  if ($proc -match '^(shellexperiencehost|searchhost|lockapp|dwm|textinputhost|applicationframehost)$') { continue }
-  $cx = [int]($row[3] + $row[5] / 2)
-  $cy = [int]($row[4] + $row[6] / 2)
-  $mon = 1
-  for ($i = 0; $i -lt $screens.Length; $i++) {
-    if ($screens[$i].Bounds.Contains($cx, $cy)) { $mon = $i + 1; break }
-  }
-  [pscustomobject]@{
-    pid = $pidVal
-    hwnd = [long]$row[1]
-    process = $proc
-    title = [string]$row[2]
-    monitor = $mon
-    x = [int]$row[3]; y = [int]$row[4]; w = [int]$row[5]; h = [int]$row[6]
-  }
-}
-$list | ConvertTo-Json -Compress
-`;
-  const out = await runPs(script);
-  if (!out) return [];
-  const parsed = JSON.parse(out);
-  return Array.isArray(parsed) ? parsed : [parsed];
+  return pcCache.getWindows({ maxAgeMs: 1200 });
 }
 
 async function resolveTargetWindow(target) {
   if (!target) return null;
-  const wins = await listWindows();
-  if (/^\d+$/.test(String(target))) {
-    const n = Number(target);
-    const hit = wins.find((w) => w.pid === n || w.hwnd === n);
-    if (hit) return hit;
-    return { pid: n, hwnd: 0 };
-  }
-  const q = String(target).toLowerCase();
-  const hit = wins.find((w) => w.process.toLowerCase() === q)
-    || wins.find((w) => w.title.toLowerCase().includes(q) || w.process.toLowerCase().includes(q));
-  if (!hit) throw new Error(`No encontré una ventana abierta que coincida con "${target}".`);
-  return hit;
+  const hit = await pcCache.findWindow(target);
+  if (hit) return hit;
+  if (/^\d+$/.test(String(target))) return { pid: Number(target), hwnd: 0 };
+  throw new Error(`No encontré una ventana abierta que coincida con "${target}".`);
 }
 
 async function focusWindow(target) {
   const win = await resolveTargetWindow(target);
-  const script = `
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class CorvyFocus {
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo);
-}
-"@
-$h = [IntPtr]::new(${win.hwnd || 0})
-if ($h -eq [IntPtr]::Zero) {
-  $p = Get-Process -Id ${win.pid} -ErrorAction SilentlyContinue
-  if ($p) { $h = $p.MainWindowHandle }
-}
-if ($h -eq [IntPtr]::Zero) { Write-Output "NOT_FOUND"; exit 0 }
-[CorvyFocus]::keybd_event(0x12, 0, 0, 0); [CorvyFocus]::keybd_event(0x12, 0, 2, 0)
-[void][CorvyFocus]::ShowWindowAsync($h, 9)
-[void][CorvyFocus]::SetForegroundWindow($h)
-Write-Output "OK"
-`;
-  const out = await runPs(script, 8000);
-  if (!out.includes('OK')) throw new Error(`No pude enfocar la ventana PID ${win.pid}.`);
+  const r = await pcDaemon.focus({ pid: win.pid, hwnd: win.hwnd });
+  pcCache.invalidateWindows();
+  if (!r.ok) throw new Error(r.error || `No pude enfocar la ventana PID ${win.pid}.`);
   return { ok: true, pid: win.pid, hwnd: win.hwnd };
+}
+
+async function closeWindow(target, { force = false } = {}) {
+  const win = await resolveTargetWindow(target);
+  const r = await pcDaemon.close({ pid: win.pid, hwnd: win.hwnd, force });
+  pcCache.invalidateWindows();
+  if (!r.ok) throw new Error(r.error || `No pude cerrar la ventana PID ${win.pid}.`);
+  return { ok: true, pid: win.pid, hwnd: win.hwnd };
+}
+
+async function launchApp(target) {
+  const hit = await pcCache.findApp(target);
+  if (!hit) throw new Error(`No encontré "${target}" instalada.`);
+  const r = await pcDaemon.launch(hit.target);
+  pcCache.invalidateWindows();
+  if (!r.ok) throw new Error(r.error || `No pude abrir ${hit.name}`);
+  return { ok: true, name: hit.name, target: hit.target, pid: r.pid || 0 };
 }
 
 async function moveWindow(target, mode) {
   const win = await resolveTargetWindow(target);
-  const m = String(mode || '').trim().toLowerCase();
-  const custom = m.match(/^(-?\d+),(-?\d+),(\d+),(\d+)$/);
-  const script = `
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class CorvyMove {
-  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
-  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo);
-}
-"@
-$h = [IntPtr]::new(${win.hwnd || 0})
-if ($h -eq [IntPtr]::Zero) {
-  $p = Get-Process -Id ${win.pid} -ErrorAction SilentlyContinue
-  if ($p) { $h = $p.MainWindowHandle }
-}
-if ($h -eq [IntPtr]::Zero) { Write-Output "NOT_FOUND"; exit 0 }
-$screens = [System.Windows.Forms.Screen]::AllScreens
-$prim = [System.Windows.Forms.Screen]::PrimaryScreen
-$sec = if ($screens.Length -gt 1) { ($screens | Where-Object { -not $_.Primary } | Select-Object -First 1) } else { $prim }
-$mode = ${psQuote(m)}
-if ($mode -eq 'min') { [void][CorvyMove]::ShowWindowAsync($h, 6); Write-Output "OK"; exit 0 }
-if ($mode -eq 'max') { [void][CorvyMove]::ShowWindowAsync($h, 3); Write-Output "OK"; exit 0 }
-[void][CorvyMove]::ShowWindowAsync($h, 9)
-Start-Sleep -Milliseconds 80
-${custom
-  ? `[void][CorvyMove]::MoveWindow($h, ${custom[1]}, ${custom[2]}, ${custom[3]}, ${custom[4]}, $true)`
-  : `
-$wa = if ($mode -eq 'monitor2' -or $mode -eq 'm2') { $sec.WorkingArea } else { $prim.WorkingArea }
-if ($mode -eq 'left') {
-  [void][CorvyMove]::MoveWindow($h, $wa.X, $wa.Y, [int]($wa.Width / 2), $wa.Height, $true)
-} elseif ($mode -eq 'right') {
-  [void][CorvyMove]::MoveWindow($h, $wa.X + [int]($wa.Width / 2), $wa.Y, [int]($wa.Width / 2), $wa.Height, $true)
-} elseif ($mode -eq 'center') {
-  $w = [int]($wa.Width * 0.72); $hh = [int]($wa.Height * 0.8)
-  [void][CorvyMove]::MoveWindow($h, $wa.X + [int](($wa.Width - $w) / 2), $wa.Y + [int](($wa.Height - $hh) / 2), $w, $hh, $true)
-} else {
-  $w = [int]($wa.Width * 0.88); $hh = [int]($wa.Height * 0.88)
-  [void][CorvyMove]::MoveWindow($h, $wa.X + [int](($wa.Width - $w) / 2), $wa.Y + [int](($wa.Height - $hh) / 2), $w, $hh, $true)
-}
-`}
-[CorvyMove]::keybd_event(0x12, 0, 0, 0); [CorvyMove]::keybd_event(0x12, 0, 2, 0)
-[void][CorvyMove]::SetForegroundWindow($h)
-Write-Output "OK"
-`;
-  const out = await runPs(script, 10000);
-  if (!out.includes('OK')) throw new Error(`No pude mover la ventana PID ${win.pid}.`);
+  const m = String(mode || 'monitor1').trim().toLowerCase();
+  const r = await pcDaemon.move({ pid: win.pid, hwnd: win.hwnd, mode: m });
+  pcCache.invalidateWindows();
+  if (!r.ok) throw new Error(r.error || `No pude mover la ventana PID ${win.pid}.`);
   return { ok: true, pid: win.pid, hwnd: win.hwnd, mode: m };
 }
 
@@ -229,50 +141,8 @@ Write-Output "OK"
  */
 async function snapshotUi(target) {
   const win = target ? await resolveTargetWindow(target) : null;
-  const pid = win?.pid || null;
-  const script = `
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class CorvyFg {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-}
-"@
-$root = $null
-${pid
-  ? `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle) }`
-  : `$fg = [CorvyFg]::GetForegroundWindow(); if ($fg -ne [IntPtr]::Zero) { $root = [System.Windows.Automation.AutomationElement]::FromHandle($fg) }`
-}
-if (-not $root) { Write-Output '{"error":"Sin ventana accesible"}'; exit 0 }
-$cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::IsOffscreenProperty, $false)
-$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-$wanted = @('Button','Edit','TabItem','MenuItem','ListItem','CheckBox','RadioButton','ComboBox','Hyperlink')
-$items = New-Object System.Collections.ArrayList
-for ($i = 0; $i -lt $all.Count -and $items.Count -lt 70; $i++) {
-  $el = $all.Item($i)
-  $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\\.',''
-  if ($wanted -notcontains $ct) { continue }
-  $name = ($el.Current.Name -replace '\\s+',' ').Trim()
-  if (-not $name -and $ct -ne 'Edit') { continue }
-  $r = $el.Current.BoundingRectangle
-  if ($r.IsEmpty -or $r.Width -lt 4 -or $r.Height -lt 4) { continue }
-  [void]$items.Add([pscustomobject]@{
-    ref = 'u' + ($items.Count + 1)
-    type = $ct
-    name = $name.Substring(0, [Math]::Min(80, $name.Length))
-    x = [int]($r.Left + $r.Width / 2)
-    y = [int]($r.Top + $r.Height / 2)
-    w = [int]$r.Width
-    h = [int]$r.Height
-  })
-}
-[pscustomobject]@{ window = $root.Current.Name; items = $items } | ConvertTo-Json -Depth 4 -Compress
-`;
-  const out = await runPs(script, 15000);
-  const data = JSON.parse(out || '{"error":"Sin respuesta"}');
-  if (data.error) throw new Error(data.error);
+  const data = await pcDaemon.snapshotUi(win ? { pid: win.pid, hwnd: win.hwnd } : {});
+  if (!data.ok) throw new Error(data.error || 'Sin ventana accesible');
   const items = Array.isArray(data.items) ? data.items : [];
   fs.mkdirSync(path.dirname(REFS_FILE), { recursive: true });
   fs.writeFileSync(REFS_FILE, JSON.stringify({ window: data.window, at: new Date().toISOString(), items }, null, 2));
@@ -291,25 +161,8 @@ async function clickAt(target, { right = false, doubleClick = false } = {}) {
   }
   if (!coords) throw new Error('Indica una ref (u1) o coordenadas x,y');
 
-  const down = right ? '0x0008' : '0x0002';
-  const up = right ? '0x0010' : '0x0004';
-  const script = `
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class CorvyMouse {
-  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
-}
-"@
-[void][CorvyMouse]::SetCursorPos(${coords.x}, ${coords.y})
-Start-Sleep -Milliseconds 35
-[CorvyMouse]::mouse_event(${down}, 0, 0, 0, [UIntPtr]::Zero)
-[CorvyMouse]::mouse_event(${up}, 0, 0, 0, [UIntPtr]::Zero)
-${doubleClick ? `Start-Sleep -Milliseconds 60; [CorvyMouse]::mouse_event(${down}, 0, 0, 0, [UIntPtr]::Zero); [CorvyMouse]::mouse_event(${up}, 0, 0, 0, [UIntPtr]::Zero)` : ''}
-Write-Output "OK"
-`;
-  await runPs(script, 8000);
+  const r = await pcDaemon.mouseClick(coords.x, coords.y, right ? 'right' : 'left', !!doubleClick);
+  if (!r.ok) throw new Error(r.error || 'No pude hacer clic');
   return { ok: true, x: coords.x, y: coords.y, label, right, doubleClick };
 }
 
@@ -317,85 +170,46 @@ async function dragFromTo(fromStr, toStr) {
   const a = parseCoords(fromStr);
   const b = parseCoords(toStr);
   if (!a || !b) throw new Error('Uso: drag x1,y1 x2,y2');
-  const script = `
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class CorvyDrag {
-  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
-}
-"@
-[void][CorvyDrag]::SetCursorPos(${a.x}, ${a.y})
-Start-Sleep -Milliseconds 40
-[CorvyDrag]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-$steps = 12
-for ($i = 1; $i -le $steps; $i++) {
-  $nx = [int](${a.x} + (${b.x} - ${a.x}) * $i / $steps)
-  $ny = [int](${a.y} + (${b.y} - ${a.y}) * $i / $steps)
-  [void][CorvyDrag]::SetCursorPos($nx, $ny)
-  Start-Sleep -Milliseconds 18
-}
-[CorvyDrag]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-Write-Output "OK"
-`;
-  await runPs(script, 8000);
+  const r = await pcDaemon.mouseDrag(a.x, a.y, b.x, b.y);
+  if (!r.ok) throw new Error(r.error || 'No pude arrastrar');
   return { ok: true, from: a, to: b };
 }
 
 async function typeText(text, { pressEnter = false } = {}) {
-  const script = `
-Add-Type -AssemblyName System.Windows.Forms
-$prev = Get-Clipboard -Raw -ErrorAction SilentlyContinue
-Set-Clipboard -Value ${psQuote(text)}
-Start-Sleep -Milliseconds 40
-[System.Windows.Forms.SendKeys]::SendWait('^v')
-${pressEnter ? `Start-Sleep -Milliseconds 60; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')` : ''}
-Start-Sleep -Milliseconds 60
-if ($null -ne $prev) { Set-Clipboard -Value $prev }
-Write-Output "OK"
-`;
-  await runPs(script, 8000);
+  const r = await pcDaemon.keyType(String(text ?? ''), { enter: !!pressEnter });
+  if (!r.ok) throw new Error(r.error || 'No pude escribir texto');
   return { ok: true, chars: String(text || '').length, pressEnter };
 }
 
 async function sendHotkey(combo) {
   const vks = parseHotkey(combo);
-  const downs = vks.map((vk) => `[CorvyKey]::keybd_event(${vk}, 0, 0, 0)`).join('\n');
-  const ups = [...vks].reverse().map((vk) => `[CorvyKey]::keybd_event(${vk}, 0, 2, 0)`).join('\n');
-  const script = `
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class CorvyKey {
-  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo);
-}
-"@
-${downs}
-Start-Sleep -Milliseconds 40
-${ups}
-Write-Output "OK"
-`;
-  await runPs(script, 8000);
+  const r = await pcDaemon.hotkey(vks);
+  if (!r.ok) throw new Error(r.error || 'No pude enviar atajo');
   return { ok: true, combo };
 }
 
 async function scrollWheel(dir = 'down', steps = 4) {
   const n = Math.max(1, Math.min(30, Number(steps) || 4));
-  const delta = String(dir).toLowerCase() === 'up' ? 120 * n : -120 * n;
-  const script = `
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class CorvyScroll {
-  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, UIntPtr dwExtraInfo);
-}
-"@
-[CorvyScroll]::mouse_event(0x0800, 0, 0, ${delta}, [UIntPtr]::Zero)
-Write-Output "OK"
-`;
-  await runPs(script, 6000);
+  const delta = String(dir).toLowerCase() === 'up' ? n : -n;
+  const r = await pcDaemon.mouseScroll(delta);
+  if (!r.ok) throw new Error(r.error || 'No pude hacer scroll');
   return { ok: true, dir, steps: n };
+}
+
+async function ocrScreen({ query = '', target = '' } = {}) {
+  const args = {};
+  if (query) args.query = query;
+  if (target) args.target = target;
+  const r = await pcDaemon.ocrScreen(args);
+  if (!r.ok) throw new Error(r.error || 'Error en OCR de pantalla');
+  return r;
+}
+
+async function ocrClick(query, { target = '', right = false, doubleClick = false } = {}) {
+  if (!query) throw new Error('Indica el texto a buscar con OCR');
+  const r = await pcDaemon.ocrClick({ query, target, button: right ? 'right' : 'left', double: !!doubleClick });
+  if (!r.ok) throw new Error(r.error || `No encontré "${query}" en pantalla`);
+  return r;
 }
 
 function selftest() {
@@ -414,16 +228,38 @@ module.exports = {
   parseHotkey,
   listWindows,
   focusWindow,
+  closeWindow,
+  launchApp,
   moveWindow,
   snapshotUi,
   clickAt,
   dragFromTo,
   typeText,
   sendHotkey,
-  scrollWheel
+  scrollWheel,
+  ocrScreen,
+  ocrClick
 };
 
-async function callServer(action, params = {}) {
+async function callMiniServer(action, params = {}, miniCfg = {}) {
+  const baseUrl = (miniCfg.miniUrl || 'http://127.0.0.1:4329').replace(/\/+$/, '');
+  const token = miniCfg.miniToken || '';
+  if (!token) throw new Error('Falta MINI_CORVY_TOKEN (--token=...) para conectar con Mini-Corvy.');
+  const r = await fetch(`${baseUrl}/api/pc/exec`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-mini-token': token, 'x-corvy-token': token },
+    body: JSON.stringify({ action, params }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const d = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
+  if (!r.ok || d.ok === false) throw new Error(d.message || d.error || `HTTP ${r.status}`);
+  return action === 'windows' && d.data?.windows ? d.data.windows : d.data;
+}
+
+async function callServer(action, params = {}, miniCfg = {}) {
+  if (miniCfg.forceMini) {
+    return callMiniServer(action, params, miniCfg);
+  }
   try {
     const r = await fetch('http://127.0.0.1:4322/api/pc/ctl', {
       method: 'POST',
@@ -434,11 +270,17 @@ async function callServer(action, params = {}) {
     if (!r.ok) return null;
     const d = await r.json();
     return d?.ok ? d.data : null;
-  } catch { return null; }
+  } catch {
+    if (miniCfg.miniToken) {
+      return callMiniServer(action, params, miniCfg).catch(() => null);
+    }
+    return null;
+  }
 }
 
 if (require.main === module) {
-  const args = process.argv.slice(2);
+  const miniCfg = resolveMiniTarget(process.argv.slice(2));
+  const args = miniCfg.rest;
   const forceLocal = args.includes('--local');
   const asJson = args.includes('--json');
   const cleanArgs = args.filter((a) => a !== '--local' && a !== '--json');
@@ -447,21 +289,21 @@ if (require.main === module) {
   (async () => {
     if (cmd === 'selftest') return selftest();
     if (cmd === 'windows') {
-      const list = (!forceLocal && (await callServer('windows'))) || (await listWindows());
+      const list = (!forceLocal && (await callServer('windows', {}, miniCfg))) || (await listWindows());
       if (asJson) return emitJson(list);
       for (const w of list) console.log(`[${w.pid}] (M${w.monitor}) ${w.process} — ${w.title} (${w.x},${w.y} ${w.w}x${w.h})`);
       return;
     }
     if (cmd === 'focus') {
-      const r = (!forceLocal && (await callServer('focus', { target: cleanArgs[0] }))) || (await focusWindow(cleanArgs[0]));
+      const r = (!forceLocal && (await callServer('focus', { target: cleanArgs[0] }, miniCfg))) || (await focusWindow(cleanArgs[0]));
       return asJson ? emitJson(r) : console.log(JSON.stringify(r));
     }
     if (cmd === 'move') {
-      const r = (!forceLocal && (await callServer('move', { target: cleanArgs[0], mode: cleanArgs[1] }))) || (await moveWindow(cleanArgs[0], cleanArgs[1]));
+      const r = (!forceLocal && (await callServer('move', { target: cleanArgs[0], mode: cleanArgs[1] }, miniCfg))) || (await moveWindow(cleanArgs[0], cleanArgs[1]));
       return asJson ? emitJson(r) : console.log(JSON.stringify(r));
     }
     if (cmd === 'snapshot') {
-      const s = (!forceLocal && (await callServer('snapshot', { target: cleanArgs[0] }))) || (await snapshotUi(cleanArgs[0]));
+      const s = (!forceLocal && (await callServer('snapshot', { target: cleanArgs[0] }, miniCfg))) || (await snapshotUi(cleanArgs[0]));
       if (asJson) return emitJson(s);
       console.log(`VENTANA: ${s.window}`);
       for (const i of s.items) console.log(`[${i.ref}] ${i.type} "${i.name}" (${i.x},${i.y})`);
@@ -471,31 +313,55 @@ if (require.main === module) {
       const right = cleanArgs.includes('--right');
       const doubleClick = cleanArgs.includes('--double');
       const target = cleanArgs.find((a) => !a.startsWith('--'));
-      const r = (!forceLocal && (await callServer('click', { target, right, doubleClick }))) || (await clickAt(target, { right, doubleClick }));
+      const r = (!forceLocal && (await callServer('click', { target, right, doubleClick }, miniCfg))) || (await clickAt(target, { right, doubleClick }));
       return asJson ? emitJson(r) : console.log(JSON.stringify(r));
     }
     if (cmd === 'drag') {
-      const r = (!forceLocal && (await callServer('drag', { from: cleanArgs[0], to: cleanArgs[1] }))) || (await dragFromTo(cleanArgs[0], cleanArgs[1]));
+      const r = (!forceLocal && (await callServer('drag', { from: cleanArgs[0], to: cleanArgs[1] }, miniCfg))) || (await dragFromTo(cleanArgs[0], cleanArgs[1]));
       return asJson ? emitJson(r) : console.log(JSON.stringify(r));
     }
     if (cmd === 'type') {
       const pressEnter = cleanArgs.includes('--enter');
       const txt = cleanArgs.filter((a) => a !== '--enter').join(' ');
-      const r = (!forceLocal && (await callServer('type', { text: txt, pressEnter }))) || (await typeText(txt, { pressEnter }));
+      const r = (!forceLocal && (await callServer('type', { text: txt, pressEnter }, miniCfg))) || (await typeText(txt, { pressEnter }));
       return asJson ? emitJson(r) : console.log(JSON.stringify(r));
     }
     if (cmd === 'hotkey') {
-      const r = (!forceLocal && (await callServer('hotkey', { combo: cleanArgs[0] }))) || (await sendHotkey(cleanArgs[0]));
+      const r = (!forceLocal && (await callServer('hotkey', { combo: cleanArgs[0] }, miniCfg))) || (await sendHotkey(cleanArgs[0]));
       return asJson ? emitJson(r) : console.log(JSON.stringify(r));
     }
     if (cmd === 'scroll') {
-      const r = (!forceLocal && (await callServer('scroll', { dir: cleanArgs[0], steps: cleanArgs[1] }))) || (await scrollWheel(cleanArgs[0], cleanArgs[1]));
+      const r = (!forceLocal && (await callServer('scroll', { dir: cleanArgs[0], steps: cleanArgs[1] }, miniCfg))) || (await scrollWheel(cleanArgs[0], cleanArgs[1]));
       return asJson ? emitJson(r) : console.log(JSON.stringify(r));
     }
-    console.log('Uso: pc-ctl.js windows | focus | move | snapshot | click | drag | type | hotkey | scroll | selftest [--json]');
-  })().catch((e) => {
+    if (cmd === 'close') {
+      const force = cleanArgs.includes('--force');
+      const target = cleanArgs.find((a) => !a.startsWith('--'));
+      const r = await closeWindow(target, { force });
+      return asJson ? emitJson(r) : console.log(JSON.stringify(r));
+    }
+    if (cmd === 'launch') {
+      const r = await launchApp(cleanArgs.join(' '));
+      return asJson ? emitJson(r) : console.log(JSON.stringify(r));
+    }
+    if (cmd === 'ocr') {
+      const doClick = cleanArgs.includes('--click');
+      const right = cleanArgs.includes('--right');
+      const doubleClick = cleanArgs.includes('--double');
+      const targetArg = cleanArgs.find((a) => a.startsWith('--target='));
+      const target = targetArg ? targetArg.slice(9) : '';
+      const query = cleanArgs.filter((a) => !a.startsWith('--')).join(' ');
+      const r = doClick ? await ocrClick(query, { target, right, doubleClick }) : await ocrScreen({ query, target });
+      return asJson ? emitJson(r) : console.log(JSON.stringify(r));
+    }
+    console.log('Uso: pc-ctl.js windows | focus | close | launch | move | snapshot | ocr | click | drag | type | hotkey | scroll | selftest [--json] [--mini|--remote=<url> --token=<tok>]');
+  })().then(() => {
+    pcDaemon.shutdown();
+    process.exit(0);
+  }).catch((e) => {
     if (asJson) console.log(JSON.stringify({ ok: false, data: null, error: e.message }));
     else console.error('ERROR:', e.message);
+    pcDaemon.shutdown();
     process.exit(1);
   });
 }

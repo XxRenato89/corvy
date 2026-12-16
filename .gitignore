@@ -26,6 +26,9 @@ data/pc-ui-refs.json
 data/missions.json
 data/gaming.json
 data/mini-auth.json
+data/mini-remote.json
+data/mini-remote-link.json
+data/mini-staging/
 data/emulators.json
 data/serve.json
 data/serve-logs/
@@ -87,6 +90,9 @@ mobile/google-services.json
 extension/local-config.js
 mobile/.env
 mini-corvy/config.json
+mini-corvy/remote-auth.json
+mini-corvy/remote-link.json
+mini-corvy/*.pid
 mini-corvy/archivos/*
 !mini-corvy/archivos/.gitkeep
 
@@ -156,3 +162,13 @@ data/ui.json
 data/quota-alerts-seen.json
 data/guard-blocks.jsonl
 data/undo/
+
+# Compilados, cachés y bóveda local
+rust-daemon/target/
+data/bin/
+data/pc-apps-cache.json
+data/vault.enc
+plan.json
+
+# Voz local: modelos, entorno Python y huella vocal
+data/voice/

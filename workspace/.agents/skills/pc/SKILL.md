@@ -18,3 +18,7 @@ description: Estado y ajustes del PC Windows - CPU, RAM, disco, GPU (uso, temper
 - Apagar o reiniciar el PC: pide confirmación siempre.
 - Instalar programas: `winget install --id <Id> -e --silent` tras confirmar el nombre exacto con `winget search`.
 - Temperatura de GPU sobre 85 °C: avisa y nombra el programa que más la usa.
+
+## Maximizar ventanas y transmisiones en Discord (2026-12-13)
+- Para maximizar cualquier ventana (ej. Discord), usar pc-ctl.js focus <app> y pc-ctl.js hotkey win+up en una sola llamada, sin buscar coordenadas del boton Maximizar.
+- Para expandir una transmision en Discord: enfocar Discord, hacer clic en el recuadro EN VIVO para expandirlo en la llamada y maximizar la ventana con win+up.

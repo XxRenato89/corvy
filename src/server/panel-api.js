@@ -33,6 +33,7 @@ const { matchWebIntent } = require('../browser/web-intents');
 const watcher = require('../pc/watch');
 const forja = require('../projects/forja');
 const recipes = require('../ai/recipes');
+const fastPath = require('../ai/fast-path');
 const uiPrefs = require('../ui-prefs');
 const tasks = require('../agenda/tasks');
 const devices = require('../pc/devices');
@@ -40,6 +41,7 @@ const scanner = require('../documents/scan');
 const docIndex = require('../documents/doc-index');
 const radar = require('../projects/radar');
 const voiceNote = require('../meetings/voice-note');
+const dictationPipeline = require('../meetings/dictation-pipeline');
 const vocabulary = require('../meetings/vocabulary');
 const audioIndex = require('../meetings/audio-index');
 const practica = require('../academic/practica');
@@ -796,6 +798,37 @@ self.addEventListener('notificationclick', (e) => {
       if (!mini.isValidAgentToken(agentTok, dataDir)) {
         return sendJson(res, 401, { ok: false, message: 'Token de agente Mini-Corvy inválido.' });
       }
+      if (req.method === 'GET' && pathname === '/api/mini/agent/version') {
+        try {
+          const crypto = require('crypto');
+          const exePath = path.join(os.homedir(), 'Downloads', 'Corvy', 'Mini-Corvy.exe');
+          if (!fs.existsSync(exePath)) {
+            return sendJson(res, 200, { ok: true, available: false });
+          }
+          const st = fs.statSync(exePath);
+          const hash = crypto.createHash('sha256').update(fs.readFileSync(exePath)).digest('hex');
+          return sendJson(res, 200, { ok: true, available: true, sha256: hash, size: st.size, mtimeMs: st.mtimeMs });
+        } catch (e) {
+          return sendJson(res, 500, { ok: false, message: e.message });
+        }
+      }
+      if (req.method === 'GET' && pathname === '/api/mini/agent/update.exe') {
+        try {
+          const exePath = path.join(os.homedir(), 'Downloads', 'Corvy', 'Mini-Corvy.exe');
+          const exeBuf = fs.existsSync(exePath)
+            ? fs.readFileSync(exePath)
+            : await exportMini.buildMiniExeBuffer({ tunnelUrl: typeof getTunnelUrl === 'function' ? getTunnelUrl() : null });
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Disposition': 'attachment; filename="Mini-Corvy.exe"',
+            'Content-Length': exeBuf.length,
+            'Cache-Control': 'no-store',
+          });
+          return res.end(exeBuf);
+        } catch (e) {
+          return sendJson(res, 500, { ok: false, message: e.message });
+        }
+      }
       if (req.method === 'POST' && pathname === '/api/mini/agent/heartbeat') {
         try {
           const body = JSON.parse(await readBody(req) || '{}');
@@ -825,6 +858,32 @@ self.addEventListener('notificationclick', (e) => {
         } catch (e) {
           return sendJson(res, 400, { ok: false, message: e.message });
         }
+      }
+      if (req.method === 'POST' && pathname === '/api/mini/agent/stream') {
+        const nodeId = urlObj.searchParams.get('nodeId') || '';
+        if (!nodeId) return sendJson(res, 400, { ok: false, message: 'nodeId requerido.' });
+        let acc = Buffer.alloc(0);
+        req.on('data', (chunk) => {
+          acc = acc.length ? Buffer.concat([acc, chunk]) : chunk;
+          while (acc.length > 4) {
+            const soi = acc.indexOf(Buffer.from([0xff, 0xd8]));
+            if (soi === -1) { acc = Buffer.alloc(0); break; }
+            if (soi > 0) acc = acc.subarray(soi);
+            const eoi = acc.indexOf(Buffer.from([0xff, 0xd9]), 2);
+            if (eoi === -1) break;
+            const frame = acc.subarray(0, eoi + 2);
+            mini.pushStreamFrame(nodeId, frame);
+            acc = acc.subarray(eoi + 2);
+          }
+          if (acc.length > 8 * 1024 * 1024) acc = Buffer.alloc(0);
+        });
+        req.on('end', () => {
+          if (!res.writableEnded) sendJson(res, 200, { ok: true });
+        });
+        req.on('error', () => {
+          if (!res.writableEnded) res.end();
+        });
+        return;
       }
       if (req.method === 'GET' && pathname.startsWith('/api/mini/agent/transfer/')) {
         const trId = pathname.slice('/api/mini/agent/transfer/'.length);
@@ -953,6 +1012,18 @@ self.addEventListener('notificationclick', (e) => {
 
     if (req.method === 'GET' && pathname === '/api/mini') {
       return sendJson(res, 200, { ok: true, nodes: mini.list() });
+    }
+    if (req.method === 'GET' && pathname.startsWith('/api/mini/stream/')) {
+      const nodeId = decodeURIComponent(pathname.slice('/api/mini/stream/'.length));
+      if (!nodeId) return sendJson(res, 400, { ok: false, message: 'nodeId requerido.' });
+      res.writeHead(200, {
+        'Content-Type': 'multipart/x-mixed-replace; boundary=frame',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'Pragma': 'no-cache',
+        'Connection': 'keep-alive',
+      });
+      mini.subscribeStream(nodeId, res);
+      return;
     }
     if (req.method === 'GET' && pathname === '/api/mini/package.exe') {
       try {
@@ -1354,8 +1425,8 @@ self.addEventListener('notificationclick', (e) => {
 
     const runMissionBg = (missionId) => {
       const corvyRunner = async (stepPrompt, stepDir) => {
-        const eng = routeRequest(stepPrompt, { task: 'chat' }).model;
-        return executeWithEngine(eng, buildChatPrompt(stepPrompt, [], ''), stepDir || PROYECTOS_DIR, { warm: false, task: 'chat' });
+        const r = routeRequest(stepPrompt);
+        return executeWithEngine(r.model, buildChatPrompt(stepPrompt, [], ''), stepDir || PROYECTOS_DIR, { warm: false, task: r.task });
       };
       planner.runMission(missionId, { projectsDir: PROYECTOS_DIR, runCorvyStep: corvyRunner, notify }).catch((e) => console.error('planner:', e.message));
     };
@@ -1373,6 +1444,8 @@ self.addEventListener('notificationclick', (e) => {
       try {
         let m = null;
         if (body.action === 'approve') { m = planner.approveStep(body.id); runMissionBg(m.id); }
+        else if (body.action === 'pause') { m = planner.pauseMission(body.id, body.reason); }
+        else if (body.action === 'resume') { m = planner.resumeMission(body.id); runMissionBg(m.id); }
         else if (body.action === 'skip') { m = planner.skipStep(body.id); runMissionBg(m.id); }
         else if (body.action === 'retry') { m = planner.retryStep(body.id); runMissionBg(m.id); }
         else if (body.action === 'cancel') { m = planner.cancelMission(body.id); }
@@ -1410,7 +1483,7 @@ self.addEventListener('notificationclick', (e) => {
       try {
         if (body.action === 'launch') {
           const r = emulators.launch(body.avd, { freeRam: Boolean(body.freeRam) });
-          return sendJson(res, 200, { ...r, ...emulators.status(), message: `Emulador ${r.avd} iniciado${r.closed.length ? ` (cerrado: ${r.closed.join(', ')})` : ''}.` });
+          return sendJson(res, 200, { ...r, ...emulators.status(), message: r.already ? `El emulador ${r.avd} ya estaba abierto.` : `Emulador ${r.avd} iniciado${r.closed.length ? ` (cerrado: ${r.closed.join(', ')})` : ''}. Tarda ~1 min en arrancar.` });
         }
         if (body.action === 'kill') {
           const r = emulators.killAll();
@@ -1817,13 +1890,14 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
     }
     if (req.method === 'POST' && pathname === '/api/pc/windows') {
       const body = JSON.parse(await readBody(req) || '{}');
+      const pid = await gui.findWindowPid({ id: body.pid ?? body.id, title: body.title });
       if (body.action === 'focus') {
-        const r = await gui.focusWindow(body.pid);
-        return sendJson(res, 200, r);
+        const r = await gui.focusWindow(pid);
+        return sendJson(res, r.ok ? 200 : 400, r.ok ? r : { ...r, message: r.error || (r.notFound ? 'Ventana no encontrada' : 'No se pudo enfocar la ventana') });
       }
       if (body.action === 'close') {
-        const r = await gui.closeWindow(body.pid);
-        return sendJson(res, 200, r);
+        const r = await gui.closeWindow(pid);
+        return sendJson(res, r.ok ? 200 : 400, r.ok ? r : { ...r, message: r.error || 'No se pudo cerrar la ventana' });
       }
       return sendJson(res, 400, { ok: false, message: 'Acción de ventana desconocida' });
     }
@@ -1947,6 +2021,22 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       return sendJson(res, 200, { ok: true, entries: vocabulary.autoEntries() });
     }
 
+    if (req.method === 'POST' && pathname === '/api/dictation/format') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      const raw = String(body.text || '').trim();
+      if (!raw) return sendJson(res, 200, { ok: true, text: '', stage: 1, intent: 'chat', mode: 'clean', model: '', ms: 0 });
+      try {
+        const result = await dictationPipeline.processDictation(raw, {
+          allowLlm: body.allowLlm !== false,
+          forceLlm: Boolean(body.force)
+        });
+        return sendJson(res, 200, { ok: true, ...result });
+      } catch (e) {
+        const fallback = dictationPipeline.cleanDeterministic(raw);
+        return sendJson(res, 200, { ok: true, text: fallback.text, raw, stage: 1, intent: dictationPipeline.classifyDictationIntent(fallback.text), mode: 'clean', model: '', ms: 0 });
+      }
+    }
+
     if (req.method === 'POST' && pathname === '/api/voice-note') {
       const isDictate = urlObj.searchParams.get('mode') === 'dictate' || Date.now() < chatDictateArmedUntil;
       chatDictateArmedUntil = 0;
@@ -1961,9 +2051,27 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       try { text = await voiceNote.transcribe(file, { punctuation: !isChunk }); } catch (e) { return sendJson(res, 500, { ok: false, message: `No pude transcribir: ${e.message}` }); }
       if (isDictate) {
         try { fs.unlinkSync(file); } catch {}
-        return sendJson(res, 200, { ok: true, mode: 'dictate', text, message: text || 'No escuché voz clara.' });
+        if (!text) return sendJson(res, 200, { ok: true, mode: 'dictate', text: '', stage: 1, message: 'No escuché voz clara.' });
+        // Tramos en vivo: solo Etapa 1 determinista (0 ms, 0 tokens). Dictado completo: pipeline híbrido 2 etapas (0 cuota principal).
+        if (isChunk) {
+          const clean = dictationPipeline.cleanDeterministic(text).text;
+          return sendJson(res, 200, { ok: true, mode: 'dictate', text: clean, stage: 1, message: clean || 'No escuché voz clara.' });
+        }
+        const processed = await dictationPipeline.processDictation(text);
+        return sendJson(res, 200, {
+          ok: true,
+          mode: 'dictate',
+          text: processed.text,
+          raw: text,
+          stage: processed.stage,
+          intent: processed.intent,
+          model: processed.model,
+          ms: processed.ms,
+          message: processed.text || 'No escuché voz clara.'
+        });
       }
       if (!text) return sendJson(res, 200, { ok: true, text: '', message: 'No escuché nada en la nota.' });
+      text = dictationPipeline.cleanDeterministic(text).text || text;
       // "Bitácora: hoy configuré…" dictado va directo a la bitácora de práctica.
       const prac = practica.matchIntent(text);
       if (prac?.type === 'log') {
@@ -2123,7 +2231,9 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
 
       const shortcut = brain.findShortcut(typed);
       const text = shortcut?.prompt || typed;
-      const promptText = text || 'Analiza los archivos adjuntos y dime qué contienen o qué puedo hacer con ellos.';
+      const targetNode = typeof body.target === 'string' ? body.target.trim() : '';
+      const rawPrompt = text || 'Analiza los archivos adjuntos y dime qué contienen o qué puedo hacer con ellos.';
+      const promptText = targetNode ? `[Ejecutar en el equipo remoto Mini-Corvy: "${targetNode}"]\n${rawPrompt}` : rawPrompt;
       const chat = brain.ensureChat(body.chatId);
       const chatId = chat.id;
       const jobId = `j${chatJobSeq++}-${Date.now().toString(36)}`;
@@ -2366,12 +2476,48 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         }
       }
 
-      const instant = attachments.length || body.engine ? null
-        : router.isGpuQuestion(text) ? gpu.describe(await gpu.once()) : router.instantAnswer(text, await quickSnapshot());
+      let instant = null;
+      let instantEngine = 'PC';
+      if (!attachments.length && !body.engine) {
+        if (router.isGpuQuestion(text)) instant = gpu.describe(await gpu.once());
+        else if (router.isQuotaQuestion(text)) {
+          instantEngine = 'Cuota';
+          const q = await agy.fetchQuota().catch(() => null);
+          const lines = (q?.groups || []).map((g) => {
+            const bs = (g.buckets || []).map((b) => `${b.label}: ${b.pct}%${b.resetIn ? ` (${b.resetIn})` : ''}`).join(' · ');
+            return `• ${g.name}: ${bs}`;
+          });
+          instant = lines.length ? `Estado actual de cuota:\n${lines.join('\n')}` : 'No pude consultar la cuota en este momento.';
+        } else if (router.isBatteryQuestion(text)) {
+          instantEngine = 'Dispositivos';
+          const snap = devices.snapshot();
+          const parts = [];
+          if (snap.phone) parts.push(`• Celular: ${snap.phone.pct}%${snap.phone.charging ? ' (cargando)' : ''}`);
+          if (snap.headset) parts.push(`• Audífonos: ${snap.headset.pct}%`);
+          instant = parts.length ? parts.join('\n') : 'No hay lecturas recientes de batería.';
+        } else if (router.isMissionQuestion(text)) {
+          instantEngine = 'Planificador';
+          const ms = planner.loadMissions().slice(0, 3);
+          instant = ms.length
+            ? ms.map((m) => `• ${m.title}: ${m.status} (${(m.steps || []).filter((s) => s.status === 'done' || s.status === 'skipped').length}/${(m.steps || []).length})`).join('\n')
+            : 'No hay planes registrados.';
+        } else {
+          instant = router.instantAnswer(text, await quickSnapshot());
+        }
+      }
       if (instant) {
-        const { chat: updated } = brain.appendChatTurn(chatId, { q: promptText, a: instant, engine: 'PC', task: 'pc' });
-        chatJobs.set(jobId, { id: jobId, chatId, chatTitle: updated.title, status: 'done', engine: 'PC', task: 'pc', reason: '0 tokens', text: promptText, message: instant, actions: [], partial: '', step: '', ms: 0, createdAt: Date.now() });
-        return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: updated.title, engine: 'PC', task: 'pc' });
+        const { chat: updated } = brain.appendChatTurn(chatId, { q: promptText, a: instant, engine: instantEngine, task: 'pc' });
+        chatJobs.set(jobId, { id: jobId, chatId, chatTitle: updated.title, status: 'done', engine: instantEngine, task: 'pc', reason: '0 tokens', text: promptText, message: instant, actions: [], partial: '', step: '', ms: 0, createdAt: Date.now() });
+        return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: updated.title, engine: instantEngine, task: 'pc' });
+      }
+
+      if (!attachments.length && !body.engine) {
+        const fp = await fastPath.tryFastPath(text, { useLocalFallback: true }).catch(() => null);
+        if (fp) {
+          const { chat: updated } = brain.appendChatTurn(chatId, { q: promptText, a: fp.message, engine: 'Fast-Path', task: 'pc', actions: [fp.action] });
+          chatJobs.set(jobId, { id: jobId, chatId, chatTitle: updated.title, status: 'done', engine: 'Fast-Path', task: 'pc', reason: '0 tokens (<1s)', text: promptText, message: fp.message, actions: [fp.action], partial: '', step: '', ms: fp.ms, createdAt: Date.now() });
+          return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: updated.title, engine: 'Fast-Path', task: 'pc', ms: fp.ms });
+        }
       }
 
       const quickAct = !attachments.length && !body.engine ? actions.matchQuickAction(text) : null;
@@ -2420,13 +2566,41 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         (async () => {
           try {
             const plan = await planner.generatePlan(planCheck.goal, { projectsDir: PROYECTOS_DIR });
+            const corvyRunner = async (stepPrompt, stepDir) => {
+              const r = routeRequest(stepPrompt);
+              return executeWithEngine(r.model, buildChatPrompt(stepPrompt, [], chatId), stepDir || PROYECTOS_DIR, { warm: false, task: r.task });
+            };
+            // Nunca crear una tarjeta "1/1 misión" en auto-plan: si solo hay 1 paso real, se ejecuta directo como respuesta normal.
+            if (!planCheck.waitApproval && (!plan.steps || plan.steps.length < 2)) {
+              const r = routeRequest(planCheck.goal);
+              job.engine = r.model;
+              job.task = r.task;
+              job.step = 'Ejecutando…';
+              signal(job);
+              let out = await executeWithEngine(r.model, buildChatPrompt(planCheck.goal, [], chatId), PROYECTOS_DIR, {
+                chatId,
+                task: r.task,
+                userText: planCheck.goal,
+                onDelta: (t) => { job.partial = t; job.step = ''; signal(job); }
+              });
+              if (!job.stopped && planner.isIncompleteTail(out)) {
+                job.step = 'Completando verificación final…';
+                signal(job);
+                const cont = await executeWithEngine(r.model, buildChatPrompt(`Tu respuesta anterior quedó en curso:\n${String(out).slice(-400)}\n\nTermina lo que quedó pendiente ahora mismo y entrega el resultado final ya completado, sin pedir confirmación.`, [], chatId), PROYECTOS_DIR, { chatId, task: r.task });
+                if (cont && !/^Error:/i.test(cont)) out = `${out}\n\n${cont}`.trim();
+              }
+              const clean = job.stopped ? 'Detuve esta tarea a tu pedido.' : cleanPlainText(out);
+              job.step = '';
+              job.status = 'done';
+              job.message = clean;
+              job.ms = Date.now() - job.createdAt;
+              brain.appendChatTurn(chatId, { q: promptText, a: clean, engine: job.engine, task: r.task, actions: [] });
+              signal(job);
+              return;
+            }
             let mission = planner.createMission({ goal: planCheck.goal, chatId, plan, waitApproval: planCheck.waitApproval });
             job.mission = mission;
             signal(job);
-            const corvyRunner = async (stepPrompt, stepDir) => {
-              const eng = routeRequest(stepPrompt, { task: 'chat' }).model;
-              return executeWithEngine(eng, buildChatPrompt(stepPrompt, [], chatId), stepDir || PROYECTOS_DIR, { warm: false, task: 'chat' });
-            };
             mission = await planner.runMission(mission.id, {
               projectsDir: PROYECTOS_DIR,
               runCorvyStep: corvyRunner,
@@ -2448,7 +2622,9 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
             job.status = 'done';
             job.message = mission.status === 'waiting_approval'
               ? `Plan listo: ${mission.title}. Revisa los pasos y aprueba para continuar.`
-              : (mission.summary || planner.formatSummary(mission));
+              : mission.status === 'paused'
+                ? `Plan pausado: ${mission.title}.${mission.pauseReason ? ` ${mission.pauseReason}` : ''} Puedes reanudar o saltar el paso.`
+                : (mission.summary || planner.formatSummary(mission));
             job.ms = Date.now() - job.createdAt;
             brain.appendChatTurn(chatId, { q: promptText, a: job.message, engine: 'Planificador', task: 'plan', actions: ['planner'], missionId: mission.id });
             signal(job);
@@ -2470,7 +2646,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         : routeRequest(promptText, { attachments });
       if (retry && !(body.engine && ENGINE_LABELS[body.engine])) {
         const strong = routeRequest(promptText, { attachments, task: 'heavy' });
-        route = { ...route, model: strong.model, reason: `reintento: ${retry.engine === strong.model ? 'mismo modelo, otro enfoque' : 'modelo más fuerte'}` };
+        route = { ...route, model: strong.model, reason: `${retry.correction ? 'corrección' : 'reintento'}: ${retry.engine === strong.model ? 'mismo modelo, otro enfoque' : 'modelo más fuerte'}` };
       }
       const engine = route.model;
       const job = { id: jobId, chatId, chatTitle: chat.title, status: 'queued', engine, task: route.task, reason: route.reason, text: promptText, attachments, message: '', actions: [], partial: '', step: '', createdAt: Date.now() };
@@ -2488,8 +2664,10 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
           const prompt = buildChatPrompt(promptText, attachments, chatId);
           if (retry) {
             const mins = Math.max(1, Math.round((Date.now() - Date.parse(retry.t)) / 60000));
-            prompt.message = `[REINTENTO: el usuario pidió esto mismo hace ${mins} min y tu respuesta no le sirvió. Tu respuesta anterior fue: «${String(retry.a).slice(0, 1200)}». Averigua qué faltó o falló, hazlo de otra forma y verifica el resultado. Si de verdad no se puede, explica exactamente por qué en una frase. Empieza tu respuesta con una línea corta diciendo qué cambiaste esta vez.]\n\n${prompt.message}`;
-            turnActions.push('reintento');
+            prompt.message = retry.correction
+              ? `[CORRECCIÓN: el usuario dice que tu respuesta anterior (hace ${mins} min) está mal o no se hizo. Su pedido era: «${String(retry.q).slice(0, 600)}». Le respondiste: «${String(retry.a).slice(0, 1200)}». No lo defiendas ni lo repitas: comprueba primero el estado real (abre, lista, captura o ejecuta) para ver qué falló, corrígelo y vuelve a comprobarlo. Di "listo" solo con la prueba a la vista (captura, salida del comando o archivo). Empieza con una línea corta: qué estaba mal y qué hiciste distinto.]\n\n${prompt.message}`
+              : `[REINTENTO: el usuario pidió esto mismo hace ${mins} min y tu respuesta no le sirvió. Tu respuesta anterior fue: «${String(retry.a).slice(0, 1200)}». Averigua qué faltó o falló, hazlo de otra forma y verifica el resultado. Si de verdad no se puede, explica exactamente por qué en una frase. Empieza tu respuesta con una línea corta diciendo qué cambiaste esta vez.]\n\n${prompt.message}`;
+            turnActions.push(retry.correction ? 'corrección' : 'reintento');
           }
           const fg = await getForegroundContext();
           const extTab = browserBridge?.status()?.activeTab;
@@ -2509,10 +2687,11 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
             turnActions.push(`read_docs: ${docs.map((d) => path.basename(d)).join(', ')}`);
             job.step = '';
           }
-          return executeWithEngine(engine, prompt, PROYECTOS_DIR, {
+          const execHooks = {
             chatId,
             task: route.task,
             userText: promptText,
+            explicitEngine: Boolean(body.engine && ENGINE_LABELS[body.engine]),
             onSwitch: (model, why) => { job.engine = model; job.reason = why; signal(job); },
             getDelta: (sinceSeq) => brain.deltaChatContext(chatId, sinceSeq),
             onDelta: (t) => { job.partial = t; job.step = ''; signal(job); },
@@ -2530,7 +2709,32 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
                 if (!turnActions.includes(entry)) turnActions.push(entry);
               }
             }
-          }).catch((e) => `Error: ${e.message}`);
+          };
+          let firstReply = await executeWithEngine(engine, prompt, PROYECTOS_DIR, execHooks).catch((e) => `Error: ${e.message}`);
+          // Si cerró diciendo "apenas termine te muestro" o anunció "First, let me load..." sin ejecutar herramientas, continúa automáticamente (escalando a Gemini si venía de un modelo externo que no actuó).
+          if (!job.stopped && planner.isIncompleteTail(firstReply)) {
+            job.step = 'Completando lo pendiente…';
+            signal(job);
+            const stalledNoTools = turnActions.length === 0;
+            const strongEngine = stalledNoTools ? routeRequest(promptText, { task: 'code' }).model : (job.engine || engine);
+            const contPrompt = buildChatPrompt(
+              stalledNoTools
+                ? `Pedido original: "${promptText}"\n\nNo te detengas anunciando lo que vas a hacer ni cargues introducciones: EJECUTA los cambios, pruebas y capturas directamente ahora mismo y entrega el resultado final ya completado en español.`
+                : `Tu respuesta anterior quedó a medias:\n${String(firstReply).slice(-420)}\n\nTermina exactamente lo que dejaste en curso ahora mismo y entrega el resultado final completo (incluyendo capturas/archivos si corresponden), sin pedir permiso ni decir "apenas termine".`,
+              [],
+              chatId
+            );
+            const contReply = await executeWithEngine(strongEngine, contPrompt, PROYECTOS_DIR, {
+              ...execHooks,
+              task: stalledNoTools ? 'code' : execHooks.task,
+              noCheap: stalledNoTools,
+              userText: stalledNoTools ? promptText : 'continua y termina'
+            }).catch(() => '');
+            if (contReply && !/^Error:/i.test(contReply)) {
+              firstReply = stalledNoTools ? contReply : `${firstReply}\n\n${contReply}`.trim();
+            }
+          }
+          return firstReply;
         },
         onDone: (reply) => {
           if (!brain.getChat(chatId)) { job.status = 'cancelled'; job.step = ''; return; }
@@ -2539,6 +2743,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
             q: promptText, a: clean, attachments, engine: job.engine, task: route.task, actions: turnActions
           });
           agy.markSessionSeq(job.engine, chatId, turn.seq);
+          brain.maybeSummarizeChat(chatId).catch(() => {});
           // Si se resolvió solo con comandos seguros, queda la receta para repetirlo sin IA cuando sea atajo.
           if (!job.stopped && !/^(Error|No pude)/.test(clean)) { try { recipes.record(promptText, job.commands || []); } catch {} }
           job.actions = turn.actions;

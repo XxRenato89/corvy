@@ -46,6 +46,9 @@ const perf = require('../pc/perf');
 const events = require('./events');
 const agenda = require('../agenda/agenda');
 const gui = require('../pc/gui');
+const pcDaemon = require('../pc/pc-daemon');
+const pcCache = require('../pc/pc-cache');
+const fastPath = require('../ai/fast-path');
 const hardware = require('../pc/hardware');
 const agents = require('../ai/agents');
 const waAuto = require('../browser/wa-auto');
@@ -128,6 +131,8 @@ const ROOT_SHORTCUTS = {
 process.on('uncaughtException', (err) => console.error('Uncaught:', err.message));
 process.on('unhandledRejection', (err) => console.error('Unhandled:', err && err.message ? err.message : err));
 
+const PROGRESS_LINE_RE = /^(?:estoy|ahora\s+estoy|sigo|voy\s+a|lanc[eé]|revisando|armando|probando|comprobando|esperando|abriendo|cargando)\b[^\n]{0,400}$/i;
+
 function cleanPlainText(raw) {
   let text = String(raw || '').trim();
   text = text.replace(/\n*---\s*\n*\*?Omitido[\s\S]*$/i, '');
@@ -136,6 +141,12 @@ function cleanPlainText(raw) {
   text = text.replace(/\n*(?:---\s*\n*)?\*?(?:Skipped|Risk|Riesgo):\*?[\s\S]*$/i, '');
   // Nota corta pegada al final tras una línea "---" (misma regla global, otra redacción).
   text = text.replace(/\n+-{3,}\s*\n[^\n]{0,300}\s*$/, '');
+  // Avisos de progreso que el modelo escribió mientras trabajaba ("Estoy probando…; te aviso apenas responda") quedan
+  // pegados antes del resultado. Se quitan solo si después viene el resultado de verdad.
+  const lines = text.split('\n');
+  let skip = 0;
+  while (skip < lines.length - 1 && PROGRESS_LINE_RE.test(lines[skip].trim())) skip++;
+  if (skip > 0 && lines.slice(skip).join('\n').trim().length >= 40) text = lines.slice(skip).join('\n').trim();
   text = text.replace(/[*`#]/g, '');
   text = text.replace(/^[ \t]*-\s+/gm, '• ');
   text = text.replace(/\n{3,}/g, '\n\n');
@@ -280,8 +291,9 @@ async function pickEngine(engine, prompt, hooks = {}) {
     available: agy.catalogView().filter((m) => m.available).map((m) => m.id),
     externalModels: opencode.fallbackModels(),
     ollamaModels: ollama,
-    // Ahorro de cuota solo con el modelo por defecto: si el usuario eligió uno en el chat, se respeta.
-    preferCheap: !hooks.noCheap && engine === config.defaultModel
+    // El chat directo siempre va al modelo principal (rápido y con herramientas); los modelos chicos/locales se usan
+    // cuando el modelo grande delega (ask.js auto / planificador / resumidor / dictado) o en rutinas en segundo plano.
+    preferCheap: Boolean(hooks.preferCheap || hooks.task === 'routine') && !hooks.noCheap && !hooks.explicitEngine
   });
 }
 
@@ -667,13 +679,13 @@ function corvyPreamble() {
     ``,
     `CÓMO TRABAJAS`,
     `1. Entiende antes de actuar. Si la petición toca archivos, carpetas, programas o el estado del PC, primero mira (lista, lee, busca, ejecuta un comando de consulta) y luego actúa. Nunca adivines rutas, nombres ni contenidos.`,
-    `2. Termina la tarea. Si puedes resolverlo con tus herramientas, hazlo entero; no devuelvas pasos al usuario ni te detengas a medio camino.`,
+    `2. Termina la tarea de corrido. Si puedes resolverlo con tus herramientas, hazlo entero de principio a fin sin pedir permiso ni detenerte a medio camino. PROHIBIDO terminar un turno diciendo "estoy verificando, apenas termine te muestro", "ahora estoy tomando la captura", "listo para iniciar la misión 1" o "¿seguimos con lo siguiente?": espera a que terminen los comandos, builds y capturas, y entrega el resultado final ya completado.`,
     `3. Verifica. Después de crear, cambiar, instalar o enviar algo, comprueba que quedó bien (vuelve a listar, abre, ejecuta). Si algo falló, dilo tal cual con el error más corto que lo explique.`,
-    `3b. "Listo" solo con prueba en la mano, según lo que hiciste: servidor local = node "${path.join(__dirname, '..', 'tools', 'serve.js')}" up <carpeta> y que diga ARRIBA o YA_ARRIBA (nunca npm run dev / http.server sueltos: mueren al cerrarse tu sesión y el usuario ve "no abre"); página o cambio visual = captura o skill qa-web; datos = el archivo y cuántos registros tiene; publicación = Inspector Corvy con PASA y la URL respondiendo. Si no tienes la prueba, di qué falta en vez de "listo".`,
+    `3b. "Listo" solo con prueba en la mano, según lo que hiciste: servidor local = node "${path.join(__dirname, '..', 'tools', 'serve.js')}" up <carpeta> y que diga ARRIBA o YA_ARRIBA (nunca npm run dev / http.server sueltos: mueren al cerrarse tu sesión y el usuario ve "no abre"); emulador Android = skill emulador (emu.js up), nunca emulator.exe suelto: muere igual; página o cambio visual = captura o skill qa-web; datos = el archivo y cuántos registros tiene; publicación = Inspector Corvy con PASA y la URL respondiendo. Si no tienes la prueba, di qué falta en vez de "listo".`,
     `4. No inventes. Jamás des por hecho un resultado, archivo, dato o salida de comando que no viste. Si no sabes o no pudiste, dilo en una frase.`,
-    `5. Cuidado con lo irreversible. Borrar, sobrescribir, matar procesos, apagar o reiniciar, enviar correos o mensajes, crear repositorios, hacer commit o push, publicar o pagar: pide confirmación con una [PREGUNTA] de Sí/No, salvo que el usuario lo haya ordenado de forma explícita en su propio mensaje actual. Si una herramienta responde "Bloqueado por seguridad", no busques otra forma de hacerlo: pregunta.`,
+    `5. Cuidado solo con lo externo e irreversible. Pide confirmación con [PREGUNTA] únicamente antes de hacer git push, publicar en producción, enviar correos/WhatsApp a terceros, apagar/reiniciar el PC o hacer pagos. Todo trabajo local (editar/crear/borrar archivos del proyecto, instalar paquetes, correr builds/tests, abrir Brave, tomar capturas, mejorar diseño) ejecútalo de inmediato sin pedir permiso.`,
     `5b. Descargas e instalaciones sin pedir permiso: cuando descargues documentos o archivos, guárdalos siempre en tu carpeta de descargas ("${config.downloadDir}") sin pedir permiso ni abrir diálogos de guardado. Instalar programas o paquetes necesarios (winget, choco, npm, pip, etc.) tampoco requiere pedir permiso.`,
-    `6. No supongas (grill-me). Si falta un dato que cambia el resultado (alcance, plataforma, nombres, datos, estilo, dónde guardar, si publicar) o algo es ambiguo, NO lo inventes: pregunta con el formato de preguntas con opciones, antes de actuar. En tareas grandes (crear una app, una web, un proyecto, un documento largo) pregunta SIEMPRE primero. Solo si es claro y de bajo riesgo, hazlo sin preguntar.`,
+    `6. Actúa por defecto (no frenes con preguntas innecesarias). Si el pedido ya es accionable, ejecútalo de inmediato sin pedir "hazlo" ni "continúa". Solo usa [PREGUNTA] si falta un dato real imposible de deducir (credenciales, cuenta destino, dato de negocio) o ante una acción externa irreversible de la regla 5.`,
     `7. Código: el cambio más pequeño que resuelva todo, respetando el estilo del proyecto. No agregues capas, librerías, opciones ni validaciones que el proyecto no use ni el usuario pidió. Prueba lo que tocaste.`,
     `7b. Ideas sueltas y delegación: el usuario te habla suelto y por partes. Junta lo que pidió, decide el plan y, si una parte es código, resumen, borrador o revisión que no necesita el navegador ni el PC, no la hagas tú: escribe un encargo corto (Objetivo, Archivos, Cambios, Reglas, Entrega) y pásalo con node "${path.join(__dirname, '..', 'ai', 'ask.js')}" auto [--dir "<carpeta del proyecto>"] "<encargo>". Los modelos baratos ejecutan; tú revisas el resultado antes de responder. Detalle en la skill delegar.`,
     `7c. Especialistas en frío (bajo costo): node "${path.join(__dirname, '..', 'ai', 'agents.js')}" <slug> [--dir "<carpeta>"] "<encargo>" · slugs: ${agents.loadDefs().map((d) => d.name).join(', ')} (detalle en skill agentes). Usa /plan para tareas multi-paso.`,
@@ -1088,10 +1100,14 @@ notify.onAdd((n) => {
 const videosWatcher = meetingManager.startVideosWatcher({ isBusy: () => gamingTracker.snapshot().active });
 
 refreshEngines().catch(() => {});
+pcDaemon.startResident().catch(() => {});
+pcCache.startLivePolling({ intervalMs: 1500 });
+pcCache.indexApps().catch(() => {});
+pcCache.setBrowserTabsProvider(() => browserBridge.tabs?.().catch(() => []) || []);
 setInterval(() => { if (!isLight()) refreshEngines().catch(() => {}); }, 30 * 60 * 1000);
 // Modelos de respaldo que estaban fallando: se vuelven a probar cada 3 h (ver opencode.recheck).
 setInterval(() => { if (!isLight()) opencode.recheck().catch(() => {}); }, 3 * 60 * 60 * 1000);
-process.on('exit', () => { clearInterval(gamingTimer); dlWatcher?.stop(); videosWatcher?.stop(); agy.shutdown(); gpu.stop(); });
+process.on('exit', () => { clearInterval(gamingTimer); dlWatcher?.stop(); videosWatcher?.stop(); agy.shutdown(); gpu.stop(); pcCache.stopLivePolling(); pcDaemon.shutdown(); });
 
 const localVoiceServer = http.createServer((req, res) => {
   if (req.url !== '/api/voice-turn') {
@@ -1110,6 +1126,13 @@ const localVoiceServer = http.createServer((req, res) => {
     req.on('end', async () => {
       try {
         const { text } = JSON.parse(body);
+        const fp = await fastPath.tryFastPath(text, { useLocalFallback: true }).catch(() => null);
+        if (fp) {
+          brain.logTurn(text, fp.message);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, engine: 'Fast-Path', ms: fp.ms, reply: fp.message }));
+          return;
+        }
         const engine = detectRequestedEngine(text);
         await enqueueTask({
           title: `Voz en vivo: "${String(text).slice(0, 30)}"`,

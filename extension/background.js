@@ -20,13 +20,17 @@ function isLocalDev(url) {
   try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname); } catch { return false; }
 }
 
+const MINI_WS_URL = 'ws://127.0.0.1:4323/ws/ext';
 let ws = null;
+let miniWs = null;
 let connected = false;
 let retryMs = 2000;
+let miniRetryMs = 3000;
 let reconnectTimer = null;
+let miniReconnectTimer = null;
 
 async function getCfg() {
-  const stored = await chrome.storage.local.get(['serverUrl', 'token', 'clientId']);
+  const stored = await chrome.storage.local.get(['serverUrl', 'token', 'miniUrl', 'miniToken', 'clientId']);
   let clientId = stored.clientId;
   if (!clientId) {
     clientId = (crypto.randomUUID ? crypto.randomUUID() : `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`);
@@ -36,15 +40,22 @@ async function getCfg() {
     serverUrl: (stored.serverUrl || DEFAULT_CFG.serverUrl).replace(/\/+$/, ''),
     // El de Corvy manda: si el token cambió en el servidor, el guardado quedó viejo.
     token: DEFAULT_CFG.token || stored.token || '',
+    miniUrl: (stored.miniUrl || MINI_WS_URL).replace(/\/+$/, ''),
+    miniToken: (self.CORVY_LOCAL && self.CORVY_LOCAL.miniToken) || stored.miniToken || '',
     clientId
   };
 }
 
-function setBadge(ok) {
-  connected = ok;
-  chrome.action.setBadgeText({ text: ok ? 'ON' : 'OFF' }).catch(() => {});
-  chrome.action.setBadgeBackgroundColor({ color: ok ? '#22c55e' : '#ef4444' }).catch(() => {});
-  chrome.runtime.sendMessage({ type: 'ext_status', connected: ok }).catch(() => {});
+function isCorvyOpen() { return !!(ws && ws.readyState === WebSocket.OPEN); }
+function isMiniOpen() { return !!(miniWs && miniWs.readyState === WebSocket.OPEN); }
+
+function setBadge() {
+  const corvyConnected = isCorvyOpen();
+  const miniConnected = isMiniOpen();
+  connected = corvyConnected || miniConnected;
+  chrome.action.setBadgeText({ text: connected ? 'ON' : 'OFF' }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ color: connected ? '#22c55e' : '#ef4444' }).catch(() => {});
+  chrome.runtime.sendMessage({ type: 'ext_status', connected, corvyConnected, miniConnected }).catch(() => {});
 }
 
 async function getNormalWindow() {
@@ -437,7 +448,7 @@ async function verifyWhatsAppSend(tabId) {
 // ---- Pestañas de trabajo: Corvy junta lo que usa en el grupo "Corvy" y marca con un borde la página donde actúa ----
 const GROUP_TITLE = 'Corvy';
 // Acciones que no trabajan "en" una pestaña: no se agrupan ni se marcan.
-const NO_MARK = new Set(['tabs', 'close', 'reload_ext', 'download']);
+const NO_MARK = new Set(['tabs', 'close', 'reload_ext', 'download', 'capture_frame']);
 
 // Se inyecta en la página: borde índigo + etiqueta, en shadow DOM para no ensuciar snapshots (innerText) ni clics.
 function pageGlow(on, label) {
@@ -583,6 +594,12 @@ async function handleAction(action, params = {}) {
     await setGlow(tab.id, false);
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
     return { dataUrl, title: tab.title, url: tab.url };
+  }
+  if (action === 'capture_frame') {
+    const tab = await getTargetTab(params.tabId);
+    const quality = Math.max(25, Math.min(90, Number(params.quality) || 60));
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality });
+    return { dataUrl, tabId: tab.id, title: tab.title || '', url: tab.url || '', format: 'jpeg', quality };
   }
   if (action === 'download') {
     lastCorvyActionAt = Date.now();
@@ -1435,8 +1452,12 @@ async function saveTabWatches(list) {
 }
 
 function sendWsEvent(event, data) {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    try { ws.send(JSON.stringify({ type: 'event', event, data })); } catch {}
+  const payload = JSON.stringify({ type: 'event', event, data });
+  if (isCorvyOpen()) {
+    try { ws.send(payload); } catch {}
+  }
+  if (isMiniOpen()) {
+    try { miniWs.send(payload); } catch {}
   }
 }
 
@@ -1734,7 +1755,7 @@ async function connectWs() {
       if (ws !== curWs) return;
       connecting = false;
       retryMs = 2000;
-      setBadge(true);
+      setBadge();
       let activeTab = null;
       try {
         const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -1762,7 +1783,7 @@ async function connectWs() {
       if (ws !== curWs) return;
       connecting = false;
       ws = null;
-      setBadge(false);
+      setBadge();
       scheduleReconnect();
     };
     curWs.onerror = () => {
@@ -1772,9 +1793,78 @@ async function connectWs() {
     };
   } catch {
     connecting = false;
-    setBadge(false);
+    setBadge();
     scheduleReconnect();
   }
+}
+
+let miniConnecting = false;
+async function connectMiniWs() {
+  clearTimeout(miniReconnectTimer);
+  if (miniConnecting || (miniWs && (miniWs.readyState === WebSocket.OPEN || miniWs.readyState === WebSocket.CONNECTING))) return;
+  miniConnecting = true;
+  let curWs = null;
+  try {
+    const cfg = await getCfg();
+    const browserName = navigator.userAgent.includes('Edg/') ? 'Edge' : navigator.userAgent.includes('Brave') ? 'Brave' : 'Chrome';
+    const qs = new URLSearchParams({ browser: browserName, clientId: cfg.clientId });
+    if (cfg.miniToken) qs.set('token', cfg.miniToken);
+    curWs = new WebSocket(`${cfg.miniUrl}?${qs.toString()}`);
+    miniWs = curWs;
+
+    curWs.onopen = async () => {
+      if (miniWs !== curWs) return;
+      miniConnecting = false;
+      miniRetryMs = 3000;
+      setBadge();
+      let activeTab = null;
+      try {
+        const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        if (t) activeTab = { id: t.id, title: t.title, url: t.url };
+      } catch {}
+      try { curWs.send(JSON.stringify({ type: 'hello', browser: browserName, clientId: cfg.clientId, activeTab })); } catch {}
+      syncAllObservers().catch(() => {});
+    };
+
+    curWs.onmessage = async (ev) => {
+      if (miniWs !== curWs) return;
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.type === 'req' && msg.id) {
+        try {
+          const data = await runAction(msg.action, msg.params || {});
+          try { curWs.send(JSON.stringify({ type: 'res', id: msg.id, ok: true, data })); } catch {}
+        } catch (err) {
+          try { curWs.send(JSON.stringify({ type: 'res', id: msg.id, ok: false, error: err.message })); } catch {}
+        }
+      }
+    };
+
+    curWs.onclose = () => {
+      if (miniWs !== curWs) return;
+      miniConnecting = false;
+      miniWs = null;
+      setBadge();
+      scheduleMiniReconnect();
+    };
+    curWs.onerror = () => {
+      if (miniWs !== curWs) return;
+      miniConnecting = false;
+      try { curWs.close(); } catch {}
+    };
+  } catch {
+    miniConnecting = false;
+    setBadge();
+    scheduleMiniReconnect();
+  }
+}
+
+function scheduleMiniReconnect() {
+  clearTimeout(miniReconnectTimer);
+  miniReconnectTimer = setTimeout(() => {
+    miniRetryMs = Math.min(15000, Math.round(miniRetryMs * 1.4));
+    connectMiniWs();
+  }, miniRetryMs);
 }
 
 function scheduleReconnect() {
@@ -1788,15 +1878,22 @@ function scheduleReconnect() {
 chrome.alarms.create('corvy-keepalive', { periodInMinutes: 0.4 });
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== 'corvy-keepalive') return;
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    let activeTab = null;
+  let activeTab = null;
+  if (isCorvyOpen() || isMiniOpen()) {
     try {
       const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
       if (t) activeTab = { id: t.id, title: t.title, url: t.url };
     } catch {}
+  }
+  if (isCorvyOpen()) {
     try { ws.send(JSON.stringify({ type: 'ping', activeTab })); } catch {}
   } else {
     connectWs();
+  }
+  if (isMiniOpen()) {
+    try { miniWs.send(JSON.stringify({ type: 'ping', activeTab })); } catch {}
+  } else {
+    connectMiniWs();
   }
 });
 
@@ -1850,13 +1947,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg?.type === 'reconnect') {
     try { ws?.close(); } catch {}
+    try { miniWs?.close(); } catch {}
     ws = null;
+    miniWs = null;
     retryMs = 2000;
-    connectWs().then(() => sendResponse({ ok: true }));
+    miniRetryMs = 3000;
+    Promise.all([connectWs(), connectMiniWs()]).then(() => sendResponse({ ok: true }));
     return true;
   }
   if (msg?.type === 'get_status') {
-    sendResponse({ connected });
+    sendResponse({ connected, corvyConnected: isCorvyOpen(), miniConnected: isMiniOpen() });
   }
 });
 
@@ -1871,6 +1971,7 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   }).catch(() => {});
 });
 
-chrome.runtime.onInstalled.addListener(() => connectWs());
-chrome.runtime.onStartup.addListener(() => connectWs());
+chrome.runtime.onInstalled.addListener(() => { connectWs(); connectMiniWs(); });
+chrome.runtime.onStartup.addListener(() => { connectWs(); connectMiniWs(); });
 connectWs();
+connectMiniWs();

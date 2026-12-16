@@ -22,9 +22,9 @@ const CATALOG = [
   'gmail.unread', 'gmail.search', 'gmail.read',
   'learn.save', 'learn.list', 'learn.feedback', 'learn.compact', 'learn.audit', 'learn.repo', 'learn.skill',
   'tasks.add', 'tasks.done',
-  'pc.windows', 'pc.focus', 'pc.close', 'pc.move', 'pc.media', 'pc.clipboard.get', 'pc.clipboard.set', 'pc.lock', 'pc.screenoff', 'pc.monitor',
+  'pc.windows', 'pc.focus', 'pc.close', 'pc.move', 'pc.launch', 'pc.media', 'pc.clipboard.get', 'pc.clipboard.set', 'pc.lock', 'pc.screenoff', 'pc.monitor',
   'pc.browser', 'pc.stealth', 'pc.wake',
-  'pc.mouse.move', 'pc.mouse.click', 'pc.mouse.scroll', 'pc.key.type', 'pc.key.press', 'pc.screenshot',
+  'pc.mouse.move', 'pc.mouse.click', 'pc.mouse.scroll', 'pc.key.type', 'pc.key.press', 'pc.screenshot', 'pc.ocr.find', 'pc.ocr.click',
   'gpu.status', 'gpu.default', 'gpu.profile',
   'rgb.status', 'rgb.off', 'rgb.on',
   'phone.ring', 'phone.open_url', 'phone.clipboard',
@@ -65,11 +65,17 @@ async function runAction(name, params = {}, deps = {}) {
     case 'pc.move': {
       const pid = await gui.findWindowPid(params);
       if (!pid) return { ok: false, error: `No encontré una ventana con "${params.title || params.id || ''}". Usa pc.windows para ver las abiertas.` };
-      if (name === 'pc.move') return gui.moveWindow(pid, params.monitor);
-      return name === 'pc.focus' ? gui.focusWindow(pid) : gui.closeWindow(pid);
+      if (name === 'pc.move') return gui.moveWindow(pid, params.monitor || params.mode);
+      return name === 'pc.focus' ? gui.focusWindow(pid) : gui.closeWindow(pid, { force: !!params.force });
     }
+    case 'pc.launch':
+      return gui.launchApp(params.app || params.name || params.target || '');
+    case 'pc.ocr.find':
+      return gui.ocrScreen({ query: params.query || params.text || '', target: params.target || '' });
+    case 'pc.ocr.click':
+      return gui.ocrClick({ query: params.query || params.text || '', target: params.target || '', button: params.button || 'left', double: !!params.double });
     case 'pc.media':
-      return gui.sendMediaKey(params.key || 'play_pause');
+      return gui.sendMediaKey(params.key || 'play_pause', params.steps || 1);
     case 'pc.clipboard.get':
       return gui.getClipboard();
     case 'pc.clipboard.set':

@@ -16,9 +16,10 @@ const MAX_RESULTS_PER_NODE = 15;
 const TRANSFER_TTL_MS = 2 * 60 * 60 * 1000;
 const VALID_TYPES = new Set([
   'run_profile', 'shell', 'open_url', 'status', 'stop', 'notify', 'receive_file',
-  'mouse_move', 'mouse_click', 'mouse_scroll', 'key_type', 'key_press', 'screenshot',
-  'windows_list', 'window_focus', 'window_close', 'window_move',
-  'clipboard_get', 'clipboard_set', 'media_key', 'power',
+  'mouse_move', 'mouse_click', 'mouse_drag', 'mouse_scroll', 'cursor_pos', 'key_type', 'key_press', 'ui_snapshot', 'screenshot',
+  'windows_list', 'window_focus', 'window_close', 'window_move', 'remote_tunnel',
+  'clipboard_get', 'clipboard_set', 'media_key', 'power', 'browser', 'pc',
+  'stream_start', 'stream_stop',
 ]);
 
 function safeEq(a, b) {
@@ -112,7 +113,11 @@ function createMiniRegistry() {
       os: n.os,
       profile: n.profile,
       tailscaleIp: n.tailscaleIp || null,
+      remoteUrl: n.remoteUrl || null,
+      extConnected: !!n.extConnected,
+      browsers: Array.isArray(n.browsers) ? n.browsers : [],
       status: n.status || 'ready',
+      stats: n.stats || null,
       lastSeen: n.lastSeen,
       online: (now - n.lastSeen) <= ONLINE_TTL_MS,
       pendingCount: n.queue.length,
@@ -134,7 +139,17 @@ function createMiniRegistry() {
         os: String(info.os || 'Windows').slice(0, 48),
         profile: String(info.profile || 'agente').slice(0, 32),
         tailscaleIp: info.tailscaleIp ? String(info.tailscaleIp).slice(0, 45) : null,
+        remoteUrl: info.remoteUrl ? String(info.remoteUrl).slice(0, 200) : null,
+        extConnected: !!info.extConnected,
+        browsers: Array.isArray(info.browsers) ? info.browsers.slice(0, 8).map((b) => String(b).slice(0, 32)) : [],
         status: String(info.status || 'ready').slice(0, 120),
+        stats: info.stats && typeof info.stats === 'object' ? {
+          cpu: Number.isFinite(Number(info.stats.cpu)) ? Math.round(Number(info.stats.cpu)) : null,
+          ramUsedGb: Number.isFinite(Number(info.stats.ramUsedGb)) ? Number(Number(info.stats.ramUsedGb).toFixed(1)) : null,
+          ramTotalGb: Number.isFinite(Number(info.stats.ramTotalGb)) ? Number(Number(info.stats.ramTotalGb).toFixed(1)) : null,
+          diskFreeGb: Number.isFinite(Number(info.stats.diskFreeGb)) ? Math.round(Number(info.stats.diskFreeGb)) : null,
+          tempC: Number.isFinite(Number(info.stats.tempC)) ? Math.round(Number(info.stats.tempC)) : null,
+        } : null,
         lastSeen: now,
         queue: [],
         results: [],
@@ -147,7 +162,19 @@ function createMiniRegistry() {
       if (info.os) node.os = String(info.os).slice(0, 48);
       if (info.profile) node.profile = String(info.profile).slice(0, 32);
       if (info.tailscaleIp !== undefined) node.tailscaleIp = info.tailscaleIp ? String(info.tailscaleIp).slice(0, 45) : null;
+      if (info.remoteUrl !== undefined) node.remoteUrl = info.remoteUrl ? String(info.remoteUrl).slice(0, 200) : null;
+      if (info.extConnected !== undefined) node.extConnected = !!info.extConnected;
+      if (Array.isArray(info.browsers)) node.browsers = info.browsers.slice(0, 8).map((b) => String(b).slice(0, 32));
       if (info.status) node.status = String(info.status).slice(0, 120);
+      if (info.stats && typeof info.stats === 'object') {
+        node.stats = {
+          cpu: Number.isFinite(Number(info.stats.cpu)) ? Math.round(Number(info.stats.cpu)) : null,
+          ramUsedGb: Number.isFinite(Number(info.stats.ramUsedGb)) ? Number(Number(info.stats.ramUsedGb).toFixed(1)) : null,
+          ramTotalGb: Number.isFinite(Number(info.stats.ramTotalGb)) ? Number(Number(info.stats.ramTotalGb).toFixed(1)) : null,
+          diskFreeGb: Number.isFinite(Number(info.stats.diskFreeGb)) ? Math.round(Number(info.stats.diskFreeGb)) : null,
+          tempC: Number.isFinite(Number(info.stats.tempC)) ? Math.round(Number(info.stats.tempC)) : null,
+        };
+      }
       node.lastSeen = now;
     }
     const commands = node.queue.splice(0, node.queue.length);
@@ -365,6 +392,64 @@ function createMiniRegistry() {
     return tr;
   }
 
+  const activeStreams = new Map();
+
+  function getOrCreateStream(nodeId) {
+    const id = cleanId(nodeId);
+    let st = activeStreams.get(id);
+    if (!st) {
+      st = { clients: new Set(), lastFrame: null, updatedAt: 0 };
+      activeStreams.set(id, st);
+    }
+    return st;
+  }
+
+  function writeMjpegFrame(res, frameBuf) {
+    const header = `--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${frameBuf.length}\r\n\r\n`;
+    res.write(header);
+    res.write(frameBuf);
+    res.write('\r\n');
+  }
+
+  function pushStreamFrame(nodeId, frameBuf) {
+    if (!frameBuf || !frameBuf.length) return;
+    const st = getOrCreateStream(nodeId);
+    st.lastFrame = frameBuf;
+    st.updatedAt = Date.now();
+    for (const res of st.clients) {
+      try {
+        if (res.writableEnded || res.destroyed) {
+          st.clients.delete(res);
+          continue;
+        }
+        writeMjpegFrame(res, frameBuf);
+      } catch {
+        st.clients.delete(res);
+      }
+    }
+  }
+
+  function subscribeStream(nodeId, res) {
+    const st = getOrCreateStream(nodeId);
+    st.clients.add(res);
+    if (st.lastFrame) {
+      try { writeMjpegFrame(res, st.lastFrame); } catch {}
+    }
+    const cleanup = () => st.clients.delete(res);
+    res.on('close', cleanup);
+    res.on('error', cleanup);
+    return () => st.clients.delete(res);
+  }
+
+  function getStreamStatus(nodeId) {
+    const st = activeStreams.get(cleanId(nodeId));
+    return {
+      active: !!(st && Date.now() - st.updatedAt < 5000),
+      clients: st ? st.clients.size : 0,
+      updatedAt: st ? st.updatedAt : 0,
+    };
+  }
+
   return {
     heartbeat,
     enqueue,
@@ -381,6 +466,9 @@ function createMiniRegistry() {
     addBatchFile,
     commitBatch,
     getTransfer,
+    pushStreamFrame,
+    subscribeStream,
+    getStreamStatus,
   };
 }
 
@@ -400,17 +488,24 @@ if (require.main === module) {
   const assert = require('assert');
   (async () => {
     const m = createMiniRegistry();
-    const hb1 = m.heartbeat({ id: 'kiosco-1', hostname: 'PC-REMOTO-1', profile: 'remoto', tailscaleIp: '100.64.0.9' });
+    const hb1 = m.heartbeat({ id: 'kiosco-1', hostname: 'PC-REMOTO-1', profile: 'remoto', tailscaleIp: '100.64.0.9', remoteUrl: 'http://100.64.0.9:4329', extConnected: true, browsers: ['Brave'] });
     assert.strictEqual(hb1.node.online, true);
+    assert.strictEqual(hb1.node.extConnected, true);
+    assert.strictEqual(hb1.node.remoteUrl, 'http://100.64.0.9:4329');
+    assert.deepStrictEqual(hb1.node.browsers, ['Brave']);
     assert.strictEqual(hb1.commands.length, 0);
 
     const cmd = m.enqueue('kiosco-1', { type: 'run_profile', payload: { profile: 'presentacion' } });
     assert.ok(cmd.id);
     const nCmd = m.enqueue('kiosco-1', { type: 'notify', payload: { title: 'Hola', message: 'Prueba en pantalla' } });
     assert.strictEqual(nCmd.type, 'notify');
+    const bCmd = m.enqueue('kiosco-1', { type: 'browser', payload: { action: 'tabs' } });
+    assert.strictEqual(bCmd.type, 'browser');
+    const tCmd = m.enqueue('kiosco-1', { type: 'remote_tunnel', payload: {} });
+    assert.strictEqual(tCmd.type, 'remote_tunnel');
 
     const hb2 = m.heartbeat({ id: 'kiosco-1' });
-    assert.strictEqual(hb2.commands.length, 2);
+    assert.strictEqual(hb2.commands.length, 4);
 
     m.reportResult('kiosco-1', cmd.id, { ok: true, message: 'Perfil aplicado', profile: 'presentacion' });
     assert.strictEqual(m.list()[0].profile, 'presentacion');

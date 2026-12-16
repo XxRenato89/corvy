@@ -32,6 +32,7 @@ const RULES = [
   ['heavy', /\b(analiza(lo)? a fondo|planifica|plan de|estrategia|compara (en detalle|a fondo)|informe completo|investigacion profunda|arquitectura|paso a paso detallado|evalua (todo|el proyecto))\b/, 3],
   ['media', /\b(imagen(es)?|foto(s)?|video(s)?|youtube|instagram|reel(s)?|tiktok|shorts|captura|mira (la|esta|el)|aprende de|whatsapp|navegador|pestana|firebase|chrome|brave|edge|sitio|pagina web)\b/, 3],
   ['code', /\b(codigo|programa(r|me)?|script|funcion|bug|error de|arregla|depura|refactor|commit|repo(sitorio)?|npm|node|python|react|expo|vercel|deploy|compila|api|endpoint|html|css|javascript|typescript)\b/, 2],
+  ['code', /\b(continua\s+(haciendo|con|trabajando)|sigue\s+(haciendo|con|mejorando|trabajando)|mejora\s+(todo|la\s+web|el\s+panel|el\s+proyecto)|resultado\s+profesional|haz\s+mas\s+cosas)\b/, 3],
   // Entregas (skill local): documento largo + PPT + revisión contra rúbrica.
   ['heavy', /(^|\s)\/entrega\b/, 6],
   // Forja (diseño de interfaces) necesita criterio visual y varios archivos: mismo modelo que código y sin el tope
@@ -181,7 +182,29 @@ function isGpuQuestion(text) {
     && /\b(como (esta|va)|uso|usa|temperatura|temp|grados|calor|caliente|ventilador(es)?|fan|rpm|vram|memoria|estado|info|que (la )?esta usando|quien (la )?usa|consumo|watts?)\b|^(gpu|grafica|vram)$/.test(t);
 }
 
-module.exports = { TASKS, CHEAP, classify, resolve, explicitModel, findFiles, fileQuery, isPlainFileRequest, instantAnswer, isGpuQuestion };
+// "¿cuánta cuota me queda?", "gasto de tokens", "uso semanal": se responde con agy.js, 0 tokens.
+function isQuotaQuestion(text) {
+  const t = norm(text).replace(/[¿?¡!.,]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (t.length > 75 || /\b(como (ahorro|reduzco|bajo)|por que|explica|optimiza)\b/.test(t)) return false;
+  return /\b(cuota|tokens?|gasto semanal|uso semanal|limite semanal|limite de 5h|cuanto (he )?gastado)\b/.test(t)
+    && /\b(como (va|esta|quedo)|cuant[ao]s?|queda|tengo|hay|ver|dime|estado|resumen|gasto|uso|porcentaje|pct)\b|^(cuota|tokens)$/.test(t);
+}
+
+// "¿cuánta batería tiene el celular / audífono?": se responde con devices.js, 0 tokens.
+function isBatteryQuestion(text) {
+  const t = norm(text).replace(/[¿?¡!.,]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (t.length > 70 || /\b(por que|como (ahorro|arreglo)|carga rapida)\b/.test(t)) return false;
+  return /\b(bateria|carga|porcentaje)\b/.test(t) && /\b(celular|telefono|movil|audifono|audifonos|headset|dispositivos?)\b|^bateria$/.test(t);
+}
+
+// "¿cómo va el plan?", "estado de la misión": se responde con planner.js, 0 tokens.
+function isMissionQuestion(text) {
+  const t = norm(text).replace(/[¿?¡!.,]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (t.length > 70) return false;
+  return /^(como va (el plan|la mision|el planner)|estado del plan|estado de la mision|que planes hay|mis planes|misiones activas)$/.test(t);
+}
+
+module.exports = { TASKS, CHEAP, classify, resolve, explicitModel, findFiles, fileQuery, isPlainFileRequest, instantAnswer, isGpuQuestion, isQuotaQuestion, isBatteryQuestion, isMissionQuestion };
 
 if (require.main === module) {
   const assert = require('assert');
@@ -197,6 +220,7 @@ if (require.main === module) {
   // Pedido real del 2026-11-27: se cortó a los 10 min por quedar como media.
   assert.strictEqual(classify('Oye Corvy mira mandaron un audio al WhatsApp Necesito que lo descargues y mandaron un link cuando los descargues el audio lo transcribas y veas lo que quieren Necesito que hagamos eso para la página de arrienda tu departamento ya es una previsualización Ojalá en forja así puedo verlo en el teléfono'), 'code');
   assert.strictEqual(classify('rediseña la landing de la clínica'), 'code');
+  assert.strictEqual(classify('Continua haciendo mas cosas, mejora todo, dame un resultado profesional y optimo'), 'code');
   assert.strictEqual(classify('revisa el whatsapp de ana'), 'media');
 
   const avail = ['gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-pro-orchestrator-neon', 'gemini-4-neon-medium'];
@@ -238,5 +262,10 @@ if (require.main === module) {
   assert.ok(isGpuQuestion('qué está usando la tarjeta de video'));
   assert.ok(!isGpuQuestion('actualiza el driver de la gpu'));
   assert.ok(!isGpuQuestion('cuál es la mejor gráfica para comprar'));
+  assert.ok(isQuotaQuestion('¿cuánta cuota me queda?'));
+  assert.ok(isQuotaQuestion('cómo va el gasto de tokens'));
+  assert.ok(!isQuotaQuestion('cómo reduzco el gasto de tokens'));
+  assert.ok(isBatteryQuestion('cuánta batería tiene el celular'));
+  assert.ok(isMissionQuestion('cómo va el plan'));
   console.log('OK router.js');
 }
