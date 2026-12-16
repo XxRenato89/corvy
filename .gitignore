@@ -60,7 +60,7 @@ web/dist/
 mobile/.expo/
 
 # Binarios y datos temporales generados en ejecución
-tools/
+/tools/
 data/*.exe
 data/last-images.json
 

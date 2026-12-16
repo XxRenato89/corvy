@@ -12,7 +12,7 @@ const path = require('path');
 const { spawn, execFile } = require('child_process');
 
 const FFMPEG_BIN = require('../paths').ffmpeg();
-const CSC_BIN = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe';
+const CSC_BIN = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
 const WHISPER_PY = require('../paths').whisperPython();
 const TRANSCRIBE_SCRIPT = path.join(__dirname, 'transcribe-meeting.py');
 const WASAPI_CS = path.join(__dirname, 'wasapi-rec.cs');

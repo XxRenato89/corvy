@@ -2,7 +2,12 @@
  * Corvy — Rutas de este PC. Todo lo que cambia de un computador a otro sale de aquí, para que el proyecto
  * funcione al clonarlo: data/config.json manda, luego variables de entorno y al final un valor por defecto.
  *   projectsDir    carpeta de proyectos (config.projectsDir, CORVY_PROJECTS_DIR, ~/Desktop/Proyectos o ~/Proyectos)
- *   backupDir      destino de respaldos (config.backupDir, o ~/Respaldos Corvy)
+ *   backupDir      destino de respaldos (config.backupDir, "Respaldos Corvy\Proyectos" en otro disco, o ~/Respaldos Corvy)
+ *   dbSnapDir      respaldos de bases de datos (config.dbSnapDir, "Respaldos\db" en otro disco, o ~/Documents/Corvy-DB-Snaps)
+ *   gpuProfilesDir perfiles XML de la GPU (config.gpuProfilesDir, "Backup" en otro disco, o data/gpu-profiles)
+ *   programs(...)  un programa instalado, en cualquiera de las carpetas de programas de este Windows
+ *   onDrives(...)  una carpeta que puede estar en cualquier disco (D:, E:…)
+ * Autotest: node src/paths.js
  *   ffmpeg         ffmpeg para audio y video (config.ffmpeg, CORVY_FFMPEG, el de Chocolatey o el del PATH)
  *   whisperPython  Python con faster-whisper para transcribir (config.whisperPython, CORVY_WHISPER_PY o "python")
  */
@@ -23,8 +28,47 @@ function projectsDir() {
   return fs.existsSync(desk) ? desk : path.join(os.homedir(), 'Proyectos');
 }
 const firstExisting = (list) => list.find((p) => p && fs.existsSync(p));
+
+const SYSTEM_DRIVE = process.env.SystemDrive || 'C:';
+// Donde Windows instala programas: las variables cambian con el idioma, el disco y los procesos de 32 bits.
+const programBases = () => [...new Set([
+  process.env.ProgramW6432 || process.env.ProgramFiles || path.join(`${SYSTEM_DRIVE}\\`, 'Program Files'),
+  process.env.ProgramFiles,
+  process.env['ProgramFiles(x86)'] || path.join(`${SYSTEM_DRIVE}\\`, 'Program Files (x86)'),
+  process.env.LOCALAPPDATA,
+  process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')
+].filter(Boolean))];
+const programs = (...rel) => firstExisting(programBases().map((b) => path.join(b, ...rel))) || null;
+
+// Discos conectados, primero los que no son el del sistema. Se calcula una vez: un disco de red caído tarda en responder.
+let driveList = null;
+function drives() {
+  if (process.platform !== 'win32') return [];
+  if (!driveList) {
+    const sys = SYSTEM_DRIVE[0].toUpperCase();
+    driveList = [...'DEFGHIJKLMNOPQRSTUVWXYZC'].filter((l) => l !== sys).concat(sys).map((l) => `${l}:\\`).filter((d) => fs.existsSync(d));
+  }
+  return driveList;
+}
+const onDrives = (...rel) => firstExisting(drives().map((d) => path.join(d, ...rel))) || null;
+
+const BROWSERS = {
+  brave: ['BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'],
+  chrome: ['Google', 'Chrome', 'Application', 'chrome.exe'],
+  edge: ['Microsoft', 'Edge', 'Application', 'msedge.exe']
+};
+function browserExe(order = ['brave', 'chrome', 'edge']) {
+  for (const name of order) {
+    const exe = programs(...BROWSERS[name]);
+    if (exe) return exe;
+  }
+  return null;
+}
+
 // Disco secundario si existe (los respaldos no deben quedar en el mismo disco), si no la carpeta personal.
-const backupDir = () => config().backupDir || firstExisting(['D:\\Respaldos Corvy\\Proyectos']) || path.join(os.homedir(), 'Respaldos Corvy');
+const backupDir = () => config().backupDir || onDrives('Respaldos Corvy', 'Proyectos') || path.join(os.homedir(), 'Respaldos Corvy');
+const dbSnapDir = () => config().dbSnapDir || onDrives('Respaldos', 'db') || path.join(os.homedir(), 'Documents', 'Corvy-DB-Snaps');
+const gpuProfilesDir = () => config().gpuProfilesDir || onDrives('Backup') || path.join(DATA_DIR, 'gpu-profiles');
 const whisperPython = () => config().whisperPython || process.env.CORVY_WHISPER_PY
   || firstExisting([path.join(os.homedir(), '.graphify-venv', 'Scripts', 'python.exe')]) || 'python';
 
@@ -47,23 +91,13 @@ function wingetFfmpeg() {
 }
 
 const ffmpeg = () => config().ffmpeg || process.env.CORVY_FFMPEG
-  || firstExisting([path.join(process.env.ProgramData || 'C:\\ProgramData', 'chocolatey', 'bin', 'ffmpeg.exe'), path.join(ROOT, 'tools', 'ffmpeg.exe')])
+  || firstExisting([path.join(process.env.ProgramData || path.join(`${SYSTEM_DRIVE}\\`, 'ProgramData'), 'chocolatey', 'bin', 'ffmpeg.exe'), path.join(ROOT, 'tools', 'ffmpeg.exe')])
   || inPath('ffmpeg.exe') || wingetFfmpeg() || 'ffmpeg';
 
 function libreoffice() {
   const configured = config().libreoffice || process.env.CORVY_LIBREOFFICE;
   if (configured && fs.existsSync(configured)) return configured;
-  const pf = process.env.ProgramFiles || 'C:\\Program Files';
-  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-  return firstExisting([
-    path.join(pf, 'LibreOffice', 'program', 'soffice.com'),
-    path.join(pf, 'LibreOffice', 'program', 'soffice.exe'),
-    path.join(pf86, 'LibreOffice', 'program', 'soffice.com'),
-    path.join(pf86, 'LibreOffice', 'program', 'soffice.exe'),
-    path.join(local, 'Programs', 'LibreOffice', 'program', 'soffice.com'),
-    path.join(local, 'Programs', 'LibreOffice', 'program', 'soffice.exe')
-  ]) || 'soffice';
+  return programs('LibreOffice', 'program', 'soffice.com') || programs('LibreOffice', 'program', 'soffice.exe') || 'soffice';
 }
 
 function libreofficePython() {
@@ -75,4 +109,36 @@ function libreofficePython() {
   return null;
 }
 
-module.exports = { ROOT, DATA_DIR, projectsDir, backupDir, whisperPython, ffmpeg, libreoffice, libreofficePython };
+module.exports = {
+  ROOT, DATA_DIR, projectsDir, backupDir, dbSnapDir, gpuProfilesDir, whisperPython, ffmpeg, libreoffice, libreofficePython,
+  programs, drives, onDrives, browserExe
+};
+
+if (require.main === module) {
+  const assert = require('assert');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'corvy-paths-'));
+  const keys = ['ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)', 'LOCALAPPDATA'];
+  const saved = keys.map((k) => process.env[k]);
+  const put = (base, ...rel) => {
+    const f = path.join(tmp, base, ...rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, '');
+    return f;
+  };
+  try {
+    keys.forEach((k, i) => { process.env[k] = path.join(tmp, `p${i}`); });
+    assert.strictEqual(browserExe(), null);
+    const edge = put('p2', ...BROWSERS.edge);
+    assert.strictEqual(browserExe(), edge, 'también en Program Files (x86)');
+    const brave = put('p3', ...BROWSERS.brave);
+    assert.strictEqual(browserExe(), brave, 'instalado solo para este usuario, y Brave va primero');
+    assert.strictEqual(browserExe(['edge', 'brave']), edge);
+    assert.strictEqual(programs('NoExiste', 'x.exe'), null);
+    assert.strictEqual(onDrives('corvy-carpeta-que-no-existe'), null);
+    if (process.platform === 'win32') assert.ok(drives().includes(`${SYSTEM_DRIVE.toUpperCase()}\\`));
+  } finally {
+    keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  console.log('OK paths.js');
+}

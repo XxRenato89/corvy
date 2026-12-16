@@ -28,11 +28,10 @@ const pending = new Map();
 function findCargoExe() {
   const candidates = [
     'cargo',
-    path.join(os.homedir(), '.cargo', 'bin', 'cargo.exe'),
-    'C:\\Program Files\\Rust\\bin\\cargo.exe'
+    path.join(os.homedir(), '.cargo', 'bin', 'cargo.exe')
   ];
   try {
-    const pf = process.env.ProgramFiles || 'C:\\Program Files';
+    const pf = process.env.ProgramFiles || '';
     for (const entry of fs.readdirSync(pf)) {
       if (/^Rust/i.test(entry)) {
         candidates.push(path.join(pf, entry, 'bin', 'cargo.exe'));
