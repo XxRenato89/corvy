@@ -12,21 +12,63 @@
 const fs = require('fs');
 const path = require('path');
 
-const BASE = 'http://127.0.0.1:4322';
-const TOKEN = (() => {
+const RAW_ARGS = process.argv.slice(2);
+let CLI_REMOTE_URL = '';
+let CLI_REMOTE_TOKEN = '';
+let FORCE_MINI = !!process.env.MINI_CORVY_URL;
+const CLI_ARGS = [];
+for (const a of RAW_ARGS) {
+  if (a === '--mini' || a === '--remote') { FORCE_MINI = true; continue; }
+  if (a.startsWith('--remote=')) { FORCE_MINI = true; CLI_REMOTE_URL = a.slice(9).trim(); continue; }
+  if (a.startsWith('--mini=')) { FORCE_MINI = true; CLI_REMOTE_URL = a.slice(7).trim(); continue; }
+  if (a.startsWith('--token=')) { CLI_REMOTE_TOKEN = a.slice(8).trim(); continue; }
+  CLI_ARGS.push(a);
+}
+
+const BASE = (process.env.CORVY_BASE_URL || 'http://127.0.0.1:4322').replace(/\/+$/, '');
+const MINI_BASE = (CLI_REMOTE_URL || process.env.MINI_CORVY_URL || 'http://127.0.0.1:4329').replace(/\/+$/, '');
+const TOKEN = process.env.CORVY_TOKEN || (() => {
   try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'data', 'config.json'), 'utf8')).panelToken || ''; } catch { return ''; }
 })();
+const MINI_TOKEN = CLI_REMOTE_TOKEN || process.env.MINI_CORVY_TOKEN || (() => {
+  for (const p of [
+    path.join(__dirname, '..', '..', 'data', 'mini-remote.json'),
+    path.join(__dirname, '..', '..', 'mini-corvy', 'remote-auth.json'),
+  ]) {
+    try {
+      const d = JSON.parse(fs.readFileSync(p, 'utf8'));
+      if (d.remoteToken) return String(d.remoteToken);
+    } catch {}
+  }
+  return '';
+})();
 
-async function call(endpoint, method = 'GET', body = null) {
-  const opts = { method, headers: { 'x-corvy-token': TOKEN } };
+async function fetchJson(baseUrl, endpoint, method, body, token) {
+  const opts = { method, headers: { 'x-corvy-token': token, 'x-mini-token': token } };
   if (body !== null) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
-  const r = await fetch(`${BASE}${endpoint}`, opts);
+  const r = await fetch(`${baseUrl}${endpoint}`, opts);
   const d = await r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }));
   if (!r.ok || d.ok === false) throw new Error(d.message || d.error || `HTTP ${r.status}`);
   return d;
+}
+
+async function call(endpoint, method = 'GET', body = null) {
+  if (FORCE_MINI && endpoint.startsWith('/api/ext/')) {
+    return fetchJson(MINI_BASE, endpoint, method, body, MINI_TOKEN);
+  }
+  try {
+    return await fetchJson(BASE, endpoint, method, body, TOKEN);
+  } catch (err) {
+    // Si Corvy completo (:4322) no está activo, intenta el puente directo de Mini-Corvy (:4329) para /api/ext/*.
+    const isConnErr = /fetch failed|ECONNREFUSED|ENOTFOUND/i.test(String(err?.message || err?.cause?.code || ''));
+    if (isConnErr && !process.env.CORVY_BASE_URL && endpoint.startsWith('/api/ext/') && MINI_TOKEN) {
+      return fetchJson(MINI_BASE, endpoint, method, body, MINI_TOKEN);
+    }
+    throw err;
+  }
 }
 
 function parseTabArg(raw) {
@@ -62,7 +104,7 @@ const LOGIN_URL_RE = /\/(login|signin|sign-in|sign_in|auth|oauth|sso|2fa|mfa|two
 const isLoginUrl = (url) => LOGIN_URL_RE.test(String(url || ''));
 
 async function main() {
-  const args = process.argv.slice(2);
+  const args = CLI_ARGS;
   const cmd = (args[0] || 'status').toLowerCase();
 
   if (cmd === 'selftest') {

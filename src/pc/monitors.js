@@ -3,27 +3,21 @@
  * Autotest: node src/pc/monitors.js
  */
 const path = require('path');
-const { execFile } = require('child_process');
+const pcDaemon = require('./pc-daemon');
 
-const SCRIPT = path.join(__dirname, 'monitors.ps1');
+const FLAG_PATH = path.join(__dirname, '..', '..', 'data', 'monitor2-off.flag');
 
 function parseResult(stdout) {
   const line = String(stdout || '').trim().split(/\r?\n/).pop();
   try { return JSON.parse(line); } catch { return { ok: false, message: 'No pude leer la respuesta de los monitores.' }; }
 }
 
-function call(args) {
-  return new Promise((resolve) => {
-    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, ...args], { windowsHide: true, timeout: 20000 }, (_err, stdout) => resolve(parseResult(stdout)));
-  });
-}
-
-const status = () => call(['-Action', 'status']);
+const status = () => pcDaemon.monitorsStatus(FLAG_PATH).catch((e) => ({ ok: false, message: e.message }));
 
 function set(id, on) {
   const n = Number(id);
   if (n !== 1 && n !== 2) return Promise.resolve({ ok: false, message: 'Solo existen el monitor 1 y el 2.' });
-  return call(['-Action', on ? 'on' : 'off', '-Id', String(n)]);
+  return pcDaemon.monitorsSet(n, on === true, FLAG_PATH).catch((e) => ({ ok: false, message: e.message }));
 }
 
 module.exports = { status, set, parseResult };

@@ -227,7 +227,11 @@
           </button>
         </div>
 
-        <ChatMarkdown v-if="m.role === 'bot' && m.displayText" :text="m.displayText" :streaming="m.streaming" />
+        <ChatMarkdown
+          v-if="m.role === 'bot' && m.displayText && !((m.mission || m.missionId) && /^Plan (completado|pausado|detenido|listo):/i.test(m.displayText.trim()))"
+          :text="m.displayText"
+          :streaming="m.streaming"
+        />
 
         <div v-if="imagesOf(m).length" class="mt-2.5 grid gap-2 whitespace-normal" :class="imagesOf(m).length > 1 ? 'grid-cols-2' : 'grid-cols-1 max-w-105'">
           <a v-for="f in imagesOf(m)" :key="f" :href="imageHref(f)" target="_blank" class="block rounded-xl overflow-hidden border border-border bg-background" :aria-label="`Ver imagen ${baseName(f)}`" @click.prevent="openViewer(f)">
@@ -546,21 +550,21 @@
         @input="autoGrow"
         @keydown.enter="onEnterKey"
       ></textarea>
-      <div class="flex items-center gap-1">
+      <div class="flex flex-wrap items-center gap-1 min-w-0">
         <!-- Modelo: Automático deja que Corvy elija (su orquestador); los demás fuerzan uno para el próximo mensaje -->
-        <div class="relative">
+        <div class="relative min-w-0">
           <button
             type="button"
-            class="inline-flex items-center gap-2 min-h-8 pl-1.5 pr-2.5 rounded-md border border-border bg-surface-2 text-[12px] font-medium text-subtle cursor-pointer hover:border-border-strong"
+            class="inline-flex items-center gap-1.5 sm:gap-2 min-h-8 max-w-full pl-1.5 pr-2 sm:pr-2.5 rounded-md border border-border bg-surface-2 text-[12px] font-medium text-subtle cursor-pointer hover:border-border-strong"
             :aria-expanded="modelOpen"
             aria-haspopup="listbox"
             @click="modelOpen = !modelOpen"
           >
-            <span class="grid place-items-center w-5 h-5 rounded-[5px] text-[11px] font-bold" :class="currentModel.tone">{{ currentModel.symbol }}</span>
-            <span class="max-w-40 truncate">{{ currentModel.label }}</span>
-            <ChevronDown class="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <span class="grid place-items-center w-5 h-5 shrink-0 rounded-[5px] text-[11px] font-bold" :class="currentModel.tone">{{ currentModel.symbol }}</span>
+            <span class="max-w-24 sm:max-w-40 truncate">{{ currentModel.label }}</span>
+            <ChevronDown class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </button>
-          <div v-if="modelOpen" class="absolute left-0 bottom-full mb-2 z-30 w-72 p-2 rounded-lg border border-border bg-surface shadow-xl" role="listbox" aria-label="Elige tu modelo">
+          <div v-if="modelOpen" class="absolute left-0 bottom-full mb-2 z-30 w-72 max-w-[calc(100vw-2.5rem)] p-2 rounded-lg border border-border bg-surface shadow-xl" role="listbox" aria-label="Elige tu modelo">
             <div class="px-2 pt-1 pb-2 flex items-baseline justify-between text-[10px] font-semibold tracking-[0.14em] uppercase text-muted-foreground">
               Elige tu modelo <span class="normal-case tracking-normal font-normal">Para el próximo mensaje</span>
             </div>
@@ -583,7 +587,66 @@
             </button>
           </div>
         </div>
-        <span class="w-px h-5 mx-1 bg-border" aria-hidden="true"></span>
+        <!-- Equipo: Este PC o un nodo remoto de Mini-Corvy -->
+        <div class="relative min-w-0">
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 min-h-8 max-w-full px-2 rounded-md border border-border bg-surface-2 text-[12px] font-medium cursor-pointer hover:border-border-strong"
+            :class="selectedTarget ? 'text-primary border-primary/40 bg-soft' : 'text-subtle'"
+            :aria-expanded="targetOpen"
+            aria-haspopup="listbox"
+            :title="`Equipo: ${selectedTarget || 'Este PC'}`"
+            :aria-label="`Elegir equipo (${selectedTarget || 'Este PC'})`"
+            @click="targetOpen = !targetOpen; if (targetOpen) loadMiniNodes()"
+          >
+            <Monitor class="size-3.5 shrink-0" aria-hidden="true" />
+            <span class="hidden sm:inline max-w-28 truncate">{{ selectedTarget || 'Este PC' }}</span>
+            <ChevronDown class="hidden sm:inline size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
+          </button>
+          <div v-if="targetOpen" class="absolute left-0 bottom-full mb-2 z-30 w-64 max-w-[calc(100vw-2.5rem)] p-2 rounded-lg border border-border bg-surface shadow-xl" role="listbox" aria-label="Elige el equipo">
+            <div class="px-2 pt-1 pb-2 flex items-baseline justify-between text-[10px] font-semibold tracking-[0.14em] uppercase text-muted-foreground">
+              Equipo destino <span class="normal-case tracking-normal font-normal">Para el chat</span>
+            </div>
+            <button
+              type="button"
+              role="option"
+              :aria-selected="!selectedTarget"
+              class="w-full flex items-center gap-2 px-2 py-2 rounded-md border-0 text-left cursor-pointer"
+              :class="!selectedTarget ? 'bg-soft' : 'bg-transparent hover:bg-muted'"
+              @click="selectTarget('')"
+            >
+              <span class="w-2 h-2 rounded-full bg-primary shrink-0" aria-hidden="true" />
+              <span class="min-w-0 flex flex-col">
+                <span class="text-[13px] font-medium text-foreground truncate">Este PC</span>
+                <span class="text-[11px] text-muted-foreground truncate">Equipo principal de Corvy</span>
+              </span>
+              <Check v-if="!selectedTarget" class="ml-auto size-4 text-primary shrink-0" aria-hidden="true" />
+            </button>
+            <button
+              v-for="n in miniNodes"
+              :key="n.id || n.nodeId"
+              type="button"
+              role="option"
+              :aria-selected="selectedTarget === (n.id || n.nodeId)"
+              class="w-full flex items-center gap-2 px-2 py-2 rounded-md border-0 text-left cursor-pointer"
+              :class="selectedTarget === (n.id || n.nodeId) ? 'bg-soft' : 'bg-transparent hover:bg-muted'"
+              @click="selectTarget(n.id || n.nodeId)"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0" :class="n.online ? 'bg-primary' : 'bg-border-strong'" aria-hidden="true" />
+              <span class="min-w-0 flex flex-col">
+                <span class="text-[13px] font-medium text-foreground truncate">{{ n.hostname || n.name || n.id || n.nodeId }}</span>
+                <span class="text-2xs text-muted-foreground truncate font-mono tabular-nums">
+                  <template v-if="n.online">
+                    {{ formatNodeStats(n.stats) ? `En línea · ${formatNodeStats(n.stats)}` : 'Mini-Corvy en línea' }}
+                  </template>
+                  <template v-else>Sin conexión</template>
+                </span>
+              </span>
+              <Check v-if="selectedTarget === (n.id || n.nodeId)" class="ml-auto size-4 text-primary shrink-0" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <span class="hidden sm:inline-block w-px h-5 mx-1 bg-border" aria-hidden="true"></span>
         <Button variant="ghost" size="iconSm" type="button" class="text-muted-foreground" :disabled="uploading" aria-label="Adjuntar archivo" title="Adjuntar archivo" @click="fileInput?.click()">
           <Paperclip class="size-4.5" aria-hidden="true" />
         </Button>
@@ -617,7 +680,7 @@
         </Button>
         <button
           type="submit"
-          class="ml-auto grid place-items-center w-9 h-9 rounded-md border-0 bg-tertiary text-tertiary-foreground cursor-pointer transition hover:brightness-95 disabled:opacity-60 disabled:cursor-default"
+          class="ml-auto shrink-0 grid place-items-center w-9 h-9 rounded-md border-0 bg-tertiary text-tertiary-foreground cursor-pointer transition hover:brightness-95 disabled:opacity-60 disabled:cursor-default"
           :disabled="uploading || (!draft.trim() && !pendingFiles.length)"
           :aria-label="activeThreadJobs.length ? 'Agregar a la cola' : 'Enviar'"
           :title="activeThreadJobs.length ? 'Agregar a la cola' : 'Enviar'"
@@ -658,11 +721,11 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, ChevronDown, Globe, Copy, Sparkles, Cpu, Eye, Film, FolderGit2, Image as ImageIcon, Mail, Play, Presentation, Zap, Download, FileText, Info, ListPlus, Menu, Mic, Paperclip, Pencil, Share2, Square, SquarePen, ThumbsDown, ThumbsUp, Volume2, VolumeX, X } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, ChevronDown, Globe, Copy, Sparkles, Cpu, Eye, Film, FolderGit2, Image as ImageIcon, Mail, Monitor, Play, Presentation, Zap, Download, FileText, Info, ListPlus, Menu, Mic, Paperclip, Pencil, Share2, Square, SquarePen, ThumbsDown, ThumbsUp, Volume2, VolumeX, X } from 'lucide-vue-next';
 import { IMG_RE, baseName, downloadHref, fileViewerMeta, getFileViewerKind, inlineHref, isPreviewableFile, openFileViewer } from '@/lib/fileViewer';
 import { api, copyToClipboard, groupFamilies, inApp, nativeSend, showOsNotification, store, toast, LOCALE, featureOn, loadStatus } from '@/store';
 import { answersToText, parseOptions, parseQuestions } from '@/questions';
-import { FATAL_SPEECH, fixTerms, joinText, mergeResults, punctuate } from '@/dictation';
+import { FATAL_SPEECH, cleanDictation, fixTerms, joinText, mergeResults, needsSmartFormat, punctuate } from '@/dictation';
 import AudioCard from '@/components/AudioCard.vue';
 import MissionCard from '@/components/MissionCard.vue';
 import ChatMarkdown from '@/components/ChatMarkdown.vue';
@@ -695,6 +758,28 @@ const stepParts = (s) => { const i = String(s).lastIndexOf(' · '); return i < 0
 const DEMO = new URLSearchParams(location.search).get('demo') === 'chat';
 const selectedEngine = ref('');
 const modelOpen = ref(false);
+const selectedTarget = ref(localStorage.getItem('corvy.chatTarget') || '');
+const targetOpen = ref(false);
+const miniNodes = ref([]);
+async function loadMiniNodes() {
+  try {
+    const r = await api('/api/mini');
+    miniNodes.value = Array.isArray(r?.nodes) ? r.nodes : [];
+  } catch {}
+}
+function formatNodeStats(s) {
+  if (!s || typeof s !== 'object') return '';
+  const parts = [];
+  if (s.cpu != null) parts.push(`CPU ${s.cpu}%`);
+  if (s.ramUsedGb != null) parts.push(s.ramTotalGb != null ? `RAM ${s.ramUsedGb}/${s.ramTotalGb} GB` : `RAM ${s.ramUsedGb} GB`);
+  return parts.join(' · ');
+}
+function selectTarget(id) {
+  selectedTarget.value = id || '';
+  if (id) localStorage.setItem('corvy.chatTarget', id);
+  else localStorage.removeItem('corvy.chatTarget');
+  targetOpen.value = false;
+}
 const webSearch = ref(false);
 const isEmpty = computed(() => !displayedMessages.value.length);
 // Selector de modelo del diseño: Automático (el orquestador de Corvy) y un modelo disponible por familia.
@@ -1357,7 +1442,7 @@ async function send() {
     });
     if (targetChatId === activeId.value) scrollBottom(true);
 
-    const start = await api('/api/chat/send', 'POST', { value: val, engine: engineChoice, attachments, chatId: targetChatId });
+    const start = await api('/api/chat/send', 'POST', { value: val, engine: engineChoice, attachments, chatId: targetChatId, target: selectedTarget.value || undefined });
     liveJobs.delete(tempId);
     if (start.chatTitle && start.chatId === activeId.value) activeTitle.value = start.chatTitle;
     liveJobs.set(start.jobId, {
@@ -1421,6 +1506,25 @@ let liveStop = null;
 let liveUnavailable = false;
 let vocab = [];
 
+// Pipeline híbrido de 2 etapas para el dictado en vivo:
+// 1) Etapa 1 determinista en navegador (0 ms, 0 tokens).
+// 2) Etapa 2 (modelo local Ollama o rápido gratis, 0 cuota principal) solo si hay autocorrecciones, listas o dictado largo.
+function polishDictatedDraft(base, rawDictated, vocabList = []) {
+  const stage1 = cleanDictation(rawDictated, vocabList);
+  if (!stage1) return;
+  const expected = joinText(base, stage1);
+  draft.value = expected;
+  autoGrow();
+  if (!needsSmartFormat(stage1)) return;
+  api('/api/dictation/format', 'POST', { text: stage1 }).then((r) => {
+    // Solo reemplaza si el usuario no editó ni envió el borrador mientras tanto.
+    if (r?.ok && r.text && r.stage === 2 && draft.value === expected) {
+      draft.value = joinText(base, r.text);
+      autoGrow();
+    }
+  }).catch(() => {});
+}
+
 // Texto en vivo mientras hablas. El reconocedor se apaga solo en los silencios: se relanza hasta que toques terminar.
 function startLive(SR) {
   api('/api/vocabulario').then((d) => { vocab = d.entries || []; }).catch(() => {}); // se relee cada vez: toma lo que Corvy aprendió
@@ -1444,6 +1548,8 @@ function startLive(SR) {
     clearTimeout(restartTimer);
     liveStop = null;
     recording.value = false;
+    const rawDictated = joinText(committed, current);
+    if (rawDictated) polishDictatedDraft(base, rawDictated, vocab);
     autoGrow();
   };
   const begin = () => {
@@ -1570,7 +1676,14 @@ async function startChunkedLive() {
     draft.value = joinText(base, fixTerms(punctuate(pieces, finalized), vocab));
     autoGrow();
   };
-  const finalize = () => { finalized = true; transcribing.value = false; render(); };
+  const finalize = () => {
+    finalized = true;
+    transcribing.value = false;
+    if (discarded) return;
+    const rawDictated = punctuate(pieces, true);
+    if (rawDictated) polishDictatedDraft(base, rawDictated, vocab);
+    else render();
+  };
   const send = (blob, voiced = true) => {
     if (blob.size < 1200 || !voiced) return; // tramo vacío o de puro silencio: no se gasta una llamada
     const prev = pieces[pieces.length - 1];
@@ -1750,6 +1863,7 @@ const closeDrawers = (e) => {
 };
 
 onMounted(async () => {
+  loadMiniNodes();
   window.addEventListener('keydown', closeDrawers);
   const list = await refreshThreads().catch(() => []);
   const wanted = store.chatOpenId;

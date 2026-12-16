@@ -7,9 +7,11 @@ const GROUP_TITLE = 'Corvy'; // mismo título que usa background.js
 const $ = (id) => document.getElementById(id);
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u || ''; } };
 
-function setStatus(ok) {
+function setStatus(ok, info) {
   $('dot').classList.toggle('on', !!ok);
-  $('statusText').textContent = ok ? 'Contigo' : 'Sin conexión';
+  if (!ok) $('statusText').textContent = 'Sin conexión';
+  else if (info && info.miniConnected && !info.corvyConnected) $('statusText').textContent = 'Contigo · Mini-Corvy';
+  else $('statusText').textContent = 'Contigo';
 }
 
 function setFav(img, url) {
@@ -80,7 +82,7 @@ async function init() {
   $('token').value = cfg.token || DEFAULT_CFG.token;
 
   chrome.runtime.sendMessage({ type: 'get_status' }, (res) => {
-    setStatus(!chrome.runtime.lastError && res?.connected);
+    setStatus(!chrome.runtime.lastError && res?.connected, res);
   });
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -112,13 +114,13 @@ async function init() {
     await chrome.storage.local.set({ serverUrl, token });
     $('statusText').textContent = 'Reconectando…';
     chrome.runtime.sendMessage({ type: 'reconnect' }, () => {
-      setTimeout(() => chrome.runtime.sendMessage({ type: 'get_status' }, (r) => setStatus(r?.connected)), 600);
+      setTimeout(() => chrome.runtime.sendMessage({ type: 'get_status' }, (r) => setStatus(r?.connected, r)), 600);
     });
   });
 }
 
 chrome.runtime.onMessage.addListener((msg) => {
-  if (msg?.type === 'ext_status') setStatus(msg.connected);
+  if (msg?.type === 'ext_status') setStatus(msg.connected, msg);
 });
 
 init();

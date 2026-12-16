@@ -1,0 +1,954 @@
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
+use std::fs;
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+use std::process::Command;
+use std::thread;
+use std::time::Duration;
+use windows::core::{PCWSTR, PWSTR};
+use windows::Win32::Devices::Display::{
+    DestroyPhysicalMonitors, GetNumberOfPhysicalMonitorsFromHMONITOR,
+    GetPhysicalMonitorsFromHMONITOR, GetVCPFeatureAndVCPFeatureReply, SetVCPFeature,
+    PHYSICAL_MONITOR,
+};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
+    EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW, MonitorFromPoint, ReleaseDC,
+    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HMONITOR,
+    MONITORINFO, MONITOR_DEFAULTTOPRIMARY, SRCCOPY,
+};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Power::{PowerGetActiveScheme, PowerSetActiveScheme};
+use windows::Win32::System::Shutdown::LockWorkStation;
+use windows::Win32::System::ProcessStatus::K32GetProcessMemoryInfo;
+use windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS;
+use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    keybd_event, mouse_event, GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD,
+    KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
+    VIRTUAL_KEY,
+};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, IsZoomed, MoveWindow,
+    PostMessageW, SetCursorPos, SetForegroundWindow, ShowWindow, ShowWindowAsync, HWND_BROADCAST,
+    SC_MONITORPOWER, SM_CMONITORS, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_MAXIMIZE, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOWNORMAL, WM_CLOSE, WM_SYSCOMMAND,
+};
+
+use crate::overlay;
+
+const CF_UNICODETEXT: u32 = 13;
+const VCP_POWER_MODE: u8 = 0xD6;
+
+#[derive(Clone, Serialize)]
+pub struct WindowInfo {
+    pub pid: u32,
+    pub hwnd: isize,
+    pub process: String,
+    pub title: String,
+    pub monitor: usize,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ProcessInfo {
+    pub pid: u32,
+    pub process: String,
+    pub title: String,
+    pub hwnd: isize,
+    #[serde(rename = "ramMB")]
+    pub ram_mb: u64,
+}
+
+#[derive(Clone)]
+pub struct MonitorRect {
+    pub primary: bool,
+    pub bounds: RECT,
+    pub work: RECT,
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+}
+
+fn is_ignored_proc(name: &str) -> bool {
+    matches!(
+        name.to_lowercase().as_str(),
+        "shellexperiencehost"
+            | "searchhost"
+            | "lockapp"
+            | "dwm"
+            | "textinputhost"
+            | "applicationframehost"
+    )
+}
+
+pub fn ordered_monitors() -> Vec<MonitorRect> {
+    unsafe extern "system" fn mon_cb(
+        hmon: HMONITOR,
+        _hdc: HDC,
+        _rc: *mut RECT,
+        data: LPARAM,
+    ) -> BOOL {
+        let list = &mut *(data.0 as *mut Vec<MonitorRect>);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            list.push(MonitorRect {
+                primary: (mi.dwFlags & 1) != 0,
+                bounds: mi.rcMonitor,
+                work: mi.rcWork,
+            });
+        }
+        BOOL(1)
+    }
+
+    let mut list: Vec<MonitorRect> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(mon_cb), LPARAM(&mut list as *mut _ as isize));
+    }
+    list.sort_by(|a, b| {
+        b.primary
+            .cmp(&a.primary)
+            .then_with(|| a.bounds.left.cmp(&b.bounds.left))
+    });
+    list
+}
+
+fn process_name_for_pid(pid: u32) -> String {
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = windows::Win32::Foundation::CloseHandle(h);
+        if !ok || len == 0 {
+            return String::new();
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        Path::new(&full)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string()
+    }
+}
+
+pub fn list_windows() -> Vec<WindowInfo> {
+    struct EnumState {
+        monitors: Vec<MonitorRect>,
+        proc_cache: HashMap<u32, String>,
+        out: Vec<WindowInfo>,
+    }
+
+    unsafe extern "system" fn win_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let st = &mut *(lparam.0 as *mut EnumState);
+        if !IsWindowVisible(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let mut title_buf = [0u16; 256];
+        let tlen = GetWindowTextW(hwnd, &mut title_buf);
+        if tlen <= 0 {
+            return BOOL(1);
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_err() {
+            return BOOL(1);
+        }
+        let w = r.right - r.left;
+        let h = r.bottom - r.top;
+        if w < 60 || h < 40 {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return BOOL(1);
+        }
+        let pname = st
+            .proc_cache
+            .entry(pid)
+            .or_insert_with(|| process_name_for_pid(pid))
+            .clone();
+        if is_ignored_proc(&pname) {
+            return BOOL(1);
+        }
+        let title = String::from_utf16_lossy(&title_buf[..tlen as usize]);
+        let cx = r.left + w / 2;
+        let cy = r.top + h / 2;
+        let mut mon = 1usize;
+        for (idx, m) in st.monitors.iter().enumerate() {
+            if cx >= m.bounds.left && cx < m.bounds.right && cy >= m.bounds.top && cy < m.bounds.bottom {
+                mon = idx + 1;
+                break;
+            }
+        }
+        st.out.push(WindowInfo {
+            pid,
+            hwnd: hwnd.0 as isize,
+            process: pname,
+            title,
+            monitor: mon,
+            x: r.left,
+            y: r.top,
+            w,
+            h,
+        });
+        BOOL(1)
+    }
+
+    let mut state = EnumState {
+        monitors: ordered_monitors(),
+        proc_cache: HashMap::new(),
+        out: Vec::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(win_cb), LPARAM(&mut state as *mut _ as isize));
+    }
+    state.out
+}
+
+pub fn list_processes() -> Vec<ProcessInfo> {
+    let wins = list_windows();
+    let mut win_by_pid: HashMap<u32, (String, isize)> = HashMap::new();
+    for w in wins {
+        win_by_pid.entry(w.pid).or_insert((w.title, w.hwnd));
+    }
+
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return out;
+        };
+        let mut pe = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut pe).is_ok() {
+            loop {
+                let end = pe.szExeFile.iter().position(|&c| c == 0).unwrap_or(pe.szExeFile.len());
+                let raw_name = String::from_utf16_lossy(&pe.szExeFile[..end]);
+                let name = raw_name.strip_suffix(".exe").unwrap_or(&raw_name).to_string();
+                if !name.is_empty() && !is_ignored_proc(&name) {
+                    let mut ram_mb = 0u64;
+                    if let Ok(hp) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pe.th32ProcessID) {
+                        let mut pmc = PROCESS_MEMORY_COUNTERS::default();
+                        if K32GetProcessMemoryInfo(hp, &mut pmc, std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32).as_bool() {
+                            ram_mb = (pmc.WorkingSetSize as u64) / (1024 * 1024);
+                        }
+                        let _ = windows::Win32::Foundation::CloseHandle(hp);
+                    }
+                    let (title, hwnd) = win_by_pid.get(&pe.th32ProcessID).cloned().unwrap_or_default();
+                    out.push(ProcessInfo {
+                        pid: pe.th32ProcessID,
+                        process: name,
+                        title,
+                        hwnd,
+                        ram_mb,
+                    });
+                }
+                if Process32NextW(snap, &mut pe).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(snap);
+    }
+    out
+}
+
+pub fn resolve_window(pid: u32, hwnd: isize, query: &str) -> Option<WindowInfo> {
+    let wins = list_windows();
+    if hwnd > 0 {
+        if let Some(w) = wins.iter().find(|w| w.hwnd == hwnd) {
+            return Some(w.clone());
+        }
+    }
+    if pid > 0 {
+        if let Some(w) = wins.iter().find(|w| w.pid == pid) {
+            return Some(w.clone());
+        }
+    }
+    let q = query.trim().to_lowercase();
+    if !q.is_empty() {
+        return wins
+            .iter()
+            .find(|w| w.process.to_lowercase() == q)
+            .or_else(|| wins.iter().find(|w| w.process.to_lowercase().contains(&q)))
+            .or_else(|| wins.iter().find(|w| w.title.to_lowercase().contains(&q)))
+            .cloned();
+    }
+    None
+}
+
+pub fn focus_window(pid: u32, hwnd: isize, query: &str) -> Result<WindowInfo, String> {
+    let w = resolve_window(pid, hwnd, query).ok_or_else(|| "Ventana no encontrada".to_string())?;
+    unsafe {
+        let h = HWND(w.hwnd as *mut _);
+        keybd_event(0x12, 0, Default::default(), 0);
+        keybd_event(0x12, 0, KEYEVENTF_KEYUP, 0);
+        let _ = ShowWindowAsync(h, SW_RESTORE);
+        let _ = SetForegroundWindow(h);
+    }
+    Ok(w)
+}
+
+pub fn close_window(pid: u32, hwnd: isize, query: &str, force: bool) -> Result<serde_json::Value, String> {
+    if let Some(w) = resolve_window(pid, hwnd, query) {
+        unsafe {
+            let _ = PostMessageW(HWND(w.hwnd as *mut _), WM_CLOSE, WPARAM(0), LPARAM(0));
+            if force && w.pid > 0 {
+                thread::sleep(Duration::from_millis(250));
+                if let Ok(hp) = OpenProcess(PROCESS_TERMINATE, false, w.pid) {
+                    let _ = TerminateProcess(hp, 1);
+                    let _ = windows::Win32::Foundation::CloseHandle(hp);
+                }
+            }
+        }
+        return Ok(serde_json::json!({
+            "ok": true,
+            "pid": w.pid,
+            "hwnd": w.hwnd,
+            "process": w.process,
+            "title": w.title
+        }));
+    }
+
+    let q = query.trim().to_lowercase();
+    if !q.is_empty() {
+        let mut count = 0u32;
+        let mut matched = String::new();
+        for p in list_processes() {
+            let pn = p.process.to_lowercase();
+            if pn == q || pn.contains(&q) {
+                matched = p.process.clone();
+                if p.hwnd != 0 {
+                    unsafe {
+                        let _ = PostMessageW(HWND(p.hwnd as *mut _), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                    count += 1;
+                } else if force {
+                    unsafe {
+                        if let Ok(hp) = OpenProcess(PROCESS_TERMINATE, false, p.pid) {
+                            let _ = TerminateProcess(hp, 1);
+                            let _ = windows::Win32::Foundation::CloseHandle(hp);
+                            count += 1;
+                        }
+                    }
+                }
+            }
+        }
+        if count > 0 {
+            return Ok(serde_json::json!({ "ok": true, "process": matched, "count": count }));
+        }
+    }
+
+    Err("Ventana o proceso no encontrado".to_string())
+}
+
+pub fn move_window(pid: u32, hwnd: isize, query: &str, mode: &str) -> Result<WindowInfo, String> {
+    let w = resolve_window(pid, hwnd, query).ok_or_else(|| "Ventana no encontrada".to_string())?;
+    let h = HWND(w.hwnd as *mut _);
+    let m = mode.trim().to_lowercase();
+
+    unsafe {
+        if m == "min" || m == "minimize" {
+            let _ = ShowWindowAsync(h, SW_MINIMIZE);
+            return Ok(w);
+        }
+        if m == "max" || m == "maximize" {
+            let _ = ShowWindowAsync(h, SW_MAXIMIZE);
+            return Ok(w);
+        }
+
+        let was_max = IsZoomed(h).as_bool();
+        let _ = ShowWindow(h, SW_RESTORE);
+
+        let parts: Vec<&str> = m.split(',').collect();
+        if parts.len() == 4 {
+            if let (Ok(cx), Ok(cy), Ok(cw), Ok(ch)) = (
+                parts[0].trim().parse::<i32>(),
+                parts[1].trim().parse::<i32>(),
+                parts[2].trim().parse::<i32>(),
+                parts[3].trim().parse::<i32>(),
+            ) {
+                let _ = MoveWindow(h, cx, cy, cw, ch, true);
+                keybd_event(0x12, 0, Default::default(), 0);
+                keybd_event(0x12, 0, KEYEVENTF_KEYUP, 0);
+                let _ = SetForegroundWindow(h);
+                return Ok(w);
+            }
+        }
+
+        let screens = ordered_monitors();
+        let mon_idx = match m.as_str() {
+            "monitor2" | "m2" | "2" => 1,
+            "monitor3" | "m3" | "3" => 2,
+            _ => 0,
+        };
+        if mon_idx >= screens.len() {
+            return Err(format!("Solo hay {} monitor(es).", screens.len()));
+        }
+        let wa = screens[mon_idx].work;
+        let wa_w = wa.right - wa.left;
+        let wa_h = wa.bottom - wa.top;
+
+        if m == "left" {
+            let _ = MoveWindow(h, wa.left, wa.top, wa_w / 2, wa_h, true);
+        } else if m == "right" {
+            let _ = MoveWindow(h, wa.left + wa_w / 2, wa.top, wa_w / 2, wa_h, true);
+        } else if m == "center" {
+            let nw = (wa_w as f64 * 0.72) as i32;
+            let nh = (wa_h as f64 * 0.80) as i32;
+            let _ = MoveWindow(h, wa.left + (wa_w - nw) / 2, wa.top + (wa_h - nh) / 2, nw, nh, true);
+        } else {
+            let mut r = RECT::default();
+            let _ = GetWindowRect(h, &mut r);
+            let cur_w = (r.right - r.left).max((wa_w as f64 * 0.75) as i32).min(wa_w);
+            let cur_h = (r.bottom - r.top).max((wa_h as f64 * 0.75) as i32).min(wa_h);
+            let _ = MoveWindow(h, wa.left + (wa_w - cur_w) / 2, wa.top + (wa_h - cur_h) / 2, cur_w, cur_h, true);
+            if was_max {
+                let _ = ShowWindow(h, SW_MAXIMIZE);
+            }
+        }
+
+        keybd_event(0x12, 0, Default::default(), 0);
+        keybd_event(0x12, 0, KEYEVENTF_KEYUP, 0);
+        let _ = SetForegroundWindow(h);
+    }
+    Ok(w)
+}
+
+pub fn send_media(key: &str, steps: u32) -> Result<(), String> {
+    let vk: u8 = match key.to_lowercase().as_str() {
+        "play_pause" => 0xB3,
+        "next" => 0xB0,
+        "prev" => 0xB1,
+        "stop" => 0xB2,
+        "vol_up" | "volume_up" => 0xAF,
+        "vol_down" | "volume_down" => 0xAE,
+        "mute" | "volume_mute" => 0xAD,
+        _ => return Err(format!("Accion multimedia no reconocida: {key}")),
+    };
+    let n = steps.clamp(1, 25);
+    unsafe {
+        for i in 0..n {
+            keybd_event(vk, 0, Default::default(), 0);
+            keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+            if n > 1 && i + 1 < n {
+                thread::sleep(Duration::from_millis(15));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn clipboard_get() -> Result<String, String> {
+    unsafe {
+        OpenClipboard(None).map_err(|e| format!("OpenClipboard error: {e}"))?;
+        let res = (|| {
+            let Ok(h) = GetClipboardData(CF_UNICODETEXT) else {
+                return Ok(String::new());
+            };
+            let ptr = GlobalLock(windows::Win32::Foundation::HGLOBAL(h.0)) as *const u16;
+            if ptr.is_null() {
+                return Ok(String::new());
+            }
+            let mut len = 0usize;
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+            let _ = GlobalUnlock(windows::Win32::Foundation::HGLOBAL(h.0));
+            Ok(s)
+        })();
+        let _ = CloseClipboard();
+        res
+    }
+}
+
+pub fn clipboard_set(text: &str) -> Result<(), String> {
+    let wide = to_wide(text);
+    let bytes = wide.len() * 2;
+    unsafe {
+        OpenClipboard(None).map_err(|e| format!("OpenClipboard error: {e}"))?;
+        let res = (|| {
+            let _ = EmptyClipboard();
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes).map_err(|e| format!("GlobalAlloc error: {e}"))?;
+            let dst = GlobalLock(hmem) as *mut u16;
+            if dst.is_null() {
+                return Err("GlobalLock null".to_string());
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
+            let _ = GlobalUnlock(hmem);
+            SetClipboardData(CF_UNICODETEXT, windows::Win32::Foundation::HANDLE(hmem.0))
+                .map_err(|e| format!("SetClipboardData error: {e}"))?;
+            Ok(())
+        })();
+        let _ = CloseClipboard();
+        res
+    }
+}
+
+pub fn mouse_move(x: i32, y: i32) {
+    unsafe {
+        let _ = SetCursorPos(x, y);
+    }
+}
+
+pub fn mouse_click(x: i32, y: i32, button: &str, double_click: bool, show_overlay: bool) {
+    if show_overlay {
+        overlay::pulse(x, y, 42, 42, 260);
+    }
+    let btn = button.to_lowercase();
+    let (down, up) = if btn == "right" {
+        (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+    } else {
+        (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+    };
+    unsafe {
+        let _ = SetCursorPos(x, y);
+        thread::sleep(Duration::from_millis(20));
+        mouse_event(down, 0, 0, 0, 0);
+        mouse_event(up, 0, 0, 0, 0);
+        if double_click {
+            thread::sleep(Duration::from_millis(50));
+            mouse_event(down, 0, 0, 0, 0);
+            mouse_event(up, 0, 0, 0, 0);
+        }
+    }
+}
+
+pub fn mouse_drag(x1: i32, y1: i32, x2: i32, y2: i32, show_overlay: bool) {
+    if show_overlay {
+        overlay::pulse(x1, y1, 36, 36, 260);
+    }
+    unsafe {
+        let _ = SetCursorPos(x1, y1);
+        thread::sleep(Duration::from_millis(35));
+        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+        thread::sleep(Duration::from_millis(55));
+        let _ = SetCursorPos(x2, y2);
+        thread::sleep(Duration::from_millis(55));
+        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+    }
+}
+
+pub fn mouse_scroll(delta: i32) {
+    unsafe {
+        mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta * 120, 0);
+    }
+}
+
+pub fn key_type(text: &str, enter: bool) {
+    let mut inputs: Vec<INPUT> = Vec::with_capacity(text.len() * 2 + 2);
+    for unit in text.encode_utf16() {
+        if unit == b'\r' as u16 {
+            continue;
+        }
+        if unit == b'\n' as u16 {
+            inputs.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0x0D),
+                        ..Default::default()
+                    },
+                },
+            });
+            inputs.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0x0D),
+                        dwFlags: KEYEVENTF_KEYUP,
+                        ..Default::default()
+                    },
+                },
+            });
+            continue;
+        }
+        inputs.push(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wScan: unit,
+                    dwFlags: KEYEVENTF_UNICODE,
+                    ..Default::default()
+                },
+            },
+        });
+        inputs.push(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wScan: unit,
+                    dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                    ..Default::default()
+                },
+            },
+        });
+    }
+    if enter {
+        inputs.push(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0x0D),
+                    ..Default::default()
+                },
+            },
+        });
+        inputs.push(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0x0D),
+                    dwFlags: KEYEVENTF_KEYUP,
+                    ..Default::default()
+                },
+            },
+        });
+    }
+    if !inputs.is_empty() {
+        unsafe {
+            SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+}
+
+pub fn send_hotkey(vks: &[u8]) {
+    if vks.is_empty() {
+        return;
+    }
+    unsafe {
+        for &vk in vks {
+            keybd_event(vk, 0, Default::default(), 0);
+        }
+        thread::sleep(Duration::from_millis(25));
+        for &vk in vks.iter().rev() {
+            keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+        }
+    }
+}
+
+pub fn launch_target(target: &str, args: &str) -> Result<(), String> {
+    let op = to_wide("open");
+    let file = to_wide(target);
+    let params = to_wide(args);
+    let rc = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(op.as_ptr()),
+            PCWSTR(file.as_ptr()),
+            if args.is_empty() { PCWSTR::null() } else { PCWSTR(params.as_ptr()) },
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (rc.0 as isize) <= 32 {
+        return Err(format!("No pude abrir {target} (código {})", rc.0 as isize));
+    }
+    Ok(())
+}
+
+pub fn capture_png_bytes(rx: i32, ry: i32, rw: i32, rh: i32) -> Result<Vec<u8>, String> {
+    unsafe {
+        let hdc_screen = GetDC(None);
+        let hdc_mem = CreateCompatibleDC(hdc_screen);
+        let hbmp = CreateCompatibleBitmap(hdc_screen, rw, rh);
+        let old = SelectObject(hdc_mem, hbmp);
+        let ok = BitBlt(hdc_mem, 0, 0, rw, rh, hdc_screen, rx, ry, SRCCOPY).is_ok();
+        SelectObject(hdc_mem, old);
+        if !ok {
+            let _ = DeleteObject(hbmp);
+            let _ = DeleteDC(hdc_mem);
+            ReleaseDC(None, hdc_screen);
+            return Err("BitBlt falló".to_string());
+        }
+
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: rw,
+                biHeight: -rh,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let mut bgra = vec![0u8; (rw * rh * 4) as usize];
+        let lines = GetDIBits(
+            hdc_mem,
+            hbmp,
+            0,
+            rh as u32,
+            Some(bgra.as_mut_ptr() as *mut _),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
+        let _ = DeleteObject(hbmp);
+        let _ = DeleteDC(hdc_mem);
+        ReleaseDC(None, hdc_screen);
+
+        if lines == 0 {
+            return Err("GetDIBits falló".to_string());
+        }
+
+        // Convert BGRA -> RGBA in-place
+        for px in bgra.chunks_exact_mut(4) {
+            px.swap(0, 2);
+            px[3] = 255;
+        }
+
+        let mut png_buf = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png_buf, rw as u32, rh as u32);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().map_err(|e| format!("PNG header error: {e}"))?;
+            writer.write_image_data(&bgra).map_err(|e| format!("PNG write error: {e}"))?;
+        }
+        Ok(png_buf)
+    }
+}
+
+pub fn virtual_screen_bounds() -> (i32, i32, i32, i32) {
+    unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        )
+    }
+}
+
+pub fn resolve_capture_region(pid: u32, hwnd: isize, target: &str, monitor: usize) -> (i32, i32, i32, i32) {
+    if pid > 0 || hwnd > 0 || !target.is_empty() {
+        if let Some(w) = resolve_window(pid, hwnd, target) {
+            if w.w > 20 && w.h > 20 {
+                return (w.x, w.y, w.w, w.h);
+            }
+        }
+    }
+    if monitor > 0 {
+        let screens = ordered_monitors();
+        if monitor <= screens.len() {
+            let b = screens[monitor - 1].bounds;
+            return (b.left, b.top, b.right - b.left, b.bottom - b.top);
+        }
+    }
+    virtual_screen_bounds()
+}
+
+pub fn idle_seconds() -> u32 {
+    unsafe {
+        let mut lii = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        if GetLastInputInfo(&mut lii).as_bool() {
+            let now = GetTickCount();
+            now.wrapping_sub(lii.dwTime) / 1000
+        } else {
+            0
+        }
+    }
+}
+
+pub fn screen_off() {
+    unsafe {
+        let _ = PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2));
+    }
+}
+
+pub fn lock_workstation() -> Result<(), String> {
+    unsafe { LockWorkStation().map_err(|e| format!("LockWorkStation error: {e}")) }
+}
+
+pub fn power_active_guid() -> Result<String, String> {
+    unsafe {
+        let mut guid_ptr = std::ptr::null_mut();
+        let err = PowerGetActiveScheme(None, &mut guid_ptr);
+        if err.0 != 0 || guid_ptr.is_null() {
+            return Err(format!("PowerGetActiveScheme error: {}", err.0));
+        }
+        let g = *guid_ptr;
+        let _ = windows::Win32::Foundation::LocalFree(windows::Win32::Foundation::HLOCAL(guid_ptr as *mut _));
+        Ok(format!(
+            "{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+            g.data1, g.data2, g.data3, g.data4[0], g.data4[1], g.data4[2], g.data4[3], g.data4[4], g.data4[5], g.data4[6], g.data4[7]
+        ))
+    }
+}
+
+fn parse_guid_str(s: &str) -> Result<windows::core::GUID, String> {
+    let hex: String = s.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    if hex.len() != 32 {
+        return Err(format!("GUID inválido: {s}"));
+    }
+    let d1 = u32::from_str_radix(&hex[0..8], 16).map_err(|e| e.to_string())?;
+    let d2 = u16::from_str_radix(&hex[8..12], 16).map_err(|e| e.to_string())?;
+    let d3 = u16::from_str_radix(&hex[12..16], 16).map_err(|e| e.to_string())?;
+    let mut d4 = [0u8; 8];
+    for i in 0..8 {
+        d4[i] = u8::from_str_radix(&hex[16 + i * 2..18 + i * 2], 16).map_err(|e| e.to_string())?;
+    }
+    Ok(windows::core::GUID::from_values(d1, d2, d3, d4))
+}
+
+pub fn power_set_plan(guid_str: &str) -> Result<(), String> {
+    let g = parse_guid_str(guid_str)?;
+    unsafe {
+        let err = PowerSetActiveScheme(None, Some(&g));
+        if err.0 != 0 {
+            return Err(format!("PowerSetActiveScheme error: {}", err.0));
+        }
+    }
+    Ok(())
+}
+
+fn with_primary_monitor<T, F: FnOnce(windows::Win32::Foundation::HANDLE) -> Option<T>>(f: F) -> Option<T> {
+    unsafe {
+        let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut count = 0u32;
+        if GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count).is_err() || count == 0 {
+            return None;
+        }
+        let mut arr = vec![PHYSICAL_MONITOR::default(); count as usize];
+        if GetPhysicalMonitorsFromHMONITOR(hmon, &mut arr).is_err() {
+            return None;
+        }
+        let res = f(arr[0].hPhysicalMonitor);
+        let _ = DestroyPhysicalMonitors(&arr);
+        res
+    }
+}
+
+pub fn monitors_status(flag_path: &Path) -> serde_json::Value {
+    let p_mode = with_primary_monitor(|h| unsafe {
+        let mut cur = 0u32;
+        let mut max = 0u32;
+        if GetVCPFeatureAndVCPFeatureReply(h, VCP_POWER_MODE, None, &mut cur, Some(&mut max)) != 0 {
+            Some(cur as i32)
+        } else {
+            None
+        }
+    })
+    .unwrap_or(-1);
+
+    let count = unsafe { GetSystemMetrics(SM_CMONITORS) };
+    if count >= 2 && flag_path.exists() {
+        let _ = fs::remove_file(flag_path);
+    }
+
+    let mut list: Vec<serde_json::Value> = Vec::new();
+    if p_mode >= 0 {
+        list.push(serde_json::json!({ "id": 1, "on": p_mode == 1 }));
+    }
+    if count >= 2 || flag_path.exists() {
+        list.push(serde_json::json!({ "id": 2, "on": count >= 2 }));
+    }
+    serde_json::json!({ "ok": true, "message": "", "monitors": list })
+}
+
+pub fn monitors_set(id: u32, on: bool, flag_path: &Path) -> Result<serde_json::Value, String> {
+    if id != 1 && id != 2 {
+        return Err("Solo existen el monitor 1 y el 2.".to_string());
+    }
+    if id == 1 {
+        let val = if on { 1 } else { 4 };
+        let ok = with_primary_monitor(|h| unsafe {
+            Some(SetVCPFeature(h, VCP_POWER_MODE, val) != 0)
+        })
+        .unwrap_or(false);
+        if !ok {
+            return Err("El monitor 1 no aceptó la orden DDC/CI.".to_string());
+        }
+        thread::sleep(Duration::from_millis(300));
+        let mut st = monitors_status(flag_path);
+        st["message"] = serde_json::json!(if on { "Monitor 1 encendido." } else { "Monitor 1 en reposo." });
+        return Ok(st);
+    }
+
+    let count = unsafe { GetSystemMetrics(SM_CMONITORS) };
+    let display_switch = format!(
+        "{}\\System32\\DisplaySwitch.exe",
+        std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_string())
+    );
+    if on {
+        if count < 2 {
+            let _ = Command::new(&display_switch).arg("/extend").status();
+            for _ in 0..32 {
+                if unsafe { GetSystemMetrics(SM_CMONITORS) } >= 2 {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+            if unsafe { GetSystemMetrics(SM_CMONITORS) } < 2 {
+                return Err("Windows no volvió a activar el monitor 2.".to_string());
+            }
+        }
+        let _ = fs::remove_file(flag_path);
+    } else if count >= 2 {
+        let primary_before = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+        let _ = Command::new(&display_switch).arg("/internal").status();
+        let mut switched = false;
+        for _ in 0..32 {
+            if unsafe { GetSystemMetrics(SM_CMONITORS) } == 1 {
+                switched = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+        let primary_after = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+        if switched && primary_after != primary_before {
+            let _ = Command::new(&display_switch).arg("/external").status();
+            for _ in 0..32 {
+                if unsafe { GetSystemMetrics(SM_CMONITORS) } == 1 {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+        }
+        if let Some(parent) = flag_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(flag_path, b"1");
+    }
+
+    let mut st = monitors_status(flag_path);
+    st["message"] = serde_json::json!(if on { "Monitor 2 encendido." } else { "Monitor 2 apagado." });
+    Ok(st)
+}
+
+#[allow(dead_code)]
+fn _unused(_s: HashSet<String>) {}

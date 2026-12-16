@@ -59,3 +59,40 @@ export function mergeResults(parts, cumulative = false) {
   }
   return out.join(' ');
 }
+
+// Etapa 1 determinista en navegador (costo 0, <1 ms): limpia muletillas seguras, tartamudeos y puntuación hablada.
+const PURE_FILLER_RE = /(?<![\p{L}\d])(?:e+h+|e+m+|m{2,}|a+m{2,}|u+h+|a{3,}h*)(?![\p{L}\d])[,;]?/giu;
+const COMMA_FILLER_RE = /(?<![\p{L}\d])(?:este|o\s+sea|digamos)\s*,\s*/giu;
+const STUTTER_RE = /(?<![\p{L}\d])(el|la|los|las|un|una|de|del|en|a|al|que|por|para|con|sin|y|o|pero|porque|como|me|te|se|nos|lo|le|es|son|quiero|necesito|revisa|abre|haz|mira)\s+\1(?![\p{L}\d])/giu;
+const STAGE2_SIGNAL_RE = /\b(perd[oó]n|mejor\s+dicho|quiero\s+decir|no\s+espera|espera\s+no|digo\b|corrige\s+eso|en\s+realidad|quise\s+decir|primero\b.{3,80}\bsegundo\b|punto\s+uno\b|lista\s+de|en\s+vi[nñ]etas)\b/i;
+
+export function cleanDictation(rawText, entries = []) {
+  let out = String(rawText || '').trim();
+  if (!out) return '';
+  out = out.replace(/(?<![\p{L}\d])dos\s+puntos(?![\p{L}\d])/giu, ':');
+  out = out.replace(/(?<![\p{L}\d])punto\s+y\s+coma(?![\p{L}\d])/giu, ';');
+  out = out.replace(/(?<![\p{L}\d])punto\s+(?:y\s+)?aparte(?![\p{L}\d])/giu, '.\n');
+  out = out.replace(/(?<![\p{L}\d])(?:nueva\s+l[ií]nea|salto\s+de\s+l[ií]nea)(?![\p{L}\d])/giu, '\n');
+  out = out.replace(/(?<![\p{L}\d])punto\s+(?:seguido|final)(?![\p{L}\d])/giu, '.');
+  out = out.replace(/([:;?!.])\s*\.\n/g, '$1\n');
+  return out.split(/\r?\n/).map((line) => {
+    let s = fixTerms(line, entries);
+    s = s.replace(/\[…\]|\[\.\.\.\]/g, ' ');
+    s = s.replace(PURE_FILLER_RE, ' ').replace(COMMA_FILLER_RE, ' ');
+    s = s.replace(STUTTER_RE, '$1').replace(STUTTER_RE, '$1');
+    s = s.replace(/[ \t]+/g, ' ').trim();
+    s = s.replace(/\s+([,.;:?!])/g, '$1');
+    s = s.replace(/([,.;:])(?=[^\s\d.,;:?!)\]])/g, '$1 ');
+    s = s.replace(/,\s*([.;:?!])/g, '$1').replace(/,{2,}/g, ',');
+    s = s.replace(/^[,;:]+\s*/, '').replace(/[,;]+$/, '').trim();
+    if (!s) return '';
+    return s.replace(/(^|[.!?]\s+)(\p{Ll})/gu, (_, pfx, ch) => `${pfx}${ch.toUpperCase()}`);
+  }).filter(Boolean).join('\n');
+}
+
+export function needsSmartFormat(text) {
+  const t = String(text || '').trim();
+  if (t.length < 18) return false;
+  if (STAGE2_SIGNAL_RE.test(t)) return true;
+  return t.split(/\s+/).filter(Boolean).length >= 20 && !t.includes('\n');
+}

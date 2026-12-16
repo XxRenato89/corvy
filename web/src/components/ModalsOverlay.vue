@@ -274,6 +274,8 @@ async function runNoticeAction(n, label, act) {
     else if (act?.type === 'wa.pause' && act.chat) await api('/api/wa-auto', 'POST', { action: 'pause_chat', chat: act.chat, minutes: act.min || 15 });
     else if (act?.type === 'wa.force_reply' && act.chat) await api('/api/wa-auto', 'POST', { action: 'force_reply', chat: act.chat });
     else if (act?.type === 'mission.approve' && act.missionId) await api('/api/missions', 'POST', { action: 'approve', id: act.missionId });
+    else if (act?.type === 'mission.resume' && act.missionId) await api('/api/missions', 'POST', { action: 'resume', id: act.missionId });
+    else if (act?.type === 'mission.skip' && act.missionId) await api('/api/missions', 'POST', { action: 'skip', id: act.missionId });
     else if (act?.type === 'mission.cancel' && act.missionId) await api('/api/missions', 'POST', { action: 'cancel', id: act.missionId });
     else if (act?.type === 'task.done' && act.id) await api('/api/tasks', 'POST', { action: 'done', id: act.id });
     else if (act?.type === 'task.snooze' && act.id) await api('/api/tasks', 'POST', { action: 'snooze', id: act.id, min: act.min || 60 });

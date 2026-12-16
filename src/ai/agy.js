@@ -29,12 +29,12 @@ const BRAIN_DIRS = [
   { dir: path.join(HOME, '.gemini', 'antigravity-cli', 'brain'), convDir: path.join(HOME, '.gemini', 'antigravity-cli', 'conversations') },
   { dir: path.join(HOME, '.gemini', 'antigravity', 'brain'), convDir: null }
 ];
-// Cada turno de una sesión tibia relee toda la conversación (casi todo desde caché). Tope bajo = menos tokens.
-let sessionMaxTurns = 8;
-const setSessionMaxTurns = (n) => { sessionMaxTurns = Math.max(2, Math.min(60, Number(n) || 8)); };
+// Cada turno de una sesión tibia relee toda la conversación (casi todo desde caché). Tope bajo = menos tokens semanales.
+let sessionMaxTurns = 6;
+const setSessionMaxTurns = (n) => { sessionMaxTurns = Math.max(2, Math.min(60, Number(n) || 6)); };
 // Una sesión tibia relee todo su historial (incluidas salidas viejas de herramientas) en cada paso: si un turno ya
 // cargó más que esto, se cierra al terminar y el siguiente pedido parte liviano con solo el resumen del chat.
-const HEAVY_TURN_INPUT = 60000;
+const HEAVY_TURN_INPUT = 35000;
 // Agente propio de agy: su prompt reemplaza al genérico (que trae skills y plugins) y baja la base
 // de ~13,4K a ~8,7K tokens por llamada. Las instrucciones de Corvy viven aquí, no en cada mensaje.
 const AGENT_NAME = 'corvy';
@@ -366,7 +366,7 @@ async function run(model, { preamble = '', message, chatId = null, getDelta = nu
     }
     session.primed = true;
     r = await session.send(content, { onDelta, onTool });
-    if ((r.usage?.input_tokens || 0) > HEAVY_TURN_INPUT || (r.usage?.cache_read_tokens || 0) > 8 * HEAVY_TURN_INPUT) session.retire = true;
+    if ((r.usage?.input_tokens || 0) > HEAVY_TURN_INPUT || (r.usage?.cache_read_tokens || 0) > 6 * HEAVY_TURN_INPUT) session.retire = true;
     // Si la sesión murió sin responder nada, reintenta en frío una vez (salvo que la detuviera el usuario).
     if (!r.ok && !r.text && !session.alive && !session.stopped) r = await runCold(model, [fullPreamble, message].filter(Boolean).join('\n\n'), { cwd, addDirs, onDelta, onTool, chatId });
     else r.warm = true;

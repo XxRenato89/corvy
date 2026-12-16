@@ -5,6 +5,8 @@
 const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const pcDaemon = require('./pc-daemon');
+const pcCache = require('./pc-cache');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const CLIPBOARD_HISTORY_PATH = path.join(DATA_DIR, 'clipboard-history.json');
@@ -29,21 +31,8 @@ function runPsEncoded(script, timeout = 12000) {
  * Lista las ventanas abiertas visibles de aplicaciones de usuario.
  */
 async function listWindows() {
-  const script = `
-Get-Process | Where-Object { $_.MainWindowTitle -ne '' -and $_.ProcessName -notmatch '^(explorer|shellexperiencehost|searchhost|lockapp|dwm)$' } |
-  Select-Object Id, ProcessName, MainWindowTitle |
-  ConvertTo-Json -Compress
-`;
   try {
-    const out = await runPsEncoded(script);
-    if (!out) return [];
-    let parsed = JSON.parse(out);
-    if (!Array.isArray(parsed)) parsed = [parsed];
-    return parsed.map((p) => ({
-      pid: p.Id,
-      process: p.ProcessName,
-      title: p.MainWindowTitle
-    }));
+    return await pcCache.getWindows({ maxAgeMs: 1200 });
   } catch {
     return [];
   }
@@ -57,27 +46,10 @@ async function focusWindow(pid) {
   if (!Number.isInteger(targetPid) || targetPid <= 0) {
     return { ok: false, error: 'PID inválido' };
   }
-  const script = `
-$sig = @'
-[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
-[DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo);
-'@
-$type = Add-Type -MemberDefinition $sig -Name "Win32Focus_${targetPid}_$([DateTime]::Now.Ticks)" -Namespace Win32Util -PassThru
-$p = Get-Process -Id ${targetPid} -ErrorAction SilentlyContinue
-if ($p -and $p.MainWindowHandle -ne 0) {
-  # Windows solo deja traer ventanas al frente tras una tecla: un ALT suelto lo habilita desde un proceso en segundo plano.
-  $type::keybd_event(0x12, 0, 0, 0); $type::keybd_event(0x12, 0, 2, 0)
-  [void]$type::ShowWindowAsync($p.MainWindowHandle, 9)
-  $res = $type::SetForegroundWindow($p.MainWindowHandle)
-  Write-Output "OK"
-} else {
-  Write-Output "NOT_FOUND"
-}
-`;
   try {
-    const out = await runPsEncoded(script, 8000);
-    return { ok: out.includes('OK'), notFound: out.includes('NOT_FOUND') };
+    const r = await pcDaemon.focus({ pid: targetPid });
+    pcCache.invalidateWindows();
+    return r;
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -86,23 +58,15 @@ if ($p -and $p.MainWindowHandle -ne 0) {
 /**
  * Cierra limpiamente una ventana por PID.
  */
-async function closeWindow(pid) {
+async function closeWindow(pid, { force = false } = {}) {
   const targetPid = Number(pid);
   if (!Number.isInteger(targetPid) || targetPid <= 0) {
     return { ok: false, error: 'PID inválido' };
   }
-  const script = `
-$p = Get-Process -Id ${targetPid} -ErrorAction SilentlyContinue
-if ($p -and $p.MainWindowHandle -ne 0) {
-  [void]$p.CloseMainWindow()
-  Write-Output "CLOSED"
-} else {
-  Write-Output "NOT_FOUND"
-}
-`;
   try {
-    const out = await runPsEncoded(script, 8000);
-    return { ok: out.includes('CLOSED') };
+    const r = await pcDaemon.close({ pid: targetPid, force });
+    pcCache.invalidateWindows();
+    return r;
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -111,60 +75,32 @@ if ($p -and $p.MainWindowHandle -ne 0) {
 /** PID de la ventana por PID (`id`) o por parte del título o del proceso (`title`). */
 async function findWindowPid({ id, title } = {}) {
   if (Number(id) > 0) return Number(id);
-  const q = String(title || '').toLowerCase().trim();
+  const q = String(title || '').trim();
   if (!q) return null;
-  const hit = (await listWindows()).find((w) => `${w.title} ${w.process}`.toLowerCase().includes(q));
+  const hit = await pcCache.findWindow(q);
   return hit ? hit.pid : null;
 }
 
 /**
- * Mueve una ventana a un monitor (1 = principal, luego de izquierda a derecha), manteniendo su tamaño
- * y volviendo a maximizarla si lo estaba.
+ * Mueve una ventana a un monitor (1 = principal, luego de izquierda a derecha) o modo.
  */
 async function moveWindow(pid, monitor) {
   const targetPid = Number(pid);
-  const n = Number(monitor);
+  const mode = typeof monitor === 'number' || /^\d+$/.test(String(monitor))
+    ? `monitor${Number(monitor)}`
+    : String(monitor || 'monitor1');
   if (!Number.isInteger(targetPid) || targetPid <= 0) return { ok: false, error: 'PID inválido' };
-  if (!Number.isInteger(n) || n < 1) return { ok: false, error: 'Monitor inválido (1, 2…)' };
-  const script = `
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type @'
-using System;
-using System.Runtime.InteropServices;
-public static class CorvyMover {
-  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
-  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool repaint);
-}
-'@
-$p = Get-Process -Id ${targetPid} -ErrorAction SilentlyContinue
-if (-not $p -or $p.MainWindowHandle -eq 0) { Write-Output "NOT_FOUND"; exit }
-$screens = @([System.Windows.Forms.Screen]::AllScreens | Sort-Object @{e={ -not $_.Primary }}, @{e={ $_.Bounds.X }})
-if (${n} -gt $screens.Count) { Write-Output "NO_MONITOR $($screens.Count)"; exit }
-$a = $screens[${n} - 1].WorkingArea
-$h = $p.MainWindowHandle
-$max = [CorvyMover]::IsZoomed($h)
-[void][CorvyMover]::ShowWindow($h, 9)
-$r = New-Object CorvyMover+RECT
-[void][CorvyMover]::GetWindowRect($h, [ref]$r)
-$w = [Math]::Min($r.Right - $r.Left, $a.Width); $hh = [Math]::Min($r.Bottom - $r.Top, $a.Height)
-[void][CorvyMover]::MoveWindow($h, $a.X + [int](($a.Width - $w) / 2), $a.Y + [int](($a.Height - $hh) / 2), $w, $hh, $true)
-if ($max) { [void][CorvyMover]::ShowWindow($h, 3) }
-Write-Output "OK"
-`;
   try {
-    const out = await runPsEncoded(script, 10000);
-    if (out.startsWith('NO_MONITOR')) return { ok: false, error: `Solo hay ${out.split(' ')[1]} monitor(es).` };
-    return { ok: out.includes('OK'), notFound: out.includes('NOT_FOUND') };
+    const r = await pcDaemon.move({ pid: targetPid, mode });
+    pcCache.invalidateWindows();
+    return r;
   } catch (e) {
     return { ok: false, error: e.message };
   }
 }
 
 /**
- * Control multimedia de Windows (Play/Pause, Next, Prev, Stop, Mute).
+ * Control multimedia de Windows (Play/Pause, Next, Prev, Stop, Vol, Mute).
  */
 const MEDIA_VK = {
   play_pause: 0xB3,
@@ -172,23 +108,17 @@ const MEDIA_VK = {
   prev: 0xB1,
   stop: 0xB2,
   vol_up: 0xAF,
+  volume_up: 0xAF,
   vol_down: 0xAE,
-  mute: 0xAD
+  volume_down: 0xAE,
+  mute: 0xAD,
+  volume_mute: 0xAD
 };
 
-async function sendMediaKey(action) {
-  const vk = MEDIA_VK[action];
-  if (!vk) return { ok: false, error: `Acción multimedia no reconocida: ${action}` };
-  const script = `
-$sig = '[DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo);'
-$type = Add-Type -MemberDefinition $sig -Name "Win32Media_$([DateTime]::Now.Ticks)" -Namespace Win32Util -PassThru
-$type::keybd_event(${vk}, 0, 0, 0)
-$type::keybd_event(${vk}, 0, 2, 0)
-Write-Output "OK"
-`;
+async function sendMediaKey(action, steps = 1) {
+  if (!MEDIA_VK[action]) return { ok: false, error: `Acción multimedia no reconocida: ${action}` };
   try {
-    const out = await runPsEncoded(script, 6000);
-    return { ok: out.includes('OK'), action };
+    return await pcDaemon.media(action, steps);
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -224,8 +154,7 @@ function recordClipboard(text, source = 'pc') {
 
 async function getClipboard() {
   try {
-    const out = await runPsEncoded('Get-Clipboard', 6000);
-    return { ok: true, text: out };
+    return await pcDaemon.clipboardGet();
   } catch (e) {
     return { ok: false, error: e.message, text: '' };
   }
@@ -233,11 +162,10 @@ async function getClipboard() {
 
 async function setClipboard(text, source = 'pc') {
   const clean = String(text || '');
-  const escaped = clean.replace(/'/g, "''");
   try {
-    await runPsEncoded(`Set-Clipboard -Value '${escaped}'`, 6000);
-    recordClipboard(clean, source);
-    return { ok: true, text: clean };
+    const r = await pcDaemon.clipboardSet(clean);
+    if (r.ok) recordClipboard(clean, source);
+    return r;
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -269,15 +197,8 @@ async function mouseMove(x, y) {
   if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
     return { ok: false, error: 'Coordenadas x, y inválidas' };
   }
-  const script = `
-$sig = '[DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);'
-$type = Add-Type -MemberDefinition $sig -Name "Win32MouseMove_$([DateTime]::Now.Ticks)" -Namespace Win32Util -PassThru
-[void]$type::SetCursorPos(${nx}, ${ny})
-Write-Output "OK"
-`;
   try {
-    const out = await runPsEncoded(script, 6000);
-    return { ok: out.includes('OK'), x: nx, y: ny };
+    return await pcDaemon.mouseMove(nx, ny);
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -285,32 +206,13 @@ Write-Output "OK"
 
 async function mouseClick(x, y, button = 'left', doubleClick = false) {
   const hasCoords = x !== undefined && x !== null && y !== undefined && y !== null;
-  const nx = hasCoords ? Math.round(Number(x)) : null;
-  const ny = hasCoords ? Math.round(Number(y)) : null;
+  const nx = hasCoords ? Math.round(Number(x)) : 0;
+  const ny = hasCoords ? Math.round(Number(y)) : 0;
   if (hasCoords && (!Number.isFinite(nx) || !Number.isFinite(ny))) {
     return { ok: false, error: 'Coordenadas x, y inválidas' };
   }
-  const btn = String(button || 'left').toLowerCase();
-  const flags = btn === 'right' ? [0x08, 0x10] : btn === 'middle' ? [0x20, 0x40] : [0x02, 0x04];
-  const clicks = doubleClick ? 2 : 1;
-  const moveLine = hasCoords ? `[void]$type::SetCursorPos(${nx}, ${ny})\nStart-Sleep -Milliseconds 30` : '';
-  const script = `
-$sig = @'
-[DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-[DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, int dwExtraInfo);
-'@
-$type = Add-Type -MemberDefinition $sig -Name "Win32MouseClick_$([DateTime]::Now.Ticks)" -Namespace Win32Util -PassThru
-${moveLine}
-for ($i = 0; $i -lt ${clicks}; $i++) {
-  $type::mouse_event(${flags[0]}, 0, 0, 0, 0)
-  $type::mouse_event(${flags[1]}, 0, 0, 0, 0)
-  if (${clicks} -gt 1 -and $i -eq 0) { Start-Sleep -Milliseconds 60 }
-}
-Write-Output "OK"
-`;
   try {
-    const out = await runPsEncoded(script, 6000);
-    return { ok: out.includes('OK'), button: btn, double: !!doubleClick, ...(hasCoords ? { x: nx, y: ny } : {}) };
+    return await pcDaemon.mouseClick(nx, ny, String(button || 'left').toLowerCase(), !!doubleClick);
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -321,16 +223,8 @@ async function mouseScroll(delta = -3) {
   if (!Number.isFinite(steps) || steps === 0) {
     return { ok: false, error: 'Delta de scroll inválido' };
   }
-  const wheelData = Math.round(steps * 120);
-  const script = `
-$sig = '[DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, int dwExtraInfo);'
-$type = Add-Type -MemberDefinition $sig -Name "Win32MouseScroll_$([DateTime]::Now.Ticks)" -Namespace Win32Util -PassThru
-$type::mouse_event(0x0800, 0, 0, ${wheelData}, 0)
-Write-Output "OK"
-`;
   try {
-    const out = await runPsEncoded(script, 6000);
-    return { ok: out.includes('OK'), delta: steps };
+    return await pcDaemon.mouseScroll(steps);
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -339,16 +233,8 @@ Write-Output "OK"
 async function keyType(text, raw = false) {
   const str = String(text ?? '');
   if (!str) return { ok: false, error: 'Falta el texto a escribir' };
-  const payload = raw ? str : str.replace(/([+^%~(){}[\]])/g, '{$1}');
-  const escaped = payload.replace(/'/g, "''");
-  const script = `
-Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.SendKeys]::SendWait('${escaped}')
-Write-Output "OK"
-`;
   try {
-    const out = await runPsEncoded(script, 8000);
-    return { ok: out.includes('OK'), length: str.length };
+    return await pcDaemon.keyType(str, { raw: !!raw });
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -361,19 +247,9 @@ async function keyPress(keys) {
   if (vks.some((v) => v === null)) {
     return { ok: false, error: `Tecla no reconocida en "${keys}"` };
   }
-  const downs = vks.map((v) => `$type::keybd_event(${v}, 0, 0, 0)`).join('\n');
-  const ups = [...vks].reverse().map((v) => `$type::keybd_event(${v}, 0, 2, 0)`).join('\n');
-  const script = `
-$sig = '[DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo);'
-$type = Add-Type -MemberDefinition $sig -Name "Win32KeyPress_$([DateTime]::Now.Ticks)" -Namespace Win32Util -PassThru
-${downs}
-Start-Sleep -Milliseconds 30
-${ups}
-Write-Output "OK"
-`;
   try {
-    const out = await runPsEncoded(script, 6000);
-    return { ok: out.includes('OK'), keys: parts.join('+') };
+    const r = await pcDaemon.hotkey(vks);
+    return { ...r, keys: parts.join('+') };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -385,25 +261,41 @@ async function screenshot(outPath) {
   if (!fs.existsSync(capturesDir)) fs.mkdirSync(capturesDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const target = outPath ? String(outPath) : path.join(capturesDir, `pc-${stamp}.png`);
-  const escaped = target.replace(/'/g, "''");
-  const script = `
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-$bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
-$bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-$bmp.Save('${escaped}', [System.Drawing.Imaging.ImageFormat]::Png)
-$g.Dispose()
-$bmp.Dispose()
-Write-Output "OK"
-`;
   try {
-    const out = await runPsEncoded(script, 10000);
-    return { ok: out.includes('OK') && fs.existsSync(target), path: target };
+    return await pcDaemon.screenshot({ path: target });
   } catch (e) {
     return { ok: false, error: e.message };
   }
+}
+
+async function launchApp(query) {
+  const q = String(query || '').trim();
+  if (!q) return { ok: false, error: 'Falta el nombre de la aplicación' };
+  const hit = await pcCache.findApp(q);
+  if (!hit) return { ok: false, notFound: true, error: `No encontré "${q}" instalada.` };
+  const r = await pcDaemon.launch(hit.target);
+  pcCache.invalidateWindows();
+  return { ...r, name: hit.name, target: hit.target, kind: hit.kind };
+}
+
+async function ocrScreen(args = {}) {
+  return pcDaemon.ocrScreen(args);
+}
+
+async function ocrClick(args = {}) {
+  return pcDaemon.ocrClick(args);
+}
+
+async function overlayPulse(x, y, w = 48, h = 48, durationMs = 280) {
+  return pcDaemon.overlayPulse(x, y, w, h, durationMs);
+}
+
+async function overlayStatus(text, visible = true, ttlMs = 6000) {
+  return pcDaemon.overlayStatus(text, visible, ttlMs);
+}
+
+async function composite(steps, stopOnError = true) {
+  return pcDaemon.composite(steps, stopOnError);
 }
 
 module.exports = {
@@ -422,6 +314,12 @@ module.exports = {
   keyType,
   keyPress,
   screenshot,
+  launchApp,
+  ocrScreen,
+  ocrClick,
+  overlayPulse,
+  overlayStatus,
+  composite,
   MEDIA_VK
 };
 
@@ -440,8 +338,11 @@ if (require.main === module) {
     listWindows().then((windows) => {
       assert.ok(Array.isArray(windows));
       console.log(`OK gui.js (detectó ${windows.length} ventanas visibles)`);
+      pcDaemon.shutdown();
+      process.exit(0);
     }).catch((e) => {
       console.error(e);
+      pcDaemon.shutdown();
       process.exit(1);
     });
   } else {

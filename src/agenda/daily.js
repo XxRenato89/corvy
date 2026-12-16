@@ -128,9 +128,15 @@ if (require.main === module) {
   assert.ok(txt.includes('lleva paraguas') && txt.includes('2 sin leer') && txt.includes('25 GB') && txt.includes('equipo'));
   assert.strictEqual(buildMorning({}), '');
   const tmpWav = path.join(os.tmpdir(), `corvy-daily-${Date.now()}.wav`);
+  // Sin clave de verdad: si no, encuentra la de opencode/config y llama a Gemini TTS por la red.
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.GOOGLE_API_KEY;
+  const missing = path.join(os.tmpdir(), 'corvy-no-existe.json');
   buildMorningAudio({ wx: { now: 18, sky: 'despejado', min: 10, max: 24, rain: 10 } }, {
     outPath: tmpWav,
     apiKey: '',
+    configPath: missing,
+    opencodeAuthPath: missing,
     ttsFallbackRunner: async (_t, out) => fs.writeFileSync(out, 'RIFFdaily'),
   }).then((res) => {
     assert.ok(res.text.includes('18°'));

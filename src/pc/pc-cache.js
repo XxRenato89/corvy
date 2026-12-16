@@ -1,0 +1,392 @@
+/**
+ * Corvy — Caché vivo de estado del PC (ventanas, procesos, pestañas) e índice de apps instaladas.
+ * Evita escanear disco o abrir PowerShell en cada comando.
+ *
+ * Autotest: node src/pc/pc-cache.js test
+ */
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { execFile } = require('child_process');
+const pcDaemon = require('./pc-daemon');
+
+const ROOT = path.join(__dirname, '..', '..');
+const APPS_CACHE_PATH = path.join(ROOT, 'data', 'pc-apps-cache.json');
+const APPS_TTL_MS = 30 * 60 * 1000;
+
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+
+const APP_ALIASES = {
+  dc: ['discord'],
+  discord: ['discord'],
+  vscode: ['visual studio code', 'code'],
+  'vs code': ['visual studio code', 'code'],
+  'visual studio code': ['visual studio code', 'code'],
+  code: ['visual studio code', 'code'],
+  chrome: ['google chrome', 'chrome'],
+  'google chrome': ['google chrome', 'chrome'],
+  brave: ['brave', 'brave browser'],
+  edge: ['microsoft edge', 'msedge'],
+  spoti: ['spotify'],
+  spotify: ['spotify'],
+  steam: ['steam'],
+  obs: ['obs studio', 'obs64', 'obs'],
+  notion: ['notion'],
+  slack: ['slack'],
+  telegram: ['telegram', 'telegram desktop'],
+  whatsapp: ['whatsapp'],
+  wt: ['windows terminal', 'terminal', 'wt'],
+  terminal: ['windows terminal', 'terminal', 'wt'],
+  powershell: ['powershell', 'windows powershell', 'pwsh'],
+  cmd: ['command prompt', 'simbolo del sistema', 'cmd'],
+  consola: ['windows terminal', 'cmd'],
+  explorador: ['file explorer', 'explorador de archivos', 'explorer'],
+  archivos: ['file explorer', 'explorador de archivos', 'explorer'],
+  explorer: ['file explorer', 'explorador de archivos', 'explorer'],
+  calculadora: ['calculator', 'calculadora', 'calc'],
+  calc: ['calculator', 'calculadora', 'calc'],
+  'bloc de notas': ['notepad', 'bloc de notas'],
+  notepad: ['notepad', 'bloc de notas'],
+  configuracion: ['settings', 'configuracion', 'ms-settings:'],
+  ajustes: ['settings', 'configuracion', 'ms-settings:'],
+  settings: ['settings', 'configuracion', 'ms-settings:'],
+  'administrador de tareas': ['task manager', 'administrador de tareas', 'taskmgr'],
+  'task manager': ['task manager', 'administrador de tareas', 'taskmgr'],
+  vlc: ['vlc', 'vlc media player'],
+  figma: ['figma'],
+  postman: ['postman'],
+  word: ['word', 'winword'],
+  excel: ['excel'],
+  powerpoint: ['powerpoint', 'powerpnt'],
+  ppt: ['powerpoint', 'powerpnt']
+};
+
+const BUILTIN_APPS = [
+  { name: 'Calculadora', target: 'calc.exe', kind: 'builtin', aliases: ['calc', 'calculator', 'calculadora'] },
+  { name: 'Bloc de notas', target: 'notepad.exe', kind: 'builtin', aliases: ['notepad', 'bloc de notas'] },
+  { name: 'Explorador de archivos', target: 'explorer.exe', kind: 'builtin', aliases: ['explorer', 'explorador', 'archivos'] },
+  { name: 'Símbolo del sistema', target: 'cmd.exe', kind: 'builtin', aliases: ['cmd', 'command prompt'] },
+  { name: 'Windows Terminal', target: 'wt.exe', kind: 'builtin', aliases: ['wt', 'terminal', 'consola'] },
+  { name: 'Configuración', target: 'ms-settings:', kind: 'builtin', aliases: ['settings', 'configuracion', 'ajustes'] },
+  { name: 'Administrador de tareas', target: 'taskmgr.exe', kind: 'builtin', aliases: ['taskmgr', 'task manager', 'administrador de tareas'] }
+];
+
+const state = {
+  windows: [],
+  windowsAt: 0,
+  processes: [],
+  processesAt: 0,
+  apps: [],
+  appsAt: 0,
+  browserTabsProvider: null,
+  pollTimer: null,
+  indexingPromise: null
+};
+
+function expandQueryTerms(query) {
+  const q = norm(query);
+  if (!q) return [];
+  const terms = new Set([q]);
+  if (APP_ALIASES[q]) {
+    for (const a of APP_ALIASES[q]) terms.add(norm(a));
+  }
+  return [...terms];
+}
+
+function setBrowserTabsProvider(fn) {
+  state.browserTabsProvider = typeof fn === 'function' ? fn : null;
+}
+
+async function getBrowserTabs() {
+  if (!state.browserTabsProvider) return [];
+  try {
+    const tabs = await state.browserTabsProvider();
+    return Array.isArray(tabs) ? tabs : [];
+  } catch {
+    return [];
+  }
+}
+
+async function refreshWindows() {
+  const wins = await pcDaemon.windows();
+  state.windows = wins;
+  state.windowsAt = Date.now();
+  return wins;
+}
+
+async function getWindows({ maxAgeMs = 1500, force = false } = {}) {
+  if (!force && state.windows.length && Date.now() - state.windowsAt < maxAgeMs) {
+    return state.windows;
+  }
+  return refreshWindows();
+}
+
+async function refreshProcesses() {
+  const procs = await pcDaemon.processes();
+  state.processes = procs;
+  state.processesAt = Date.now();
+  return procs;
+}
+
+async function getProcesses({ maxAgeMs = 3000, force = false } = {}) {
+  if (!force && state.processes.length && Date.now() - state.processesAt < maxAgeMs) {
+    return state.processes;
+  }
+  return refreshProcesses();
+}
+
+function invalidateWindows() {
+  state.windowsAt = 0;
+}
+
+function startLivePolling({ intervalMs = 1500 } = {}) {
+  if (state.pollTimer) return;
+  refreshWindows().catch(() => {});
+  state.pollTimer = setInterval(() => {
+    refreshWindows().catch(() => {});
+  }, intervalMs);
+  if (state.pollTimer.unref) state.pollTimer.unref();
+}
+
+function stopLivePolling() {
+  if (state.pollTimer) {
+    clearInterval(state.pollTimer);
+    state.pollTimer = null;
+  }
+}
+
+async function findWindow(query, { refresh = true } = {}) {
+  const q = String(query || '').trim();
+  if (!q) return null;
+  if (/^\d+$/.test(q)) {
+    const n = Number(q);
+    const wins = await getWindows({ maxAgeMs: refresh ? 1200 : 10000 });
+    return wins.find((w) => w.pid === n || w.hwnd === n) || null;
+  }
+  const terms = expandQueryTerms(q);
+  const wins = await getWindows({ maxAgeMs: refresh ? 1200 : 10000 });
+
+  for (const term of terms) {
+    const exactProc = wins.find((w) => norm(w.process) === term);
+    if (exactProc) return exactProc;
+  }
+  for (const term of terms) {
+    const startsProc = wins.find((w) => norm(w.process).startsWith(term));
+    if (startsProc) return startsProc;
+  }
+  for (const term of terms) {
+    const inclProc = wins.find((w) => norm(w.process).includes(term));
+    if (inclProc) return inclProc;
+  }
+  for (const term of terms) {
+    const inclTitle = wins.find((w) => norm(w.title).includes(term));
+    if (inclTitle) return inclTitle;
+  }
+  return null;
+}
+
+const SKIP_SHORTCUT_RE = /(uninstall|desinstalar|readme|leeme|help|ayuda|manual|license|update|updater|repair)/i;
+
+function walkShortcuts(dir, depth, out) {
+  if (depth < 0 || !dir || !fs.existsSync(dir)) return;
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      walkShortcuts(full, depth - 1, out);
+    } else if (/\.(lnk|url|exe)$/i.test(e.name)) {
+      if (SKIP_SHORTCUT_RE.test(e.name)) continue;
+      const base = e.name.replace(/\.(lnk|url|exe)$/i, '').trim();
+      if (!base) continue;
+      out.push({
+        name: base,
+        target: full,
+        kind: e.name.toLowerCase().endsWith('.lnk') ? 'shortcut' : e.name.toLowerCase().endsWith('.url') ? 'url' : 'exe'
+      });
+    }
+  }
+}
+
+function scanStartAppsFolder() {
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json -Compress'],
+      { windowsHide: true, timeout: 10000, maxBuffer: 4 * 1024 * 1024 },
+      (err, stdout) => {
+        if (err || !stdout) return resolve([]);
+        try {
+          const parsed = JSON.parse(stdout.trim());
+          const rows = Array.isArray(parsed) ? parsed : [parsed];
+          resolve(rows
+            .filter((r) => r && r.Name && r.AppID && !SKIP_SHORTCUT_RE.test(r.Name))
+            .map((r) => ({
+              name: String(r.Name).trim(),
+              target: `shell:AppsFolder\\${String(r.AppID).trim()}`,
+              kind: 'uwp'
+            })));
+        } catch {
+          resolve([]);
+        }
+      }
+    );
+  });
+}
+
+function loadAppsFromDisk() {
+  try {
+    if (!fs.existsSync(APPS_CACHE_PATH)) return null;
+    const data = JSON.parse(fs.readFileSync(APPS_CACHE_PATH, 'utf8'));
+    if (Array.isArray(data.apps) && data.apps.length) {
+      state.apps = data.apps;
+      state.appsAt = Number(data.updatedAt || 0);
+      return data;
+    }
+  } catch {}
+  return null;
+}
+
+async function indexApps({ force = false, includeStartApps = true } = {}) {
+  if (!force && state.apps.length && Date.now() - state.appsAt < APPS_TTL_MS) {
+    return state.apps;
+  }
+  if (!force && !state.apps.length) {
+    const disk = loadAppsFromDisk();
+    if (disk && Date.now() - state.appsAt < APPS_TTL_MS) {
+      return state.apps;
+    }
+  }
+  if (state.indexingPromise) return state.indexingPromise;
+
+  state.indexingPromise = (async () => {
+    const collected = [...BUILTIN_APPS];
+    const startDirs = [
+      path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+      path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+      path.join(os.homedir(), 'Desktop'),
+      path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop')
+    ];
+    for (const d of startDirs) walkShortcuts(d, 3, collected);
+
+    const localPrograms = path.join(os.homedir(), 'AppData', 'Local', 'Programs');
+    walkShortcuts(localPrograms, 2, collected);
+
+    if (includeStartApps) {
+      const uwp = await scanStartAppsFolder();
+      collected.push(...uwp);
+    }
+
+    // Deduplicar por nombre normalizado + tipo (priorizando shortcut > exe > uwp > builtin)
+    const prio = { builtin: 4, shortcut: 3, exe: 2, uwp: 1, url: 1 };
+    const byKey = new Map();
+    for (const app of collected) {
+      const key = norm(app.name);
+      if (!key) continue;
+      const prev = byKey.get(key);
+      if (!prev || (prio[app.kind] || 0) > (prio[prev.kind] || 0)) {
+        byKey.set(key, app);
+      }
+    }
+
+    const apps = [...byKey.values()];
+    state.apps = apps;
+    state.appsAt = Date.now();
+    try {
+      fs.mkdirSync(path.dirname(APPS_CACHE_PATH), { recursive: true });
+      fs.writeFileSync(APPS_CACHE_PATH, JSON.stringify({ updatedAt: state.appsAt, apps }, null, 2), 'utf8');
+    } catch {}
+    return apps;
+  })().finally(() => {
+    state.indexingPromise = null;
+  });
+
+  return state.indexingPromise;
+}
+
+async function findApp(query) {
+  const q = norm(query);
+  if (!q) return null;
+  const apps = await indexApps();
+  const terms = expandQueryTerms(q);
+
+  let best = null;
+  let bestScore = 0;
+
+  for (const app of apps) {
+    const nameN = norm(app.name);
+    const aliases = Array.isArray(app.aliases) ? app.aliases.map(norm) : [];
+    const targetN = norm(path.basename(app.target || '').replace(/\.[^.]+$/, ''));
+
+    let score = 0;
+    for (const term of terms) {
+      if (nameN === term || aliases.includes(term) || targetN === term) score = Math.max(score, 100);
+      else if (nameN.startsWith(term) || targetN.startsWith(term)) score = Math.max(score, 80);
+      else if (new RegExp(`(^|\\s)${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`).test(nameN)) score = Math.max(score, 70);
+      else if (nameN.includes(term) || targetN.includes(term)) score = Math.max(score, 50);
+    }
+    if (score > 0) {
+      if (app.kind === 'shortcut') score += 5;
+      else if (app.kind === 'builtin') score += 4;
+      else if (app.kind === 'exe') score += 3;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { ...app, score };
+      }
+    }
+  }
+
+  return best;
+}
+
+function getSnapshot() {
+  return {
+    windowsCount: state.windows.length,
+    windowsAt: state.windowsAt,
+    processesCount: state.processes.length,
+    appsCount: state.apps.length,
+    appsAt: state.appsAt
+  };
+}
+
+module.exports = {
+  APP_ALIASES,
+  expandQueryTerms,
+  setBrowserTabsProvider,
+  getBrowserTabs,
+  refreshWindows,
+  getWindows,
+  refreshProcesses,
+  getProcesses,
+  invalidateWindows,
+  startLivePolling,
+  stopLivePolling,
+  findWindow,
+  indexApps,
+  findApp,
+  getSnapshot
+};
+
+if (require.main === module) {
+  const arg = process.argv[2] || 'test';
+  if (arg === 'test') {
+    (async () => {
+      const assert = require('assert');
+      const t0 = Date.now();
+      const apps = await indexApps();
+      const t1 = Date.now();
+      assert.ok(apps.length >= BUILTIN_APPS.length);
+      const calc = await findApp('calculadora');
+      assert.ok(calc && calc.target === 'calc.exe');
+      const wins = await getWindows({ force: true });
+      assert.ok(Array.isArray(wins));
+      console.log(`OK pc-cache.js (apps=${apps.length} en ${t1 - t0}ms, windows=${wins.length})`);
+      pcDaemon.shutdown();
+      process.exit(0);
+    })().catch((e) => {
+      console.error(e);
+      pcDaemon.shutdown();
+      process.exit(1);
+    });
+  }
+}

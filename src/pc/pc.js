@@ -6,8 +6,8 @@
  */
 const os = require('os');
 const fs = require('fs');
-const { execFile } = require('child_process');
 const gpu = require('./gpu');
+const pcDaemon = require('./pc-daemon');
 
 function cpuPct(ms = 300) {
   const snap = () => os.cpus().reduce((a, c) => { for (const k in c.times) a.t += c.times[k]; a.i += c.times.idle; return a; }, { i: 0, t: 0 });
@@ -23,12 +23,14 @@ async function sys() {
   return `CPU ${await cpuPct()}% (${os.cpus()[0]?.model.trim()}) · RAM ${(used / 1024 ** 3).toFixed(1)}/${(total / 1024 ** 3).toFixed(1)} GB${disk} · encendido ${(os.uptime() / 3600).toFixed(1)} h`;
 }
 
-function top() {
-  return new Promise((resolve) => {
-    execFile('powershell.exe', ['-NoProfile', '-Command',
-      "Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 8 | ForEach-Object { '{0} (pid {1}) {2} MB' -f $_.ProcessName, $_.Id, [math]::Round($_.WorkingSet64/1MB) }"],
-    { windowsHide: true, timeout: 15000 }, (err, out) => resolve(`Procesos con más RAM: ${String(out || '').trim().split(/\r?\n/).join(' · ')}`));
-  });
+async function top() {
+  try {
+    const procs = await pcDaemon.topProcesses(8);
+    if (!procs.length) return 'Procesos con más RAM: (sin datos)';
+    return `Procesos con más RAM: ${procs.map((p) => `${p.process} (pid ${p.pid}) ${p.ramMB} MB`).join(' · ')}`;
+  } catch {
+    return 'Procesos con más RAM: (error consultando daemon)';
+  }
 }
 
 (async () => {
@@ -38,5 +40,6 @@ function top() {
   if (what === 'gpu' || what === 'all') parts.push(`GPU: ${gpu.describe(await gpu.once())}`);
   if (what === 'top' || what === 'all') parts.push(await top());
   console.log(parts.join('\n') || 'Uso: node src/pc.js [sys|gpu|top]');
+  pcDaemon.shutdown();
   process.exit(0);
 })();

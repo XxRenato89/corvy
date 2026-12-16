@@ -199,6 +199,7 @@ const AgendaView = defineAsyncComponent(() => import('@/components/AgendaView.vu
 const ControlView = defineAsyncComponent(() => import('@/components/ControlView.vue'));
 const IaView = defineAsyncComponent(() => import('@/components/IaView.vue'));
 const ConsolaView = defineAsyncComponent(() => import('@/components/ConsolaView.vue'));
+const MiniLiveView = defineAsyncComponent(() => import('@/components/MiniLiveView.vue'));
 const HubView = defineAsyncComponent(() => import('@/components/HubView.vue'));
 const SetupWizard = defineAsyncComponent(() => import('@/components/SetupWizard.vue'));
 const PerfilView = defineAsyncComponent(() => import('@/components/PerfilView.vue'));
@@ -232,6 +233,7 @@ const desktopTabs = [
   { id: 'herramientas', label: 'Herramientas', icon: Wrench },
   { id: 'cuota', label: 'Uso de IA', icon: Activity },
   { id: 'consola', label: 'Consola', icon: Terminal },
+  { id: 'envivo', label: 'En vivo', icon: Activity },
   { id: 'perfil', label: 'Sobre ti', icon: UserRound }
 ];
 
@@ -282,7 +284,7 @@ watch(() => store.tab, loadRecentChats);
 function searchChats() { store.chatDrawer = true; store.tab = 'chat'; }
 
 
-const isMobileTabActive =(id) => store.tab === id || (id === 'hub' && ['hub', 'herramientas', 'cuota', 'consola', 'perfil'].includes(store.tab));
+const isMobileTabActive =(id) => store.tab === id || (id === 'hub' && ['hub', 'herramientas', 'cuota', 'consola', 'envivo', 'perfil'].includes(store.tab));
 
 const VIEW_MAP = {
   inicio: InicioView,
@@ -290,6 +292,7 @@ const VIEW_MAP = {
   control: ControlView,
   cuota: IaView,
   consola: ConsolaView,
+  envivo: MiniLiveView,
   chat: ChatView,
   hub: HubView,
   perfil: PerfilView,
@@ -297,7 +300,7 @@ const VIEW_MAP = {
 };
 const activeView = computed(() => VIEW_MAP[store.tab] || InicioView);
 // Estas vistas hacen scroll por dentro; el marco no debe desplazarse.
-const fillsScreen = computed(() => ['chat', 'consola'].includes(store.tab));
+const fillsScreen = computed(() => ['chat', 'consola', 'envivo'].includes(store.tab));
 
 let statusTimer = null;
 let extensionTimer = null;

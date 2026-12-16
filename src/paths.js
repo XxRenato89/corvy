@@ -28,8 +28,27 @@ const backupDir = () => config().backupDir || firstExisting(['D:\\Respaldos Corv
 const whisperPython = () => config().whisperPython || process.env.CORVY_WHISPER_PY
   || firstExisting([path.join(os.homedir(), '.graphify-venv', 'Scripts', 'python.exe')]) || 'python';
 
+// Ruta absoluta de un .exe en el PATH (media.js y otros revisan fs.existsSync: el nombre suelto "ffmpeg" daba "no instalado").
+const inPath = (exe) => firstExisting(String(process.env.PATH || '').split(path.delimiter).filter(Boolean).map((d) => path.join(d.replace(/"/g, ''), exe)));
+
+// winget (Gyan.FFmpeg) lo deja en %LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg_*\ffmpeg-*\bin. Sirve aunque
+// Corvy se haya abierto antes de instalarlo (su PATH no se actualiza hasta reiniciar).
+function wingetFfmpeg() {
+  const root = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Microsoft', 'WinGet', 'Packages');
+  try {
+    for (const pkg of fs.readdirSync(root).filter((n) => /^Gyan\.FFmpeg/i.test(n))) {
+      for (const build of fs.readdirSync(path.join(root, pkg)).sort().reverse()) {
+        const exe = path.join(root, pkg, build, 'bin', 'ffmpeg.exe');
+        if (fs.existsSync(exe)) return exe;
+      }
+    }
+  } catch {}
+  return null;
+}
+
 const ffmpeg = () => config().ffmpeg || process.env.CORVY_FFMPEG
-  || firstExisting([path.join(process.env.ProgramData || 'C:\\ProgramData', 'chocolatey', 'bin', 'ffmpeg.exe'), path.join(ROOT, 'tools', 'ffmpeg.exe')]) || 'ffmpeg';
+  || firstExisting([path.join(process.env.ProgramData || 'C:\\ProgramData', 'chocolatey', 'bin', 'ffmpeg.exe'), path.join(ROOT, 'tools', 'ffmpeg.exe')])
+  || inPath('ffmpeg.exe') || wingetFfmpeg() || 'ffmpeg';
 
 function libreoffice() {
   const configured = config().libreoffice || process.env.CORVY_LIBREOFFICE;

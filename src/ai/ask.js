@@ -96,8 +96,8 @@ async function viaLadder(task, wanted, prompt, dir, agent) {
   return { ok: false, error: 'Sin cuota en las familias de agy.' };
 }
 
-async function delegate({ target, dir, prompt, noBrowser = false }) {
-  const message = prompt + FORMAT;
+async function delegate({ target, dir, prompt, noBrowser = false, rawPrompt = false }) {
+  const message = rawPrompt ? prompt : (prompt + FORMAT);
   const cwd = dir || path.join(ROOT, 'workspace');
   if (target.startsWith('ollama:')) return runOllama(target.slice(7), message);
   if (oc.isExternalModel(target)) return oc.run(target, message, { cwd });

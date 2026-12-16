@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { FATAL_SPEECH, fixTerms, joinText, mergeResults, punctuate } from './dictation.js';
+import { FATAL_SPEECH, cleanDictation, fixTerms, joinText, mergeResults, needsSmartFormat, punctuate } from './dictation.js';
 
 // Puntuación del dictado del PC: la oración en curso queda abierta hasta una pausa larga o hasta terminar.
 const pcs = [{ text: 'hola corvy', pauseAfter: 400 }, { text: 'mira esto', pauseAfter: 1200 }, { text: 'cómo lo hago', pauseAfter: null }];
@@ -18,4 +18,8 @@ const vocab = [{ term: 'Supabase', oye: ['supa beis'] }, { term: 'Corvy', oye: [
 assert.strictEqual(fixTerms('conecta supabeis y supa beis con corbi', vocab), 'conecta Supabase y Supabase con Corvy', 'acepta la forma pegada o separada');
 assert.strictEqual(fixTerms('la corbina', vocab), 'la corbina', 'solo palabras completas');
 assert.strictEqual(fixTerms('hola', []), 'hola');
+assert.strictEqual(cleanDictation('ehh hola corbi , revisa el el archivo de supa beis', vocab), 'Hola Corvy, revisa el archivo de Supabase');
+assert.strictEqual(cleanDictation('este, abre este archivo', vocab), 'Abre este archivo');
+assert.strictEqual(needsSmartFormat('sube el volumen'), false);
+assert.strictEqual(needsSmartFormat('crea tarea para mañana perdón mejor dicho el viernes'), true);
 console.log('OK dictation.js');

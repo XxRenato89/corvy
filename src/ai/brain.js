@@ -210,31 +210,71 @@ function appendChatTurn(chatId,{ q = '', a = '', attachments = [], engine = '', 
   };
   chat.turns.push(turn);
   if (chat.turns.length > 120) chat.turns = chat.turns.slice(-120);
+  let autoTitle = '';
   if ((chat.title === 'Nuevo chat' || !chat.title) && turn.q) {
-    const base = turn.q.replace(/\s+/g, ' ').trim();
-    chat.title = base.length > 44 ? `${base.slice(0, 44)}…` : base;
+    // Al instante: título limpio sin muletillas; luego la IA lo cambia por uno que resuma la tarea (~2 s, sin bloquear).
+    const planner = require('./planner');
+    autoTitle = planner.titleFromGoal(turn.q, 50);
+    chat.title = autoTitle;
   }
   chat.updatedAt = now;
   saveChat(chat);
+  if (autoTitle && !process.env.CORVY_NO_AUTOTITLE) {
+    require('./planner').generateTitle(`${turn.q}\n\n(Respuesta: ${turn.a.slice(0, 300)})`).then((t) => {
+      const fresh = getChat(chat.id);
+      // Solo si nadie lo renombró entretanto.
+      if (t && fresh && fresh.title === autoTitle && t !== autoTitle) { fresh.title = t.slice(0, 60); saveChat(fresh); }
+    }).catch(() => {});
+  }
   for (const f of mergedFiles) recordRecentFile(f, 'entregado');
   for (const f of turn.attachments) recordRecentFile(f, 'adjunto');
   logTurn(turn.q, turn.a, { task: turn.task, engine: turn.engine });
   return { chat, turn };
 }
 
-function formatTurnsForPrompt(turns) {
-  return turns.map((t) => {
+function compactActionList(actions = []) {
+  return (Array.isArray(actions) ? actions : [])
+    .slice(0, 6)
+    .map((a) => {
+      const s = String(a || '').trim();
+      const idx = s.indexOf(':');
+      return idx > 0 ? s.slice(0, idx).trim() : s.slice(0, 32);
+    })
+    .filter(Boolean);
+}
+
+function summarizeTurnOneLine(t) {
+  const q = scrubPersonal(String(t.q || '').replace(/\s+/g, ' ').trim()).slice(0, 110);
+  const a = scrubPersonal(String(t.a || '').replace(/\s+/g, ' ').trim()).slice(0, 150);
+  const files = t.files?.length ? ` [archivos: ${t.files.slice(0, 3).map((p) => path.basename(p)).join(', ')}]` : '';
+  return `• U: ${q} -> C: ${a}${files}`;
+}
+
+function formatTurnsForPrompt(turns, { keepDetailed = 3 } = {}) {
+  const list = Array.isArray(turns) ? turns : [];
+  if (!list.length) return [];
+  const splitAt = Math.max(0, list.length - keepDetailed);
+  const older = list.slice(0, splitAt);
+  const recent = list.slice(splitAt);
+  const out = [];
+  if (older.length) {
+    out.push('Resumen de turnos previos:');
+    for (const t of older) out.push(summarizeTurnOneLine(t));
+  }
+  for (const t of recent) {
     const parts = [];
     const att = t.attachments?.length ? ` [Adjuntos: ${t.attachments.map((p) => path.basename(p)).join(', ')}]` : '';
-    parts.push(`Usuario: ${scrubPersonal(t.q)}${att}`);
-    if (t.actions?.length || t.files?.length) {
-      const act = t.actions?.length ? `Acciones: ${t.actions.join(' | ')}` : '';
-      const fls = t.files?.length ? `Archivos: ${t.files.join(', ')}` : '';
-      parts.push(`[Contexto de acción: ${[act, fls].filter(Boolean).join(' ; ')}]`);
+    parts.push(`Usuario: ${scrubPersonal(String(t.q || '').slice(0, 1000))}${att}`);
+    const acts = compactActionList(t.actions);
+    if (acts.length || t.files?.length) {
+      const act = acts.length ? `Acciones: ${acts.join(', ')}` : '';
+      const fls = t.files?.length ? `Archivos: ${t.files.slice(0, 5).map((p) => path.basename(p)).join(', ')}` : '';
+      parts.push(`[Contexto: ${[act, fls].filter(Boolean).join(' ; ')}]`);
     }
-    parts.push(`Corvy: ${scrubPersonal(String(t.a || '').slice(0, 1800))}`);
-    return parts.join('\n');
-  });
+    parts.push(`Corvy: ${scrubPersonal(String(t.a || '').slice(0, 950))}`);
+    out.push(parts.join('\n'));
+  }
+  return out;
 }
 
 function readLines(file = HISTORY_PATH) {
@@ -264,7 +304,7 @@ function recentTurns(n = 6) {
 const historyCount = () => readLines().length;
 
 const PROJECT_SEC_RE = /^##\s+(proyecto|trabajo|app|web|cliente|ramo|curso|estudio)/i;
-const COMPACT_MEM_MAX = 6500;
+const COMPACT_MEM_MAX = 3200;
 
 function selectMemory(raw, query = '') {
   const text = String(raw || '').trim();
@@ -300,17 +340,15 @@ function memoryHeader(query = '') {
     if (clean !== stored) fs.writeFileSync(MEMORY_PATH, clean, 'utf8');
     memory = selectMemory(clean, query);
   } catch {}
-  const recents = getRecentFiles(6);
+  const recents = getRecentFiles(4);
   const recentBlock = recents.length
-    ? `Últimos archivos tocados/descargados/convertidos (más reciente primero):\n${recents.map((f, i) => `• [${i + 1}] ${f.name} (${f.action}) -> "${f.path}"`).join('\n')}`
+    ? `Archivos recientes:\n${recents.map((f, i) => `• [${i + 1}] ${f.name} (${f.action}) -> "${f.path}"`).join('\n')}`
     : '';
   return [
-    `Lo que ya sabes del usuario (archivo "${MEMORY_PATH}"):`,
-    memory || '(todavía nada)',
+    `Memoria ("${MEMORY_PATH}"):`,
+    memory || '(vacía)',
     recentBlock,
-    `Si este mensaje revela un dato o preferencia duradera (cómo le gusta que hagas algo, nombres de ramos, personas, rutas, horarios), agrega una línea corta a ese archivo. No guardes cosas de una sola vez, contraseñas, claves ni datos personales (RUT, teléfonos, correos, direcciones, folios o cuentas, tuyos o de otras personas): si una tarea los necesita, léelos de su documento o pídelos.`,
-    `Rutinas programadas: archivo "${ROUTINES_PATH}", una lista JSON de {"time":"HH:MM","days":[1,2,3,4,5],"prompt":"qué hacer"} (days: 0=domingo; null = todos los días). Si pide algo recurrente o acepta una sugerencia de rutina, edita ese archivo y confírmale el horario.`,
-    `Atajos del usuario: "${SHORTCUTS_PATH}" (lista JSON {"trigger","prompt","pinned"}). Si te enseña una forma más rápida de pedir algo, agrégalo ahí.`
+    `Guarda preferencias duraderas en "${MEMORY_PATH}" (sin datos personales). Rutinas: "${ROUTINES_PATH}". Atajos: "${SHORTCUTS_PATH}".`
   ].filter(Boolean);
 }
 
@@ -324,15 +362,66 @@ function context({ query = '' } = {}) {
   ].filter(Boolean).join('\n');
 }
 
-function chatContext(chatId, { limit = 10, query = '' } = {}) {
+function chatContext(chatId, { limit = 8, query = '' } = {}) {
   const chat = getChat(chatId);
   if (!chat) return context({ query });
   const turns = chat.turns.slice(-limit);
   return [
     ...memoryHeader(query),
-    turns.length ? `Conversación actual "${chat.title}" (de más antigua a más nueva):` : '',
-    ...formatTurnsForPrompt(turns)
+    chat.summary ? `Resumen previo del hilo:\n${scrubPersonal(chat.summary)}` : '',
+    turns.length ? `Conversación "${chat.title}" (compactada):` : '',
+    ...formatTurnsForPrompt(turns, { keepDetailed: 3 })
   ].filter(Boolean).join('\n');
+}
+
+// Resumidor en segundo plano (0 cuota principal: usa solo Ollama local o modelo gratis de opencode).
+async function maybeSummarizeChat(chatId, { minTurns = 6 } = {}) {
+  const chat = getChat(chatId);
+  if (!chat || chat.turns.length < minTurns) return null;
+  const lastSeq = chat.turns[chat.turns.length - 1]?.seq || 0;
+  if (chat.summarySeq && lastSeq - chat.summarySeq < 5) return chat.summary || null;
+
+  const older = chat.turns.slice(0, -3).slice(-12);
+  if (!older.length) return null;
+  const rawTranscript = older.map((t) => `U: ${scrubPersonal(String(t.q || '').slice(0, 220))}\nC: ${scrubPersonal(String(t.a || '').slice(0, 260))}`).join('\n');
+  const prompt = `Resume en máximo 4 viñetas cortas (sin introducción) los acuerdos, archivos/rutas y estado actual de esta conversación:\n\n${rawTranscript}`;
+
+  let summary = '';
+  try {
+    const r = await fetch('http://127.0.0.1:11434/api/tags', { signal: AbortSignal.timeout(1000) });
+    if (r.ok) {
+      const models = ((await r.json()).models || []).map((m) => m.name).filter(Boolean);
+      const pick = models[0];
+      if (pick) {
+        const g = await fetch('http://127.0.0.1:11434/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(4500),
+          body: JSON.stringify({ model: pick, prompt, stream: false, think: false, options: { temperature: 0.1, num_predict: 180 } })
+        });
+        if (g.ok) summary = String((await g.json()).response || '').trim();
+      }
+    }
+  } catch {}
+
+  if (!summary) {
+    try {
+      const oc = require('./opencode');
+      const freePick = oc.fallbackModels().find((m) => /:free$|-free$|^groq\//i.test(m));
+      if (freePick) {
+        const res = await oc.run(freePick, prompt, { cwd: DATA_DIR });
+        if (res?.ok && res.text) summary = String(res.text).trim();
+      }
+    } catch {}
+  }
+
+  if (!summary) return null;
+  const fresh = getChat(chatId);
+  if (!fresh) return null;
+  fresh.summary = scrubPersonal(summary).slice(0, 700);
+  fresh.summarySeq = lastSeq;
+  saveChat(fresh);
+  return fresh.summary;
 }
 
 function deltaChatContext(chatId, sinceSeq = 0, limit = 8) {
@@ -389,13 +478,26 @@ function similarRequest(a, b) {
 }
 
 /** Turno de IA del mismo hilo, de los últimos 15 min, con un pedido parecido: la respuesta no le sirvió. */
+// "No lo hiciste", "te equivocaste", "ni siquiera abriste…", "sigue igual": la respuesta anterior falló aunque el
+// pedido nuevo no se parezca al anterior. Sacado de las correcciones reales en los chats.
+const CORRECTION_RE = /^(?:(?:no|pero|oye|y)\s*,?\s+)?(?:no\s+(?:lo\s+)?(?:hiciste|abriste|funciona|sirve|qued[oó]|cambi[oó]|se\s+ve|est[aá]n?|era\s+eso|me\s+(?:mostraste|respondiste))|te\s+equivocaste|ni\s+siquiera|sigue\s+(?:igual|sin|mal|fallando)|otra\s+vez\s+(?:mal|lo\s+mismo)|eso\s+no\s+(?:es|era|funciona|sirve)|est[aá]\s+(?:todo\s+)?(?:mal|descuadrado|roto)|no\s+verificaste|inventaste|revisa\s+bien)\b/i;
+const isCorrection = (text) => {
+  const n = normReq(text);
+  return CORRECTION_RE.test(n)
+    || /\b(no\s+(lo\s+)?hiciste|te\s+equivocaste|ni\s+siquiera\s+abriste)\b/.test(n)
+    || (n.length < 60 && !/\b(mi|el|la)\s+(wifi|internet|pc|mouse|teclado|audio|microfono)\b/.test(n) && /\bno\s+(funciona|sirve|anda)\b/.test(n));
+};
+
 function findRetry(chatId, text, isAiEngine, now = Date.now()) {
   const chat = getChat(chatId);
   if (!chat) return null;
+  const correction = isCorrection(text);
   for (let i = chat.turns.length - 1; i >= 0; i--) {
     const t = chat.turns[i];
-    if (now - Date.parse(t.t) > 15 * 60000) break;
-    if (isAiEngine(t.engine) && similarRequest(t.q, text)) return t;
+    if (now - Date.parse(t.t) > (correction ? 30 : 15) * 60000) break;
+    if (!isAiEngine(t.engine)) continue;
+    if (correction) return { ...t, correction: true };
+    if (similarRequest(t.q, text)) return t;
   }
   return null;
 }
@@ -614,8 +716,8 @@ function forNow(now = new Date(), { history = null, events = null } = {}) {
 
 module.exports = {
   MEMORY_PATH, HISTORY_PATH, ROUTINES_PATH, CHATS_DIR, RECENT_FILES_PATH, SHORTCUTS_PATH,
-  init, scrubPersonal, backupMemory, logTurn, logEvent, recentTurns, historyCount, context, chatContext, deltaChatContext,
-  similarRequest, findRetry, matchTeach, applyTeach, expandShortcut, findShortcut, sameIntent, loadShortcuts, addShortcut, deleteShortcut, ideas, acceptIdea, dismissIdea, forNow,
+  init, scrubPersonal, backupMemory, logTurn, logEvent, recentTurns, historyCount, context, chatContext, deltaChatContext, maybeSummarizeChat, summarizeTurnOneLine,
+  similarRequest, findRetry, isCorrection, matchTeach, applyTeach, expandShortcut, findShortcut, sameIntent, loadShortcuts, addShortcut, deleteShortcut, ideas, acceptIdea, dismissIdea, forNow,
   getRecentFiles, recordRecentFile,
   listChats, getChat, createChat, ensureChat, namedChat, renameChat, deleteChat, clearChat, appendChatTurn, rateTurn,
   dueRoutines, routineKey, loadRoutines, loadState, setState, markDone, dayKey
@@ -646,10 +748,16 @@ if (require.main === module) {
     tmpChat.turns.push({ seq: 2, t: 'y', q: 'ram?', a: '10 GB libres', attachments: [], engine: 'PC', task: 'pc', actions: [], files: [] });
     saveChat(tmpChat);
     const full = chatContext(tmpChat.id);
-    assert.ok(full.includes('Acciones: run_command: ffmpeg') && full.includes('C:\\tmp\\a1.mp3'));
+    assert.ok(full.includes('Acciones: run_command') && full.includes('a1.mp3'));
     const delta = deltaChatContext(tmpChat.id, 1);
     assert.ok(!delta.includes('convierte audios ogg') && delta.includes('ram?'), 'delta solo incluye turnos posteriores a seq=1');
     assert.strictEqual(deltaChatContext(tmpChat.id, 2), '');
+    // Con >3 turnos, los más antiguos se compactan a 1 línea automáticamente
+    tmpChat.turns.push({ seq: 3, t: 'z', q: 'p3', a: 'r3', attachments: [], engine: 'flash', task: 'chat', actions: [], files: [] });
+    tmpChat.turns.push({ seq: 4, t: 'w', q: 'p4', a: 'r4', attachments: [], engine: 'flash', task: 'chat', actions: [], files: [] });
+    saveChat(tmpChat);
+    const compacted = chatContext(tmpChat.id);
+    assert.ok(compacted.includes('Resumen de turnos previos:') && compacted.includes('• U: convierte audios ogg'));
     assert.strictEqual(safeChatId('../evil'), null);
     assert.strictEqual(rateTurn(tmpChat.id, 2, 'meh'), null, 'calificación inválida');
     assert.strictEqual(rateTurn(tmpChat.id, 99, null), null, 'turno inexistente');
@@ -668,6 +776,11 @@ if (require.main === module) {
     assert.ok(findRetry(rc.id, 'Pásame el APK de corvyOS', (e) => e.startsWith('gemini')));
     assert.strictEqual(findRetry(rc.id, 'Pásame el APK de corvyOS', () => false), null, 'respuestas sin IA no cuentan');
     assert.strictEqual(findRetry(rc.id, 'pasame el apk', (e) => true, Date.now() + 16 * 60000), null, 'pasados 15 min ya no');
+    // Correcciones reales: cuentan como reintento aunque no se parezcan al pedido anterior.
+    for (const q of ['No lo hiciste', 'Te equivocaste de video el primer video es otro', 'Ni siquiera abriste en la web en brave', 'Eso revisa eso, no funciona', 'Está todo descuadrado verifica todo'])
+      assert.ok(findRetry(rc.id, q, () => true)?.correction, q);
+    for (const q of ['no me gusta el azul, ponlo verde', 'abre spotify', 'no sé qué hora es en Tokio', 'por qué no funciona mi wifi'])
+      assert.ok(!isCorrection(q), q);
   } finally { deleteChat(rc.id); }
 
   // Datos personales: se quitan, sin romper datos técnicos parecidos

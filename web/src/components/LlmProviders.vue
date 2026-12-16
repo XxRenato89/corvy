@@ -1,10 +1,10 @@
-<template>
+﻿<template>
   <section class="flex flex-col gap-4" aria-labelledby="llm-title">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div class="min-w-0">
         <h3 id="llm-title" class="m-0 font-display text-xl font-medium tracking-[-0.02em]">Proveedores de modelos</h3>
         <p class="m-0 mt-1 max-w-2xl text-xs text-muted-foreground">
-          Modelos externos vía opencode. Corvy los usa para delegar y de respaldo cuando se acaba la cuota de Gemini.
+          Modelos de respaldo (Groq, Google y gratuitos). Corvy los usa para delegar y de respaldo cuando se acaba la cuota de Gemini.
           Las claves quedan solo en este PC y no se vuelven a mostrar.
         </p>
       </div>
@@ -270,3 +270,4 @@ const { dragFrom, dragOver, handlers } = useDragSort(reorder);
 
 onMounted(() => load());
 </script>
+

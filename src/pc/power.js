@@ -3,6 +3,7 @@
  * Autotest: node src/power.js
  */
 const { execFile } = require('child_process');
+const pcDaemon = require('./pc-daemon');
 
 function run(file, args, timeout = 15000) {
   return new Promise((resolve, reject) => {
@@ -11,7 +12,6 @@ function run(file, args, timeout = 15000) {
     });
   });
 }
-const ps = (script) => run('powershell.exe', ['-NoProfile', '-Command', script]);
 
 // Funciona con Windows en inglés y español: solo depende del GUID, el nombre entre paréntesis y el asterisco.
 function parsePlans(text) {
@@ -47,21 +47,19 @@ function matchIntent(text) {
 }
 
 const listPlans = async () => parsePlans(await run('powercfg', ['/list']));
-const setPlan = (guid) => run('powercfg', ['/setactive', guid]);
+const setPlan = async (guid) => {
+  const r = await pcDaemon.powerSetPlan(guid).catch(() => null);
+  if (r && r.ok) return 'OK';
+  return run('powercfg', ['/setactive', guid]);
+};
 
-const screenOff = () => ps(
-  `(Add-Type '[DllImport("user32.dll")] public static extern bool PostMessage(int h, int m, int w, int l);' -Name CorvyScr -Namespace Win32 -PassThru)::PostMessage(-1, 0x0112, 0xF170, 2)`
-);
-const lock = () => run('rundll32.exe', ['user32.dll,LockWorkStation']);
+const screenOff = () => pcDaemon.powerScreenOff();
+const lock = () => pcDaemon.powerLock();
 
-// shortcut: compila un tipo C# en cada consulta (~0.5 s de CPU); si se consulta más de 1 vez por minuto, moverlo al tray que ya es un PowerShell persistente.
 async function idleSeconds() {
-  const out = await ps(
-    `Add-Type 'using System; using System.Runtime.InteropServices; public static class CorvyIdle { [StructLayout(LayoutKind.Sequential)] struct LII { public uint cb; public uint t; } [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII l); public static uint Sec() { LII l = new LII(); l.cb = 8; GetLastInputInfo(ref l); return ((uint)Environment.TickCount - l.t) / 1000; } }'; [CorvyIdle]::Sec()`
-  );
-  const n = parseInt(out, 10);
-  if (Number.isNaN(n)) throw new Error('No se pudo leer la inactividad: ' + out.slice(0, 80));
-  return n;
+  const r = await pcDaemon.powerIdle();
+  if (!r || !r.ok) throw new Error(r?.error || 'No se pudo leer la inactividad');
+  return Number(r.idleSeconds || 0);
 }
 
 /**
@@ -112,9 +110,11 @@ if (require.main === module) {
     assert.ok(plans.some(p => p.active), 'debe haber un plan activo');
     assert.ok(idle >= 0);
     console.log(`OK power.js — ${plans.length} planes, activo: ${plans.find(p => p.active).name}, inactivo hace ${idle}s`);
+    pcDaemon.shutdown();
+    process.exit(0);
   }).catch((e) => {
     // En GitHub Actions no hay sesión de escritorio real: leer la inactividad puede fallar o demorarse. Ahí solo cuenta la lógica de arriba.
     if (process.env.CI) { console.log('OK power.js (CI: se omite la lectura del sistema)'); return; }
-    console.error('FALLO:', e.message); process.exit(1);
+    console.error('FALLO:', e.message); pcDaemon.shutdown(); process.exit(1);
   });
 }

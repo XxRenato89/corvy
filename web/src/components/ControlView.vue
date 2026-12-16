@@ -304,16 +304,18 @@ async function refreshAll(showToast = false) {
 
 async function focusWin(w) {
   try {
-    const res = await api('/api/pc/windows', 'POST', { action: 'focus', id: w.id, title: w.title });
+    const pid = w.pid ?? w.id;
+    const res = await api('/api/pc/windows', 'POST', { action: 'focus', pid, title: w.title });
     toast(res.message || `Foco a ${w.process}`);
   } catch (err) { toast(`Error: ${err.message}`); }
 }
 
 async function closeWin(w) {
   try {
-    const res = await api('/api/pc/windows', 'POST', { action: 'close', id: w.id, title: w.title });
+    const pid = w.pid ?? w.id;
+    const res = await api('/api/pc/windows', 'POST', { action: 'close', pid, title: w.title });
     toast(res.message || 'Ventana cerrada');
-    windows.value = windows.value.filter((x) => x.id !== w.id);
+    windows.value = windows.value.filter((x) => (x.pid ?? x.id) !== pid);
   } catch (err) { toast(`Error: ${err.message}`); }
 }
 

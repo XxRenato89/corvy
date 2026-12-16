@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Corvy — Escalera de modelos: decide QUÉ familia atiende cada trabajo según la cuota que le queda.
  *
  * Orden por defecto (data/model-ladder.json lo cambia, el panel lo edita):
@@ -33,7 +33,7 @@ const DEFAULT = {
       minPct: { weekly: 5, '5h': 5 },
       models: { default: 'claude-sonnet-5-5-medium', heavy: 'claude-opus-5-5-medium', chat: 'claude-sonnet-5-5-low' },
     },
-    { id: 'opencode', label: 'opencode', kind: 'opencode', match: '^(?!openrouter/)', browser: true },
+    { id: 'opencode', label: 'Modelos de respaldo', kind: 'opencode', match: '^(?!openrouter/)', browser: true },
     { id: 'openrouter', label: 'OpenRouter', kind: 'opencode', match: '^openrouter/', browser: true },
     { id: 'ollama', label: 'Ollama', kind: 'ollama', browser: false },
     // Suscripción de Claude Code (la misma que usa el usuario): último recurso y con mínimo alto para no comérsela.
@@ -51,8 +51,8 @@ const BROWSER_WORDS = /\b(navegador|pesta[nñ]a|p[aá]gina|sitio|entra (a|en)|ab
 const needsBrowser = (task, text = '') => BROWSER_TASKS.has(task) || BROWSER_WORDS.test(text) || /https?:\/\/\S/i.test(text);
 // Ollama no ejecuta comandos ni lee archivos: solo sirve para conversar o resumir texto que ya viene en el mensaje.
 const TEXT_ONLY_TASKS = new Set(['chat', 'summary']);
-// Trabajos que un modelo gratis resuelve igual de bien: van primero a opencode/OpenRouter si se pide ahorro.
-const CHEAP_TASKS = new Set(['chat', 'summary']);
+// Trabajos que un modelo gratis/rápido (Groq, opencode, Ollama) resuelve igual de bien: van primero si se pide ahorro.
+const CHEAP_TASKS = new Set(['chat', 'summary', 'routine']);
 
 const readJson = (f, fb) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return fb; } };
 
@@ -133,7 +133,8 @@ function choose({ wanted = '', task = 'chat', text = '', quota = null, available
    */
   if (preferCheap && CHEAP_TASKS.has(task) && !browser) {
     for (const t of ladder.tiers) {
-      if (t.kind !== 'opencode' || t.enabled === false || quotaBlock(t, quota, now)) continue;
+      if (t.enabled === false || quotaBlock(t, quota, now)) continue;
+      if (t.kind !== 'opencode' && !(t.kind === 'ollama' && TEXT_ONLY_TASKS.has(task))) continue;
       const model = modelFor(t, task, ctx);
       if (model) return { kind: t.kind, model, tier: t.id, reason: `ahorro de cuota: ${t.label} para ${task}`, cheap: true };
     }
@@ -228,9 +229,13 @@ if (require.main === module) {
   p = choose({ ...withOr, wanted: 'gemini-4-hydrogen-medium', task: 'code', quota: q(0, 0, 0, 0), now: 2000 });
   assert.deepStrictEqual([p.tier, p.model], ['opencode', 'opencode/deepseek-free']);
   assert.strictEqual(tierOf('openrouter/nvidia/x:free', ladder).id, 'openrouter');
-  // Ahorro: chat sin navegador va al gratis aunque Gemini tenga cuota; con navegador o sin ahorro, no.
+  // Ahorro: chat/resumen/rutina sin navegador va a Groq/opencode (o Ollama si no hay externos) aunque Gemini tenga cuota.
   p = choose({ ...withOr, wanted: 'gemini-4-hydrogen-medium', task: 'chat', text: 'explícame qué es una SpA', quota: q(90, 90, 90, 90), now: 5000, preferCheap: true });
   assert.deepStrictEqual([p.tier, p.cheap], ['opencode', true]);
+  p = choose({ ...withOr, wanted: 'gemini-4-hydrogen-medium', task: 'routine', text: 'resume el estado del día', quota: q(90, 90, 90, 90), now: 5000, preferCheap: true });
+  assert.deepStrictEqual([p.tier, p.cheap], ['opencode', true]);
+  p = choose({ ...base, externalModels: [], wanted: 'gemini-4-hydrogen-medium', task: 'summary', text: 'resume este texto', quota: q(90, 90, 90, 90), now: 5000, preferCheap: true });
+  assert.deepStrictEqual([p.tier, p.cheap], ['ollama', true]);
   p = choose({ ...withOr, wanted: 'gemini-4-hydrogen-medium', task: 'chat', text: 'abre la página de Google', quota: q(90, 90, 90, 90), now: 5000, preferCheap: true });
   assert.strictEqual(p.tier, 'gemini');
   p = choose({ ...withOr, wanted: 'gemini-4-hydrogen-medium', task: 'code', quota: q(90, 90, 90, 90), now: 5000, preferCheap: true });
@@ -243,3 +248,4 @@ if (require.main === module) {
   assert.strictEqual(status({ ...base, quota: q(0, 0, 90, 90) })[0].ready, false);
   console.log('OK ladder.js');
 }
+
