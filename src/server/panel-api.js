@@ -1364,6 +1364,16 @@ self.addEventListener('notificationclick', (e) => {
       const act = pathname.slice('/api/voice/'.length);
       if (req.method === 'GET' && act === 'status') return sendJson(res, 200, { ok: true, ...voice.status() });
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'Método no permitido.' });
+      // El teléfono oyó "Oye Corvy" y manda esa frase: aquí se transcribe mejor que allá. Devuelve solo la orden.
+      if (act === 'order') {
+        if (!voice.installed()) return sendJson(res, 409, { ok: false, message: 'La voz local no está instalada en el PC.' });
+        const tmp = path.join(os.tmpdir(), `corvy-orden-${crypto.randomBytes(6).toString('hex')}.wav`);
+        try {
+          fs.writeFileSync(tmp, await readRaw(req, 2 * 1024 * 1024));
+          const skip = Math.min(20, Math.max(0, Number(urlObj.searchParams.get('skip')) || 0));
+          return sendJson(res, 200, { ok: true, text: await voice.transcribe(tmp, { skip }) });
+        } catch (e) { return sendJson(res, 409, { ok: false, message: e.message }); } finally { fs.rmSync(tmp, { force: true }); }
+      }
       const body = JSON.parse(await readBody(req, 32000) || '{}');
       try {
         if (act === 'tts') {

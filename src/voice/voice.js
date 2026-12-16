@@ -281,8 +281,9 @@ function createVoice({ config, saveConfig, ffmpeg = 'ffmpeg', port = 4322, pcDae
     } finally { fs.rmSync(out, { force: true }); }
   }
 
-  async function transcribe(file) {
-    const r = await call('transcribe', { path: file, ffmpeg }, 600000);
+  /** skip: segundo donde termina "Corvy"; con él se devuelve solo la orden. */
+  async function transcribe(file, { skip } = {}) {
+    const r = await call('transcribe', { path: file, ffmpeg, skip }, 600000);
     return r.text;
   }
 

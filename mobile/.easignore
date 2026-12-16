@@ -1,9 +1,11 @@
 node_modules/
 .expo/
-android/
-ios/
+/android/
+/ios/
 dist/
 web-build/
 .git/
 *.orig.*
 *.log
+modules/*/android/.sherpa/
+modules/*/android/build/

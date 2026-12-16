@@ -1479,9 +1479,16 @@ async function speakBotMessage(m) {
   if (playingMsgId.value === m.id) { playingMsgId.value = null; return; }
   playingMsgId.value = m.id;
   try {
-    const r = await api('/api/gemini/tts', 'POST', { text: txt.slice(0, 1500) });
-    if (!r.downloadUrl) throw new Error('Sin audio generado');
-    botAudioEl = new Audio(r.downloadUrl);
+    // Con la voz local instalada se usa la que elegiste en Perfil, sin internet; si no, la de Gemini como antes.
+    if (store.voice?.installed) {
+      const w = await fetch('/api/voice/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: txt.slice(0, 3000) }) });
+      if (!w.ok) throw new Error((await w.json()).message);
+      botAudioEl = new Audio(URL.createObjectURL(await w.blob()));
+    } else {
+      const r = await api('/api/gemini/tts', 'POST', { text: txt.slice(0, 1500) });
+      if (!r.downloadUrl) throw new Error('Sin audio generado');
+      botAudioEl = new Audio(r.downloadUrl);
+    }
     botAudioEl.onended = () => { if (playingMsgId.value === m.id) playingMsgId.value = null; };
     botAudioEl.onerror = () => { if (playingMsgId.value === m.id) playingMsgId.value = null; toast('No pude reproducir el audio'); };
     await botAudioEl.play();

@@ -63,6 +63,8 @@
             </div>
           </section>
 
+          <VoiceCard />
+
           <section class="p-5 rounded-xl border border-border bg-surface-2" aria-labelledby="pf-feat">
             <h3 id="pf-feat" class="m-0 text-sm font-semibold">Funciones</h3>
             <p class="m-0 mt-1 text-xs text-muted-foreground">Lo que apagas se oculta del panel y no se lo explico al modelo: gasto menos tokens.</p>
@@ -154,6 +156,7 @@ import { Clock, Download, Sparkles, Trash2, Upload, Zap } from 'lucide-vue-next'
 import Button from '@/components/ui/Button.vue';
 import Switch from '@/components/ui/Switch.vue';
 import LearnedItem from '@/components/LearnedItem.vue';
+import VoiceCard from '@/components/VoiceCard.vue';
 
 const p = ref(null);
 const who = reactive({ name: '', uses: [] });

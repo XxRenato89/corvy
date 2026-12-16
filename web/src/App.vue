@@ -132,6 +132,7 @@
           <span class="text-foreground truncate">{{ currentLabel }}</span>
         </div>
         <div class="flex items-center gap-4">
+          <VoicePill />
           <span class="inline-flex items-center gap-2 text-xs text-muted-foreground">
             <span class="w-1.5 h-1.5 rounded-full" :class="extConnected === false ? 'bg-bad' : 'bg-ok'" :style="{ boxShadow: '0 0 0 3px var(--color-accent-soft)' }" aria-hidden="true"></span>
             {{ extConnected === false ? 'Extensión desconectada' : 'Todo en sintonía' }}
@@ -189,6 +190,7 @@ import { api, initRealtime, loadModels, loadStatus, store, toast } from '@/store
 import AuthGate from '@/components/AuthGate.vue';
 import TopBar from '@/components/TopBar.vue';
 import PcSwitcher from '@/components/PcSwitcher.vue';
+import VoicePill from '@/components/VoicePill.vue';
 import ActivityBar from '@/components/ActivityBar.vue';
 import InicioView from '@/components/InicioView.vue';
 import ChatView from '@/components/ChatView.vue';

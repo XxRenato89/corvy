@@ -1,5 +1,12 @@
 # Cambios
 
+## Sin publicar
+
+- **«Oye Corvy» en el PC:** palabra de activación, transcripción y voz sin internet ni GPU, con voz elegible, filtro opcional de tu voz y un orbe en el escritorio con el estado.
+- **«Oye Corvy» en Android:** la app escucha en segundo plano con un servicio propio y responde con la voz que elijas (del teléfono o del PC).
+- **Notas de voz locales:** con la voz instalada, las notas y el dictado dejan de enviarse a Google.
+- **Más órdenes al instante:** volumen exacto («volumen al 30»), brillo, bloquear el PC y pedidos con «¿puedes…?», sin IA.
+
 ## 1.1.0 (2026-11-27)
 
 - **Menos tokens:** las instrucciones fijas de Corvy bajaron de ~23K a ~12K caracteres. El detalle de navegador, video, hardware y aprendizaje pasó a las skills `navegador` y `aprender`, que se leen solo cuando hacen falta. Las sesiones de agy se reinician cada 8 turnos, o antes si un turno cargó mucho contexto.
