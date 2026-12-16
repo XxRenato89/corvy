@@ -54,14 +54,10 @@ function findCargoExe() {
 
 function newestRustMtimeMs() {
   let max = 0;
-  for (const p of [
-    path.join(RUST_DIR, 'Cargo.toml'),
-    path.join(RUST_DIR, 'src', 'main.rs'),
-    path.join(RUST_DIR, 'src', 'win32.rs'),
-    path.join(RUST_DIR, 'src', 'uia.rs'),
-    path.join(RUST_DIR, 'src', 'ocr.rs'),
-    path.join(RUST_DIR, 'src', 'overlay.rs')
-  ]) {
+  const srcDir = path.join(RUST_DIR, 'src');
+  let sources = [];
+  try { sources = fs.readdirSync(srcDir).filter((f) => f.endsWith('.rs')).map((f) => path.join(srcDir, f)); } catch {}
+  for (const p of [path.join(RUST_DIR, 'Cargo.toml'), ...sources]) {
     try {
       const m = fs.statSync(p).mtimeMs;
       if (m > max) max = m;

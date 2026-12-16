@@ -114,7 +114,7 @@ if (require.main === module) {
     process.exit(0);
   }).catch((e) => {
     // En GitHub Actions no hay sesión de escritorio real: leer la inactividad puede fallar o demorarse. Ahí solo cuenta la lógica de arriba.
-    if (process.env.CI) { console.log('OK power.js (CI: se omite la lectura del sistema)'); return; }
+    if (process.env.CI) { console.log('OK power.js (CI: se omite la lectura del sistema)'); pcDaemon.shutdown(); process.exit(0); }
     console.error('FALLO:', e.message); pcDaemon.shutdown(); process.exit(1);
   });
 }
