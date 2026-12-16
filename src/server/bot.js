@@ -836,6 +836,14 @@ const meetingManager = meeting.createMeetingManager({
 
 events.registerDefaultHandlers({ brain, notify, gui, doPowerAction, tasks, hardware, getGamingConfig: () => gaming.loadConfig(), config });
 
+// Voz local: "Oye Corvy", transcripción sin internet y respuestas habladas (apagada hasta que la enciendas en Perfil).
+const voice = require('../voice/voice').createVoice({
+  config, saveConfig, ffmpeg: FFMPEG_BIN, port: 4322, pcDaemon,
+  meetingActive: () => Boolean(meetingManager.status?.()?.recording),
+  gameActive: () => gamingTracker.snapshot().active
+});
+require('../meetings/voice-note').setLocal(voice);
+
 const handlePanelRequest = createPanelHandler({
   config, saveConfig, PROYECTOS_DIR, ROOT_SHORTCUTS,
   ENGINE_LABELS, EXTRA_ENGINES, setDefaultModel, refreshEngines, agy, INSTRUCTIONS_PATH, router, routeRequest, FILE_ROOTS, engineLabel, syncAgent: () => syncAgent(), quickSnapshot, gpu,
@@ -852,7 +860,8 @@ const handlePanelRequest = createPanelHandler({
   events,
   hardware,
   gaming,
-  gameToast
+  gameToast,
+  voice
 });
 
 // Local + Cloudflare Tunnel HTTP bridge on 0.0.0.0:4322 (PC local sin fricción; remoto protegido por token).
@@ -1107,7 +1116,7 @@ pcCache.setBrowserTabsProvider(() => browserBridge.tabs?.().catch(() => []) || [
 setInterval(() => { if (!isLight()) refreshEngines().catch(() => {}); }, 30 * 60 * 1000);
 // Modelos de respaldo que estaban fallando: se vuelven a probar cada 3 h (ver opencode.recheck).
 setInterval(() => { if (!isLight()) opencode.recheck().catch(() => {}); }, 3 * 60 * 60 * 1000);
-process.on('exit', () => { clearInterval(gamingTimer); dlWatcher?.stop(); videosWatcher?.stop(); agy.shutdown(); gpu.stop(); pcCache.stopLivePolling(); pcDaemon.shutdown(); });
+process.on('exit', () => { clearInterval(gamingTimer); dlWatcher?.stop(); videosWatcher?.stop(); agy.shutdown(); gpu.stop(); pcCache.stopLivePolling(); voice.shutdown(); pcDaemon.shutdown(); });
 
 const localVoiceServer = http.createServer((req, res) => {
   if (req.url !== '/api/voice-turn') {

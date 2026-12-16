@@ -1,4 +1,6 @@
 mod ocr;
+mod levels;
+mod orb;
 mod overlay;
 mod uia;
 mod win32;
@@ -261,6 +263,18 @@ fn dispatch(cmd: &str, args: &Value) -> Value {
             let ttl_ms = int_arg(args, "ttlMs", 6000).clamp(800, 15000) as u32;
             overlay::status(&text, visible, ttl_ms);
             json!({ "ok": true, "visible": visible, "text": text })
+        }
+        "overlay_orb" => match orb::set(args.get("state").and_then(|v| v.as_str()).unwrap_or("off")) {
+            Ok(()) => json!({ "ok": true }),
+            Err(e) => json!({ "ok": false, "error": e }),
+        },
+        "volume" => match levels::volume(args.get("value").and_then(|v| v.as_i64()), args.get("delta").and_then(|v| v.as_i64())) {
+            Ok(level) => json!({ "ok": true, "level": level }),
+            Err(e) => json!({ "ok": false, "error": e }),
+        },
+        "brightness" => {
+            let levels = levels::brightness(args.get("value").and_then(|v| v.as_i64()), args.get("delta").and_then(|v| v.as_i64()));
+            json!({ "ok": !levels.is_empty(), "levels": levels })
         }
         "snapshot_ui" => {
             let pid = int_arg(args, "pid", 0).max(0) as u32;

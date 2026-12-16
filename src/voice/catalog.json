@@ -1,0 +1,20 @@
+{
+  "packages": ["sherpa-onnx==1.13.8", "sounddevice==0.5.6", "numpy>=2.1,<3"],
+  "base": "https://github.com/k2-fsa/sherpa-onnx/releases/download",
+  "wake": { "folder": "sherpa-onnx-nemo-fast-conformer-transducer-es-1424-int8", "url": "asr-models", "mb": 102 },
+  "asr": { "folder": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", "url": "asr-models", "mb": 465 },
+  "vad": { "file": "silero_vad.onnx", "url": "asr-models", "mb": 1 },
+  "speaker": { "file": "wespeaker_en_voxceleb_resnet34_LM.onnx", "url": "speaker-recongition-models", "mb": 26 },
+  "voices": [
+    { "id": "claude", "name": "Claudia", "hint": "Mujer · México", "engine": "piper", "folder": "vits-piper-es_MX-claude-high", "sid": 0, "mb": 64 },
+    { "id": "ald", "name": "Aldo", "hint": "Hombre · México", "engine": "piper", "folder": "vits-piper-es_MX-ald-medium", "sid": 0, "mb": 64 },
+    { "id": "sharvard-f", "name": "Marta", "hint": "Mujer · España", "engine": "piper", "folder": "vits-piper-es_ES-sharvard-medium", "sid": 1, "mb": 76 },
+    { "id": "sharvard-m", "name": "Pablo", "hint": "Hombre · España", "engine": "piper", "folder": "vits-piper-es_ES-sharvard-medium", "sid": 0, "mb": 76 },
+    { "id": "davefx", "name": "David", "hint": "Hombre · España", "engine": "piper", "folder": "vits-piper-es_ES-davefx-medium", "sid": 0, "mb": 64 },
+    { "id": "miro", "name": "Miro", "hint": "Hombre grave · España", "engine": "piper", "folder": "vits-piper-es_ES-miro-high", "sid": 0, "mb": 64 },
+    { "id": "super-f1", "name": "Sara", "hint": "Mujer · más natural, algo más lenta", "engine": "supertonic", "folder": "sherpa-onnx-supertonic-3-tts-int8-2026-05-11", "sid": 0, "mb": 122 },
+    { "id": "super-f2", "name": "Elena", "hint": "Mujer · más natural, algo más lenta", "engine": "supertonic", "folder": "sherpa-onnx-supertonic-3-tts-int8-2026-05-11", "sid": 3, "mb": 122 },
+    { "id": "super-m1", "name": "Bruno", "hint": "Hombre grave · más natural, algo más lenta", "engine": "supertonic", "folder": "sherpa-onnx-supertonic-3-tts-int8-2026-05-11", "sid": 6, "mb": 122 },
+    { "id": "super-m2", "name": "Tomás", "hint": "Hombre grave · más natural, algo más lenta", "engine": "supertonic", "folder": "sherpa-onnx-supertonic-3-tts-int8-2026-05-11", "sid": 9, "mb": 122 }
+  ]
+}

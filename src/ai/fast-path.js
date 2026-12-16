@@ -24,6 +24,24 @@ function cleanTarget(raw) {
     .trim();
 }
 
+// Números hablados: la transcripción a veces escribe "treinta" en vez de 30.
+const NUM_WORDS = { cero: 0, cinco: 5, diez: 10, quince: 15, veinte: 20, veinticinco: 25, treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90, cien: 100, 'la mitad': 50, medio: 50, minimo: 0, maximo: 100 };
+const NUM_RE = `(\\d{1,3}|${Object.keys(NUM_WORDS).join('|')})`;
+const toNum = (s) => Math.min(100, NUM_WORDS[s] ?? Number(s));
+
+/**
+ * Deja la orden como si se hubiera escrito: "Corvy, ¿puedes abrir Spotify, por favor?" -> "abrir Spotify".
+ * Solo quita los signos de pregunta si lo que queda es una orden; "¿cómo cierro Discord?" sigue siendo una pregunta.
+ */
+const COURTESY_RE = /^(?:me\s+)?(?:puedes|podrias|podr[ií]as|quiero\s+que|necesito\s+que|por\s+favor)\s+/i;
+function cleanOrder(raw) {
+  let t = String(raw || '').trim().replace(/^(?:(?:oye|hola|hey|ok)[\s,]+)?corvy\b[\s,.:;!]*/i, '');
+  t = t.replace(/[\s,]*\bpor\s+favor\b\s*([?.!]*)$/i, '$1');
+  const bare = t.replace(/^[¿¡\s]+/, '');
+  if (COURTESY_RE.test(bare)) t = bare.replace(COURTESY_RE, '').replace(/[?!.\s]+$/, '');
+  return t.trim();
+}
+
 function parseMonitorMode(rawMode) {
   const m = norm(rawMode);
   if (/^(?:al\s+|a\s+la\s+)?(?:monitor|pantalla)\s*1$|^(?:primera|principal)\s+pantalla$|^(?:monitor|pantalla)\s+principal$/.test(m)) return 'monitor1';
@@ -65,7 +83,7 @@ function matchScene(low) {
  * Devuelve { intent, ...params } o null si debe pasar al flujo normal (LLM / otros routers).
  */
 function matchFastPath(rawText) {
-  const t = String(rawText || '').trim();
+  const t = cleanOrder(rawText);
   if (!t || t.length > 110) return null;
   if (t.startsWith('/')) return null;
 
@@ -76,7 +94,14 @@ function matchFastPath(rawText) {
   const sceneMatch = matchScene(low);
   if (sceneMatch) return sceneMatch;
 
-  // 1. Volumen y multimedia
+  // 1. Nivel exacto y brillo
+  const levelM = low.match(new RegExp(`^(?:pon|poner|ponme|deja|sube|subir|baja|bajar|ajusta)(?:\\s+el)?\\s+(volumen|brillo)(?:\\s+de\\s+(?:la\\s+)?pantalla)?\\s+(?:al?|en)\\s+(?:el\\s+)?${NUM_RE}\\s*(?:%|por\\s*ciento)?[.!]?$`));
+  if (levelM) return { intent: levelM[1] === 'volumen' ? 'volume' : 'brightness', value: toNum(levelM[2]) };
+  const brightM = low.match(new RegExp(`^(sube|subir|aumenta|baja|bajar|disminuye)(?:le)?(?:\\s+(?:el|al))?\\s+brillo(?:\\s+de\\s+(?:la\\s+)?pantalla)?(?:\\s+(?:un\\s+)?(?:poco|${NUM_RE}\\s*(?:%|por\\s*ciento)?))?[.!]?$`));
+  if (brightM) return { intent: 'brightness', delta: (/^(?:sub|aum)/.test(brightM[1]) ? 1 : -1) * (brightM[2] ? toNum(brightM[2]) : 20) };
+  if (/^bloquear?(?:\s+(?:el|la|mi))?\s+(?:pc|computador(?:a)?|equipo|pantalla|sesion)[.!]?$/.test(low)) return { intent: 'lock' };
+
+  // Volumen relativo y multimedia
   const volUpM = low.match(/^(?:sube|subir|aumenta|aumentar)(?:\s+el)?\s+volumen(?:\s+(?:un\s+)?(\d+)\s*(%|veces|pasos)?)?[.!]?$/);
   if (volUpM) {
     const n = volUpM[1] ? Number(volUpM[1]) : 2;
@@ -131,7 +156,7 @@ function matchFastPath(rawText) {
     const rawTarget = closeM[1].trim();
     const force = /^(?:mata|matar|fuerza)/i.test(t);
     const target = cleanTarget(rawTarget.replace(/^(?:la\s+ventana\s+(?:de\s+)?|la\s+app\s+(?:de\s+)?|el\s+programa\s+(?:de\s+)?)/i, ''));
-    if (target && !FILE_OR_URL_RE.test(norm(target)) && !/\bsesion\b/i.test(norm(target))) {
+    if (target && !FILE_OR_URL_RE.test(norm(target)) && !/\b(sesion|todo|todas|todos|reunion|llamada|tarea|grabacion|dia)\b/i.test(norm(target))) {
       return { intent: 'close_app', target, force };
     }
   }
@@ -187,6 +212,18 @@ const MODE_LABELS = {
   min: 'minimizado'
 };
 
+// Pantalla integrada de un portátil: no usa DDC/CI, el brillo va por WMI.
+function laptopBrightness({ value, delta = 0 }) {
+  const set = value === undefined ? `[Math]::Max(0,[Math]::Min(100,$b.CurrentBrightness+(${Number(delta)})))` : String(Number(value));
+  const ps = `$ErrorActionPreference='Stop';$b=Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness|Select-Object -First 1;$v=${set};$m=Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods|Select-Object -First 1;$null=Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]0;Brightness=[byte]$v};$v`;
+  return new Promise((resolve) => {
+    require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 6000 }, (e, out) => {
+      const n = parseInt(out, 10);
+      resolve(e || Number.isNaN(n) ? [] : [n]);
+    });
+  });
+}
+
 async function executeFastPath(match) {
   if (!match) return null;
 
@@ -195,6 +232,25 @@ async function executeFastPath(match) {
       const r = await pcDaemon.media(match.key, match.steps || 1);
       if (!r.ok) return { ok: false, message: r.error || 'No pude enviar la tecla multimedia.' };
       return { ok: true, action: `pc.media:${match.key}`, message: MEDIA_LABELS[match.key] || 'Listo.' };
+    }
+
+    case 'volume': {
+      const r = await pcDaemon.volume({ value: match.value });
+      return r.ok ? { ok: true, action: 'pc.volume', message: `Volumen al ${r.level}%.` } : { ok: false, message: r.error || 'No pude cambiar el volumen.' };
+    }
+
+    case 'brightness': {
+      const args = match.delta === undefined ? { value: match.value } : { delta: match.delta };
+      let levels = (await pcDaemon.brightness(args).catch(() => ({}))).levels || [];
+      if (!levels.length) levels = await laptopBrightness(args);
+      return levels.length
+        ? { ok: true, action: 'pc.brightness', message: `Brillo al ${levels[0]}%.` }
+        : { ok: false, action: 'pc.brightness:no', message: 'Este monitor no permite cambiar el brillo desde el PC. Revisa si tiene DDC/CI en su menú.' };
+    }
+
+    case 'lock': {
+      const r = await pcDaemon.powerLock();
+      return r.ok ? { ok: true, action: 'pc.lock', message: 'PC bloqueado.' } : { ok: false, message: r.error || 'No pude bloquear el PC.' };
     }
 
     case 'list_windows': {
@@ -364,6 +420,16 @@ if (require.main === module) {
     assert.deepStrictEqual(matchFastPath('silencia'), { intent: 'media', key: 'mute', steps: 1 });
     assert.deepStrictEqual(matchFastPath('haz clic en Enviar en Discord'), { intent: 'ocr_click', query: 'Enviar', target: 'Discord' });
     assert.deepStrictEqual(matchFastPath('qué ventanas están abiertas'), { intent: 'list_windows' });
+
+    assert.deepStrictEqual(matchFastPath('Corvy, ¿puedes abrir Spotify, por favor?'), { intent: 'open_app', target: 'Spotify' });
+    assert.deepStrictEqual(matchFastPath('Oye Corvy, abre Spotify.'), { intent: 'open_app', target: 'Spotify' });
+    assert.deepStrictEqual(matchFastPath('Pon el volumen al 30%.'), { intent: 'volume', value: 30 });
+    assert.deepStrictEqual(matchFastPath('baja el volumen a treinta por ciento'), { intent: 'volume', value: 30 });
+    assert.deepStrictEqual(matchFastPath('Sube el brillo.'), { intent: 'brightness', delta: 20 });
+    assert.deepStrictEqual(matchFastPath('baja el brillo un 10%'), { intent: 'brightness', delta: -10 });
+    assert.deepStrictEqual(matchFastPath('brillo'), null);
+    assert.deepStrictEqual(matchFastPath('Bloquea el PC.'), { intent: 'lock' });
+    for (const t of ['Termina la reunión', 'Cierra todo', '¿Cómo abro Spotify?', 'Bloquea el PC en 10 minutos']) assert.strictEqual(matchFastPath(t), null, t);
 
     // Órdenes ambiguas, multi-paso o de archivos/código NO deben entrar al Fast-Path
     assert.strictEqual(matchFastPath('cierra discord y luego abre spotify'), null);
