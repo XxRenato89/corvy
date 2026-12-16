@@ -6,6 +6,8 @@
 - **«Oye Corvy» en Android:** la app escucha en segundo plano con un servicio propio y responde con la voz que elijas (del teléfono o del PC).
 - **Notas de voz locales:** con la voz instalada, las notas y el dictado dejan de enviarse a Google.
 - **Más órdenes al instante:** volumen exacto («volumen al 30»), brillo, bloquear el PC y pedidos con «¿puedes…?», sin IA.
+- **Arreglado: Corvy no iniciaba al clonarlo.** `src/tools/` quedaba fuera del repositorio por una regla de `.gitignore`.
+- **Sin rutas fijas:** navegadores, Tailscale, Steam, Android, respaldos y perfiles de GPU se buscan en cualquier disco y carpeta de programas (`src/paths.js`), o se indican en `data/config.json`.
 
 ## 1.1.0 (2026-11-27)
 

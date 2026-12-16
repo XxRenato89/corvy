@@ -29,6 +29,12 @@ const FILES_DIR = path.join(WORK_DIR, 'archivos');
 const PID_PATH = path.join(WORK_DIR, 'mini-corvy.pid');
 const ALLOWED_PROFILES = new Set(['kiosco', 'presentacion', 'remoto']);
 
+// Programa instalado en cualquiera de las carpetas de programas (aparte de src/paths.js: el agente viaja solo en el pendrive).
+function findProgram(...rel) {
+  const bases = [process.env.ProgramW6432, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA];
+  return bases.filter(Boolean).map((b) => path.join(b, ...rel)).find((p) => fs.existsSync(p)) || null;
+}
+
 function getSeaAsset(name) {
   try {
     const sea = require('node:sea');
@@ -801,7 +807,7 @@ let activeStreamState = null;
 function findFfmpegExe() {
   const candidates = [
     path.join(BASE_DIR, 'ffmpeg.exe'),
-    'C:\\ffmpeg\\bin\\ffmpeg.exe',
+    path.join(process.env.SystemDrive || 'C:', '\\ffmpeg', 'bin', 'ffmpeg.exe'),
     path.join(os.homedir(), 'AppData', 'Local', 'Microsoft', 'WinGet', 'Links', 'ffmpeg.exe'),
   ];
   for (const c of candidates) {
@@ -1154,9 +1160,7 @@ Write-Output "OK"`;
 
 function getTailscaleIp() {
   return new Promise((resolve) => {
-    const exe = fs.existsSync('C:\\Program Files\\Tailscale\\tailscale.exe')
-      ? 'C:\\Program Files\\Tailscale\\tailscale.exe'
-      : 'tailscale';
+    const exe = findProgram('Tailscale', 'tailscale.exe') || 'tailscale';
     execFile(exe, ['ip', '-4'], { timeout: 3000, windowsHide: true }, (err, stdout) => {
       if (err) return resolve(null);
       const ip = String(stdout || '').trim().split(/\r?\n/)[0];
@@ -1166,15 +1170,9 @@ function getTailscaleIp() {
 }
 
 function findBrowserExe() {
-  const candidates = [
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
-    path.join(process.env.LOCALAPPDATA || '', 'BraveSoftware\\Brave-Browser\\Application\\brave.exe'),
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ];
-  return candidates.find((p) => p && fs.existsSync(p)) || null;
+  return findProgram('Google', 'Chrome', 'Application', 'chrome.exe')
+    || findProgram('BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')
+    || findProgram('Microsoft', 'Edge', 'Application', 'msedge.exe');
 }
 
 function openBrowserUrl(url, kiosk = false) {
@@ -1876,10 +1874,8 @@ function findCloudflaredExe() {
     path.join(BASE_DIR, 'cloudflared.exe'),
     path.join(WORK_DIR, 'cloudflared.exe'),
     path.join(ROOT, '..', 'tools', 'cloudflared.exe'),
-    'C:\\Program Files (x86)\\cloudflared\\cloudflared.exe',
-    'C:\\Program Files\\cloudflared\\cloudflared.exe',
   ];
-  return candidates.find((p) => fs.existsSync(p)) || null;
+  return candidates.find((p) => fs.existsSync(p)) || findProgram('cloudflared', 'cloudflared.exe');
 }
 
 function lanAddress() {
@@ -2092,13 +2088,8 @@ async function startRemoteBridge(cfg = {}, state = {}, activeUrl = '', opts = {}
 }
 
 async function findTailscaleExe() {
-  const candidates = [
-    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Tailscale', 'tailscale.exe'),
-    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Tailscale', 'tailscale.exe'),
-  ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
+  const installed = findProgram('Tailscale', 'tailscale.exe');
+  if (installed) return installed;
   return new Promise((resolve) => {
     execFile('where.exe', ['tailscale'], { timeout: 3000, windowsHide: true }, (err, stdout) => {
       if (err || !stdout) return resolve(null);

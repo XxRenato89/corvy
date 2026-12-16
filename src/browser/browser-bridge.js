@@ -8,13 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const BROWSER_CANDIDATES = [
-  'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
-  path.join(process.env.LOCALAPPDATA || '', 'BraveSoftware\\Brave-Browser\\Application\\brave.exe'),
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
-];
-const findBrowserExe = () => BROWSER_CANDIDATES.find((p) => p && fs.existsSync(p)) || null;
+const findBrowserExe = () => require('../paths').browserExe();
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const SENSITIVE_HOST_RE = /(paypal|webpay|transbank|mercadopago|stripe\.com|bancoestado|bancochile|santander|bci\.cl|scotiabank|itau|falabella\.com\/.*pago|checkout)/i;

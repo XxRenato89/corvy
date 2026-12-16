@@ -6,11 +6,10 @@
  * Autotest: node src/pc/tailscale.js
  */
 const { execFile, spawn } = require('child_process');
-const fs = require('fs');
-const path = require('path');
 
-const WIN_BIN = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Tailscale', 'tailscale.exe');
-const bin = () => (fs.existsSync(WIN_BIN) ? WIN_BIN : 'tailscale');
+const { programs } = require('../paths');
+const installedBin = () => programs('Tailscale', 'tailscale.exe');
+const bin = () => installedBin() || 'tailscale';
 
 const run = (file, args, timeout = 8000) => new Promise((resolve) => {
   execFile(file, args, { timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
@@ -39,7 +38,7 @@ async function status() {
   // Sin sesión, status --json igual responde (con BackendState NeedsLogin); si falla del todo es que no está instalado o no corre.
   const parsed = parseStatus(r.out);
   if (parsed) return parsed;
-  return { installed: fs.existsSync(WIN_BIN), state: fs.existsSync(WIN_BIN) ? 'Stopped' : 'NotInstalled', ip: null, name: null, authUrl: null, phones: [] };
+  return { installed: Boolean(installedBin()), state: installedBin() ? 'Stopped' : 'NotInstalled', ip: null, name: null, authUrl: null, phones: [] };
 }
 
 let installing = null;
@@ -47,7 +46,7 @@ let installing = null;
 function install() {
   if (installing) return installing;
   installing = run('winget', ['install', '--id', 'Tailscale.Tailscale', '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements'], 10 * 60 * 1000)
-    .then((r) => ({ ok: r.ok || fs.existsSync(WIN_BIN), message: r.ok || fs.existsSync(WIN_BIN) ? 'Tailscale instalado.' : `No se pudo instalar: ${(r.err || r.out).trim().split('\n').pop()}` }))
+    .then((r) => ({ ok: r.ok || Boolean(installedBin()), message: r.ok || installedBin() ? 'Tailscale instalado.' : `No se pudo instalar: ${(r.err || r.out).trim().split('\n').pop()}` }))
     .finally(() => { installing = null; });
   return installing;
 }

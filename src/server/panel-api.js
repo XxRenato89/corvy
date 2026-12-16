@@ -189,7 +189,7 @@ const SHELLS = {
     args: (cmd) => ['/d', '/s', '/c', cmd]
   },
   bash: {
-    bin: 'C:\\Program Files\\Git\\bin\\bash.exe',
+    bin: require('../paths').programs('Git', 'bin', 'bash.exe') || 'bash.exe',
     args: (cmd) => ['-lc', cmd]
   },
   wsl: {

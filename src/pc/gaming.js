@@ -167,10 +167,8 @@ function findSteamPath() {
     const m = out.match(/SteamPath\s+REG_SZ\s+(.+)/i);
     if (m && fs.existsSync(m[1].trim())) return m[1].trim();
   } catch {}
-  for (const p of ['C:\\Program Files (x86)\\Steam', 'C:\\Program Files\\Steam', 'D:\\Steam', 'D:\\SteamLibrary']) {
-    if (fs.existsSync(p)) return p;
-  }
-  return null;
+  const { programs, onDrives } = require('../paths');
+  return programs('Steam') || onDrives('Steam') || onDrives('SteamLibrary');
 }
 
 function findExeNames(gameDir) {

@@ -11,7 +11,8 @@ const { execFile, spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..', '..');
 const GPU_EXE = path.join(ROOT, 'data', 'gpu-ctl.exe');
 const ICUE_EXE = path.join(ROOT, 'tools', 'iCUESDK', 'iCUESDK', 'redist', 'x64', 'icue-rgb.exe');
-const GPU_BACKUP_DIR = 'D:\\Backup';
+const { gpuProfilesDir, programs } = require('../paths');
+const GPU_BACKUP_DIR = gpuProfilesDir();
 const DEFAULT_XML = 'gpu_settings.xml';
 
 function execJson(exe, args, timeout = 12000) {
@@ -49,11 +50,7 @@ function resolveGpuXml(nameOrPath) {
 
 function hasIcueInstalled() {
   if (!fs.existsSync(ICUE_EXE)) return false;
-  const dirs = [
-    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Corsair'),
-    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Corsair')
-  ];
-  return dirs.some((d) => fs.existsSync(d));
+  return Boolean(programs('Corsair'));
 }
 
 async function gpuStatus() {

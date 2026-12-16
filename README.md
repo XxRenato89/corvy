@@ -270,7 +270,9 @@ Con IA (21:00, si hubo 15+ pedidos nuevos): anota gustos y correcciones en la me
 | `autoEcoMinutes` | Minutos sin uso para entrar en ahorro (0 = apagado) |
 | `morningTime` | Resumen matinal: "auto" (al despertar), "HH:MM" u "off" |
 | `projectsDir` | Carpeta de proyectos (por defecto `~/Desktop/Proyectos` si existe, si no `~/Proyectos`) |
-| `backupDir` | Destino del respaldo diario (por defecto `D:\Respaldos Corvy\Proyectos` si existe, si no `~/Respaldos Corvy`) |
+| `backupDir` | Destino del respaldo diario (por defecto `Respaldos Corvy\Proyectos` si existe en algún disco, si no `~/Respaldos Corvy`) |
+| `dbSnapDir` | Respaldos de bases de datos (por defecto `Respaldos\db` si existe en algún disco, si no `~/Documents/Corvy-DB-Snaps`) |
+| `gpuProfilesDir` | Perfiles XML de la GPU (por defecto `Backup` si existe en algún disco, si no `data/gpu-profiles`) |
 | `whisperPython` | Python con faster-whisper para transcribir (por defecto `python`) |
 | `practicaLugar` | Centro de práctica que va en el informe semanal |
 | `weatherCity` | Ciudad para el clima del resumen (vacío = sin clima) |

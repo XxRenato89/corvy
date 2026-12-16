@@ -19,6 +19,8 @@ const path = require('path');
 const os = require('os');
 const { spawn, execFileSync } = require('child_process');
 
+const { onDrives } = require('../paths');
+
 const ROOT = path.join(__dirname, '..', '..');
 const CFG_FILE = path.join(ROOT, 'data', 'emulators.json');
 const LOG_DIR = path.join(ROOT, 'data', 'emulator-logs');
@@ -30,19 +32,17 @@ function sdkRoot() {
   const candidates = [
     process.env.ANDROID_HOME,
     process.env.ANDROID_SDK_ROOT,
-    'D:\\Android\\Sdk',
-    'C:\\Android\\Sdk',
+    onDrives('Android', 'Sdk'),
     path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Android', 'Sdk')
   ].filter(Boolean);
   return candidates.find((p) => fs.existsSync(p)) || candidates[0] || '';
 }
 
-// Sin ANDROID_AVD_HOME el emulador no ve los AVD de D:\Android\avd (-list-avds sale vacío).
+// Sin ANDROID_AVD_HOME el emulador no ve los AVD guardados en otro disco (D:\Android\avd…) (-list-avds sale vacío).
 function avdHome() {
   const candidates = [
     process.env.ANDROID_AVD_HOME,
-    'D:\\Android\\avd',
-    'C:\\Android\\avd',
+    onDrives('Android', 'avd'),
     path.join(os.homedir(), '.android', 'avd')
   ].filter(Boolean);
   return candidates.find((p) => fs.existsSync(p)) || '';
