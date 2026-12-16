@@ -1,23 +1,27 @@
-# Evita subir carpetas del PC/servidor al compilar mobile/ en Expo EAS Build
+# Evita subir carpetas del PC/servidor al compilar mobile/ en Expo EAS Build.
+# Con / al inicio: solo las carpetas de la raíz (sin ella, "src/" y "assets/" borraban también las de mobile/).
 node_modules/
-mobile/node_modules/
-mobile/.expo/
-mobile/android/
-mobile/ios/
-mobile/dist/
-web/
-tools/
-files/
-data/
-assets/
-docs/
-extension/
-mini-corvy/
-scripts/
-src/
-tray/
-workspace/
-.designs/
+/mobile/node_modules/
+/mobile/.expo/
+/mobile/android/
+/mobile/ios/
+/mobile/dist/
+/web/
+/tools/
+/files/
+/data/
+/assets/
+/docs/
+/extension/
+/mini-corvy/
+/scripts/
+/rust-daemon/
+mobile/modules/*/android/.sherpa/
+mobile/modules/*/android/build/
+/src/
+/tray/
+/workspace/
+/.designs/
 .git/
 *.apk
 *.aab
