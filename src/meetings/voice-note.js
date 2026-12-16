@@ -1,5 +1,6 @@
 /**
- * Corvy — Voz -> texto con Google Speech Recognition (idioma del sistema, <1s) y respaldo local faster-whisper.
+ * Corvy — Voz -> texto. Orden: motor local de Corvy (src/voice, sin internet), faster-whisper si está instalado y,
+ * solo si no hay ninguno o config.voiceCloud es true, Google Speech Recognition (el audio sale del PC).
  *   transcribe(audio) -> texto limpio con vocabulario de Corvy corregido.
  * Uso: node src/meetings/voice-note.js <audio>
  */
@@ -180,9 +181,24 @@ async function transcribeWhisper(audioPath) {
 
 const hasWhisper = () => Boolean(WHISPER_PY && fs.existsSync(WHISPER_PY) && fs.existsSync(SCRIPT));
 
+// Motor local residente: lo conecta bot.js al arrancar (setLocal). Sin instalar, todo sigue como antes.
+let local = null;
+const setLocal = (engine) => { local = engine; };
+
+// Tramos del dictado en vivo: sin la mayúscula ni el punto que el modelo pone a cada pedazo (el panel puntúa por pausas).
+function tidy(text, punctuation) {
+  if (punctuation || !text) return text;
+  const t = text.replace(/[.,;:!?¡¿…]+/g, '').replace(/\s+/g, ' ').trim();
+  return /^\p{Lu}\p{Ll}/u.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t;
+}
+
 // punctuation:false para tramos sueltos del dictado en vivo del PC (prioriza velocidad <1 s con Google).
 // Notas completas y comandos de voz: prioriza Whisper local (beam_size=3 + vocabulario) si está instalado; Google como respaldo.
 async function transcribe(audioPath, { punctuation = true, preferWhisper = punctuation } = {}) {
+  if (local?.installed()) {
+    // Respondió, aunque sea vacío: el audio no sale del PC.
+    try { return tidy(cleanTranscript(await local.transcribe(audioPath)), punctuation); } catch (e) { console.error('Transcripción local:', e.message); }
+  }
   if (preferWhisper && hasWhisper()) {
     try {
       const w = cleanTranscript(await transcribeWhisper(audioPath));
@@ -200,7 +216,7 @@ async function transcribe(audioPath, { punctuation = true, preferWhisper = punct
   return '';
 }
 
-module.exports = { transcribe, transcribeGoogle, transcribeWhisper, fixVocabulary, planCuts, punctuate };
+module.exports = { transcribe, transcribeGoogle, transcribeWhisper, fixVocabulary, planCuts, punctuate, setLocal };
 
 if (require.main === module) {
   const target = process.argv[2];
@@ -217,6 +233,9 @@ if (require.main === module) {
     assert.strictEqual(punctuate([{ text: 'que traten de copiarlo', pauseAfter: 0.3 }, { text: '', pauseAfter: 99 }]), 'Que traten de copiarlo.');
     assert.strictEqual(punctuate([{ text: 'y qué te dijo', pauseAfter: 99 }]), '¿Y qué te dijo?');
     assert.strictEqual(punctuate([{ text: 'hablé de corrido', pauseAfter: 0 }, { text: 'sin parar', pauseAfter: 99 }]), 'Hablé de corrido sin parar.', 'corte a los 14 s: sin coma');
+    assert.strictEqual(tidy('Hola, ¿cómo estás?', false), 'hola cómo estás');
+    assert.strictEqual(tidy('API de prueba.', false), 'API de prueba');
+    assert.strictEqual(tidy('Hola.', true), 'Hola.');
     console.log('OK voice-note.js');
     process.exit(0);
   }

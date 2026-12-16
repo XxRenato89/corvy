@@ -505,7 +505,7 @@ function createPanelHandler(deps) {
     doPowerAction, POWER_ACTIONS, detectRequestedEngine, executeWithEngine, ollamaModels,
     enqueueTask, buildChatPrompt, cleanPlainText, scanAppsAndLinks,
     queue, taskQueue, activeTasks, toolbox, brain, mediaTools, sendJson, readBody,
-    getTunnelUrl, restartBot, browserBridge, getGamingState, getPerfState, meetingManager, events, hardware, gaming, gameToast
+    getTunnelUrl, restartBot, browserBridge, getGamingState, getPerfState, meetingManager, events, hardware, gaming, gameToast, voice
   } = deps;
 
   const AUDIO_DIRS = () => [config.downloadDir, path.join(os.homedir(), 'Downloads')];
@@ -1359,6 +1359,30 @@ self.addEventListener('notificationclick', (e) => {
       }
     }
 
+    // Voz local del PC ("Oye Corvy"): src/voice/voice.js.
+    if (voice && pathname.startsWith('/api/voice/')) {
+      const act = pathname.slice('/api/voice/'.length);
+      if (req.method === 'GET' && act === 'status') return sendJson(res, 200, { ok: true, ...voice.status() });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'Método no permitido.' });
+      const body = JSON.parse(await readBody(req, 32000) || '{}');
+      try {
+        if (act === 'tts') {
+          const wav = await voice.synth(body.text, { voice: body.voice, speed: body.speed });
+          res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': wav.length, 'Cache-Control': 'no-store' });
+          return res.end(wav);
+        }
+        if (act === 'stop') { voice.stop(); return sendJson(res, 200, { ok: true }); }
+        if (act === 'devices') return sendJson(res, 200, { ok: true, mics: await voice.devices() });
+        // Abrir el micrófono, grabar la huella o instalar programas solo se decide sentado frente al PC.
+        if (!isLocalDesktop(req)) return sendJson(res, 403, { ok: false, message: 'Esto se cambia desde el PC donde corre Corvy.' });
+        if (act === 'config') return sendJson(res, 200, { ok: true, ...voice.configure(body) });
+        if (act === 'install') { voice.install(String(body.voice || '')); return sendJson(res, 200, { ok: true, ...voice.status() }); }
+        if (act === 'train') { await voice.train(body.kind === 'voz' ? 'voz' : 'palabra', body.on !== false); return sendJson(res, 200, { ok: true }); }
+        if (act === 'forget') { await voice.forget(); return sendJson(res, 200, { ok: true, message: 'Borré tu huella de voz.' }); }
+      } catch (e) { return sendJson(res, 400, { ok: false, message: e.message }); }
+      return sendJson(res, 404, { ok: false, message: 'Acción de voz desconocida.' });
+    }
+
     if (req.method === 'GET' && pathname === '/api/events') {
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -1374,8 +1398,11 @@ self.addEventListener('notificationclick', (e) => {
         if (gs?.active && item.kind !== 'alert') return;
         try { res.write(`event: notify\ndata: ${JSON.stringify(item)}\n\n`); } catch {}
       });
+      const sendVoice = (s) => { try { res.write(`event: voice\ndata: ${JSON.stringify(s)}\n\n`); } catch {} };
+      const offVoice = voice ? voice.onState(sendVoice) : () => {};
+      if (voice) sendVoice(voice.status());
       const ping = setInterval(() => { try { res.write(':ping\n\n'); } catch {} }, 25000);
-      req.on('close', () => { clearInterval(ping); off(); activityClients.delete(res); });
+      req.on('close', () => { clearInterval(ping); off(); offVoice(); activityClients.delete(res); });
       return;
     }
 
