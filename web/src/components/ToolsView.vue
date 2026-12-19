@@ -11,14 +11,13 @@
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex gap-1.5 overflow-x-auto" role="tablist" aria-label="Filtrar herramientas">
+      <div class="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar herramientas">
         <button
           v-for="f in FILTERS"
           :key="f"
           type="button"
-          role="tab"
-          :aria-selected="filter === f"
-          class="min-h-9 px-4 rounded-full border text-ui font-medium whitespace-nowrap cursor-pointer transition-colors"
+          :aria-pressed="filter === f"
+          class="min-h-11 px-3 rounded-full border text-sm font-medium cursor-pointer transition-colors"
           :class="filter === f ? 'border-primary bg-soft text-foreground font-semibold' : 'border-border bg-transparent text-subtle hover:text-foreground'"
           @click="filter = f"
         >{{ f }}</button>
@@ -26,7 +25,7 @@
       <span class="text-xs text-muted-foreground">Un aliado para cada idea</span>
     </div>
 
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3.5">
       <button
         v-for="t in shown"
         :key="t.name"
@@ -34,7 +33,7 @@
         class="group flex flex-col gap-3 p-5 md:p-6 rounded-xl border border-border bg-surface-2 text-left cursor-pointer hover:border-border-strong hover:bg-surface transition-colors"
         @click="useTool(t)"
       >
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="grid place-items-center w-11 h-11 rounded-lg" :class="t.tone"><component :is="t.icon" class="size-5.5" aria-hidden="true" /></span>
           <span class="px-2.5 py-1 rounded-full border border-border text-2xs text-muted-foreground">{{ t.category }}</span>
         </div>
@@ -59,11 +58,12 @@
         <span v-if="studioBackend" class="px-2.5 py-1 rounded-full border border-border text-2xs text-muted-foreground">Motor: {{ studioBackend }}</span>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div class="grid grid-cols-1 @2xl/panel:grid-cols-2 gap-4">
         <form class="flex flex-col gap-2.5" @submit.prevent="runImage">
-          <label class="text-xs font-medium text-muted-foreground">Generar imagen</label>
+          <label for="tool-image" class="text-sm font-medium text-muted-foreground">Generar imagen</label>
           <div class="flex gap-2">
             <input
+              id="tool-image"
               v-model="imgPrompt"
               type="text"
               placeholder="Ej: Un cuervo minimalista estilo neón"
@@ -84,9 +84,10 @@
         </form>
 
         <form class="flex flex-col gap-2.5" @submit.prevent="runTts">
-          <label class="text-xs font-medium text-muted-foreground">Texto a voz (WAV)</label>
+          <label for="tool-tts" class="text-sm font-medium text-muted-foreground">Texto a voz (WAV)</label>
           <div class="flex gap-2">
             <input
+              id="tool-tts"
               v-model="ttsText"
               type="text"
               placeholder="Ej: Buenos días, aquí tienes tu resumen."

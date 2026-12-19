@@ -8,7 +8,7 @@
           Agenda <em>y calendario</em>
         </h2>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
           class="min-h-9.5 px-3.5 rounded-sm border border-border bg-surface md:bg-surface-2 text-foreground text-ui font-medium cursor-pointer"
@@ -28,30 +28,30 @@
     </div>
 
     <!-- Grid superior Console: Calendario (Lu Ma Mi Ju Vi Sá Do) + Próximo compromiso -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 md:gap-4">
+    <div class="grid grid-cols-1 @min-[49rem]/panel:grid-cols-2 gap-3.5 md:gap-4">
       <!-- Calendario mensual Console -->
       <div class="p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg">
-        <div class="flex items-center justify-between gap-3 mb-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h3 class="m-0 text-md md:text-base font-semibold lowercase">{{ calMonthLabel }}</h3>
           <div class="flex items-center gap-1">
-            <button type="button" class="min-h-7 px-2 rounded-sm border border-border bg-background text-xs font-mono tabular-nums cursor-pointer" @click="shiftMonth(-1)">‹</button>
-            <button type="button" class="min-h-7 px-2.5 rounded-sm border border-border bg-background text-xs cursor-pointer" @click="resetMonth">Hoy</button>
-            <button type="button" class="min-h-7 px-2 rounded-sm border border-border bg-background text-xs font-mono tabular-nums cursor-pointer" @click="shiftMonth(1)">›</button>
+            <button type="button" class="size-11 rounded-lg border border-border bg-background text-base" aria-label="Mes anterior" @click="shiftMonth(-1)">‹</button>
+            <button type="button" class="min-h-11 px-2.5 rounded-lg border border-border bg-background text-sm" @click="resetMonth">Hoy</button>
+            <button type="button" class="size-11 rounded-lg border border-border bg-background text-base" aria-label="Mes siguiente" @click="shiftMonth(1)">›</button>
           </div>
         </div>
 
-        <div class="grid grid-cols-7 gap-1.5 text-center text-xs text-muted-foreground font-medium pb-1.5">
+        <div class="grid grid-cols-7 gap-0.5 @sm/panel:gap-1.5 text-center text-xs text-muted-foreground font-medium pb-1.5">
           <div v-for="d in ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do']" :key="d">{{ d }}</div>
         </div>
 
-        <div class="grid grid-cols-7 gap-1.5 text-center text-ui">
+        <div class="grid grid-cols-7 gap-0.5 @sm/panel:gap-1.5 text-center text-sm">
           <button
             v-for="cell in calendarCells"
             :key="cell.key"
             type="button"
-            class="min-h-8.5 flex flex-col items-center justify-center rounded-sm tabular-nums cursor-pointer transition-colors"
+            class="min-h-11 min-w-0 flex flex-col items-center justify-center rounded-sm tabular-nums cursor-pointer transition-colors"
             :class="[
-              cell.outside ? 'opacity-30' : '',
+              cell.outside ? 'text-muted-foreground' : '',
               cell.isToday
                 ? 'bg-primary text-primary-foreground font-semibold border border-primary'
                 : selectedDayKey === cell.dateKey
@@ -61,6 +61,7 @@
                     : 'bg-transparent border border-transparent text-foreground hover:bg-background'
             ]"
             @click="selectedDayKey = selectedDayKey === cell.dateKey ? '' : cell.dateKey"
+            :aria-pressed="selectedDayKey === cell.dateKey"
           >
             <span>{{ cell.day }}</span>
           </button>

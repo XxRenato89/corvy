@@ -17,8 +17,8 @@
     <p v-if="!p" class="text-ui text-muted-foreground">Cargando…</p>
     <template v-else>
       <!-- Cifras rápidas -->
-      <div class="grid grid-cols-3 gap-3">
-        <div v-for="s in stats" :key="s.label" class="p-4 md:p-5 rounded-xl border border-border bg-surface-2">
+      <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7.5rem),1fr))] gap-2 @lg/panel:gap-3">
+        <div v-for="s in stats" :key="s.label" class="min-w-0 p-3 @lg/panel:p-5 rounded-xl border border-border bg-surface-2">
           <div class="font-display text-[28px] md:text-[32px] leading-none font-semibold tabular-nums">{{ s.value }}</div>
           <div class="mt-1.5 text-xs text-muted-foreground">{{ s.label }}</div>
         </div>
@@ -29,14 +29,14 @@
         <h3 id="pf-ideas" class="m-0 flex items-center gap-2 text-sm font-semibold"><Sparkles class="size-4 text-primary" aria-hidden="true" /> Detecté esto en lo que me pides</h3>
         <ul class="m-0 mt-3 p-0 list-none flex flex-col gap-2">
           <li v-for="i in p.ideas" :key="i.id" class="flex flex-wrap items-center gap-3 p-3 rounded-lg bg-surface-2 border border-border">
-            <span class="flex-1 min-w-48 text-ui">{{ i.text }}</span>
+            <span class="flex-1 basis-48 min-w-0 text-sm">{{ i.text }}</span>
             <Button size="sm" @click="idea('accept_idea', i.id)">Sí, guárdalo</Button>
             <Button size="sm" variant="ghost" @click="idea('dismiss_idea', i.id)">No</Button>
           </li>
         </ul>
       </section>
 
-      <div class="grid gap-5 xl:grid-cols-[minmax(0,380px)_1fr] items-start">
+      <div class="grid grid-cols-1 gap-4 @min-[52rem]/panel:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start">
         <!-- Columna izquierda: identidad, funciones, atajos y rutinas -->
         <div class="flex flex-col gap-5">
           <section class="p-5 rounded-xl border border-border bg-surface-2" aria-labelledby="pf-who">

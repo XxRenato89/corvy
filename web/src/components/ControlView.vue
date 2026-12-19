@@ -22,9 +22,9 @@
     </div>
 
     <!-- Dispositivos: PC y celular -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="grid grid-cols-1 @min-[50rem]/panel:grid-cols-2 gap-4">
       <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-label="PC con Windows">
-        <div class="flex items-center gap-3.5">
+        <div class="flex flex-wrap items-center gap-2.5">
           <span class="grid place-items-center w-12 h-12 shrink-0 rounded-xl bg-soft text-primary"><MonitorIcon class="size-6" aria-hidden="true" /></span>
           <div class="min-w-0 flex-1">
             <div class="text-xs text-muted-foreground">Estación Windows</div>
@@ -32,7 +32,7 @@
           </div>
           <span class="px-2.5 py-1 rounded-full bg-soft-cool text-cool text-2xs font-semibold tabular-nums whitespace-nowrap">{{ store.status ? `${store.status.uptimeHours} h encendido` : 'Activo' }}</span>
         </div>
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+        <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6rem),1fr))] gap-2.5">
           <button type="button" :class="TILE" @click="runSystemAction('lock')"><Lock class="size-5" aria-hidden="true" /> Bloquear</button>
           <button type="button" :class="TILE" @click="runSystemAction('screenoff')"><MonitorOff class="size-5" aria-hidden="true" /> Apagar pantalla</button>
           <button type="button" :class="TILE" @click="takeScreenshot"><Camera class="size-5" aria-hidden="true" /> Captura</button>
@@ -60,7 +60,7 @@
     </div>
 
     <!-- Multimedia: controles de reproductor -->
-    <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col sm:flex-row sm:items-center justify-between gap-5" aria-label="Multimedia del PC">
+    <section class="p-4 @lg/panel:p-6 rounded-xl border border-border bg-surface-2 flex flex-col @3xl/panel:flex-row @3xl/panel:items-center justify-between gap-4" aria-label="Multimedia del PC">
       <div class="flex items-center gap-3.5">
         <span class="grid place-items-center w-12 h-12 shrink-0 rounded-xl bg-tertiary text-tertiary-foreground"><Music class="size-6" aria-hidden="true" /></span>
         <div>
@@ -68,11 +68,11 @@
           <span class="text-xs text-muted-foreground">Teclas directas · 0 tokens</span>
         </div>
       </div>
-      <div class="flex items-center justify-center gap-2.5">
+      <div class="flex flex-wrap items-center gap-2 @lg/panel:gap-2.5">
         <button type="button" :class="ROUND" aria-label="Anterior" title="Anterior" @click="sendMediaKey('prev')"><SkipBack class="size-5" aria-hidden="true" /></button>
         <button type="button" class="grid place-items-center w-14 h-14 rounded-full border-0 bg-primary text-primary-foreground cursor-pointer hover:brightness-110" aria-label="Reproducir o pausar" title="Play / Pausa" @click="sendMediaKey('play_pause')"><Play class="size-6" aria-hidden="true" /></button>
         <button type="button" :class="ROUND" aria-label="Siguiente" title="Siguiente" @click="sendMediaKey('next')"><SkipForward class="size-5" aria-hidden="true" /></button>
-        <span class="w-px h-8 mx-2 bg-border" aria-hidden="true"></span>
+        <span class="hidden @lg/panel:block w-px h-8 mx-2 bg-border" aria-hidden="true"></span>
         <button type="button" :class="ROUND" aria-label="Bajar volumen" title="Bajar volumen" @click="sendMediaKey('volume_down')"><Volume1 class="size-5" aria-hidden="true" /></button>
         <button type="button" :class="ROUND" aria-label="Silenciar" title="Silenciar" @click="sendMediaKey('volume_mute')"><VolumeX class="size-5" aria-hidden="true" /></button>
         <button type="button" :class="ROUND" aria-label="Subir volumen" title="Subir volumen" @click="sendMediaKey('volume_up')"><Volume2 class="size-5" aria-hidden="true" /></button>
@@ -80,7 +80,7 @@
     </section>
 
     <!-- Hardware: GPU y luces RGB (solo si están presentes en este PC) -->
-    <div v-if="showGpuCard || showRgbCard" :class="showGpuCard && showRgbCard ? 'grid grid-cols-1 lg:grid-cols-2 gap-4' : 'grid grid-cols-1 gap-4'">
+    <div v-if="showGpuCard || showRgbCard" class="grid grid-cols-1 gap-4" :class="showGpuCard && showRgbCard && '@min-[50rem]/panel:grid-cols-2'">
       <section v-if="showGpuCard" class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-4" aria-label="Tarjeta de video">
         <div class="flex items-center gap-3.5">
           <span class="grid place-items-center w-11 h-11 shrink-0 rounded-xl bg-soft text-primary"><Cpu class="size-5.5" aria-hidden="true" /></span>
@@ -96,7 +96,7 @@
             v-model="selectedXml"
             :options="gpuProfiles.map((p) => ({ value: p.name, label: p.name }))"
             aria-label="Perfil XML de GPU"
-            class="flex-1 min-w-44"
+            class="flex-1 basis-44 min-w-0"
           />
           <button v-if="gpuProfiles.length" type="button" class="min-h-10 px-4 rounded-lg bg-primary text-primary-foreground text-ui font-semibold cursor-pointer hover:brightness-110 disabled:opacity-50" :disabled="hwBusy || !selectedXml" @click="runHardware('gpu_apply', selectedXml)">Aplicar perfil</button>
           <button type="button" class="min-h-10 px-3.5 rounded-lg border border-border bg-surface text-ui font-medium text-foreground cursor-pointer hover:border-border-strong disabled:opacity-50" :disabled="hwBusy" @click="runHardware('gpu_default')">Default</button>
@@ -128,7 +128,7 @@
     <GamingCard />
 
     <!-- Ventanas y portapapeles -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="grid grid-cols-1 @min-[50rem]/panel:grid-cols-2 gap-4">
       <section class="p-5 md:p-6 rounded-xl border border-border bg-surface-2 flex flex-col gap-3.5" aria-label="Ventanas de Windows">
         <div class="flex items-center justify-between gap-3">
           <h3 class="m-0 flex items-center gap-2 font-display text-lg font-semibold"><AppWindow class="size-5 text-primary" aria-hidden="true" /> Ventanas abiertas</h3>

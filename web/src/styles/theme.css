@@ -150,6 +150,7 @@
     -webkit-font-smoothing: antialiased;
   }
   button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   ::selection { background: var(--col-3); color: var(--col-3-ink); }
 }
 
@@ -185,4 +186,7 @@ input[type="range"].fader::-webkit-slider-thumb {
 /* Texto de "Pensando…" con un brillo que avanza (se queda quieto si se pide menos movimiento). */
 .shimmer-text { background: linear-gradient(90deg, var(--color-muted-foreground) 30%, var(--color-foreground) 50%, var(--color-muted-foreground) 70%); background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 2.2s linear infinite; }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
-@media (prefers-reduced-motion: reduce) { .shimmer-text { animation: none; color: var(--color-foreground); background: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .shimmer-text { animation: none; color: var(--color-foreground); background: none; }
+  .caret::after, .caret-md > :last-child::after { animation: none; }
+}

@@ -1,6 +1,6 @@
 <template>
   <div
-    class="flex gap-3 flex-1 min-h-0 min-w-0 relative"
+    class="@container/chat relative flex flex-1 min-h-0 min-w-0 gap-3 [@media(max-height:440px)]:min-h-64"
     @paste="onPaste"
     @dragenter.prevent="onDragEnter"
     @dragover.prevent="onDragOver"
@@ -14,33 +14,35 @@
       <Paperclip class="size-7 text-primary" aria-hidden="true" />
       <div class="text-sm font-semibold text-foreground text-center px-4">Suelta archivos, imágenes o documentos aquí</div>
     </div>
-    <!-- Backdrop para cajones (Conversaciones / Contexto) -->
-    <div
-      v-if="sideOpen || inspectorOpen"
-      class="fixed inset-0 bg-black/60 z-40"
-      @click="sideOpen = false; inspectorOpen = false"
-    ></div>
-
     <!-- Conversaciones: columna al lado del chat en pantallas grandes; cajón en las chicas (o con la lupa del menú) -->
-    <aside class="hidden lg:flex w-72 shrink-0 min-h-0 flex-col rounded-xl border border-border bg-surface-2 overflow-hidden" aria-label="Conversaciones">
+    <aside class="hidden @min-[61rem]/chat:flex w-60 @min-[75rem]/chat:w-72 shrink-0 min-h-0 flex-col rounded-xl border border-border bg-surface-2 overflow-hidden" aria-label="Conversaciones">
       <ConversationList :threads="threads" :active-id="activeId" :counts="threadCounts" @create="newThread()" @select="selectThread" @delete="deleteThread" />
     </aside>
-    <aside
-      v-if="sideOpen"
-      class="w-[min(20rem,88vw)] bg-surface border-r border-border flex flex-col z-50 fixed inset-y-0 left-0 shadow-xl"
+    <dialog
+      ref="sideDialog"
+      class="fixed inset-y-0 left-0 right-auto m-0 h-dvh max-h-none w-[min(22rem,calc(100vw-2rem))] max-w-none border-r border-border bg-surface text-foreground shadow-xl backdrop:bg-black/65"
       aria-label="Conversaciones"
+      @close="sideOpen = false"
+      @click.self="sideOpen = false"
     >
-      <ConversationList :threads="threads" :active-id="activeId" :counts="threadCounts" @create="newThread()" @select="selectThread" @delete="deleteThread" />
-    </aside>
+      <div class="flex h-full min-h-0 flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
+        <button type="button" autofocus :class="[ICON_BTN, 'self-end m-1']" aria-label="Cerrar conversaciones" @click="sideOpen = false"><X class="size-5" aria-hidden="true" /></button>
+        <ConversationList :threads="threads" :active-id="activeId" :counts="threadCounts" @create="newThread()" @select="selectThread" @delete="deleteThread" />
+      </div>
+    </dialog>
 
     <!-- CAJÓN INSPECTOR DE CONTEXTO -->
-    <aside
-      v-if="inspectorOpen"
-      class="w-[min(18rem,85vw)] bg-surface-2 border-l border-border p-4 flex flex-col gap-3 z-50 fixed inset-y-0 right-0 overflow-y-auto"
+    <dialog
+      ref="inspectorDialog"
+      class="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(22rem,calc(100vw-2rem))] max-w-none border-l border-border bg-surface-2 text-foreground shadow-xl backdrop:bg-black/65"
+      aria-labelledby="chat-context-title"
+      @close="inspectorOpen = false"
+      @click.self="inspectorOpen = false"
     >
+      <div class="flex min-h-full flex-col gap-3 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
       <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold">Contexto del hilo</span>
-        <Button variant="ghost" size="iconSm" type="button" aria-label="Cerrar contexto" title="Cerrar" @click="inspectorOpen = false">
+        <h2 id="chat-context-title" class="m-0 text-base font-semibold">Contexto del hilo</h2>
+        <Button variant="ghost" size="iconSm" class="size-11 shrink-0" type="button" autofocus aria-label="Cerrar contexto" title="Cerrar" @click="inspectorOpen = false">
           <X class="size-4" aria-hidden="true" />
         </Button>
       </div>
@@ -64,7 +66,7 @@
             :href="downloadHref(f)"
             :download="isPreviewableFile(f) ? undefined : baseName(f)"
             class="font-mono tabular-nums text-2xs text-primary underline break-all cursor-pointer"
-            @click="onFileLinkClick($event, f)"
+          @click="inspectorOpen = false; onFileLinkClick($event, f)"
           >{{ baseName(f) }}</a>
         </div>
         <div v-else class="font-mono tabular-nums text-2xs text-muted-foreground">Ningún archivo vinculado aún.</div>
@@ -76,12 +78,13 @@
         :class="clearConfirm ? 'border-bad bg-bad text-background font-semibold' : 'border-bad/40 bg-transparent text-bad'"
         @click="askClearThread"
       >{{ clearConfirm ? 'Toca de nuevo para vaciar' : 'Vaciar historial de este hilo' }}</button>
-    </aside>
+      </div>
+    </dialog>
 
-    <section class="flex flex-col gap-2 md:gap-3 flex-1 min-h-0 min-w-0" :class="isEmpty ? 'overflow-y-auto' : ''">
+    <section class="@container/thread flex flex-col gap-2 @lg/thread:gap-3 flex-1 min-h-0 min-w-0">
     <!-- Cabecera compacta: una sola fila; el motor pasa a Contexto en pantallas chicas -->
-    <header class="flex items-center gap-0.5 shrink-0 min-w-0" :class="isEmpty ? 'md:hidden' : ''">
-      <Button variant="ghost" size="iconSm" class="lg:hidden" type="button" :aria-label="`Conversaciones (${threads.length})`" title="Conversaciones" @click="sideOpen = true">
+    <header class="flex items-center gap-0.5 shrink-0 min-w-0 rounded-xl border border-border bg-surface px-1 @lg/thread:px-3">
+      <Button variant="ghost" size="iconSm" class="size-11 shrink-0 @min-[61rem]/chat:hidden" type="button" aria-haspopup="dialog" :aria-expanded="sideOpen" :aria-label="`Conversaciones (${threads.length})`" title="Conversaciones" @click="sideOpen = true">
         <Menu class="size-4.5" aria-hidden="true" />
       </Button>
       <input
@@ -98,7 +101,7 @@
       <button
         v-else
         type="button"
-        class="flex-1 min-w-0 text-left px-1.5 py-1 rounded-sm hover:bg-surface bg-transparent border-0 text-foreground cursor-pointer"
+        class="flex-1 min-w-0 min-h-11 text-left px-2 py-1 rounded-lg hover:bg-surface-2 bg-transparent border-0 text-foreground cursor-pointer focus-visible:outline-2 focus-visible:outline-ring"
         @click="renameThread"
         title="Toca para renombrar"
       >
@@ -106,11 +109,12 @@
           {{ activeTitle }}
         </h2>
       </button>
-      <span class="hidden lg:block max-w-44 truncate font-mono tabular-nums text-xs text-cool px-1.5">{{ defaultEngineLabel }}</span>
+      <span class="hidden @2xl/thread:block max-w-44 truncate font-mono tabular-nums text-xs text-cool px-1.5">{{ defaultEngineLabel }}</span>
       <Button
         variant="ghost"
         size="iconSm"
         type="button"
+        class="size-11 shrink-0"
         :class="ttsEnabled ? 'bg-soft text-primary' : 'text-muted-foreground'"
         :aria-pressed="ttsEnabled"
         aria-label="Leer respuestas en voz"
@@ -119,70 +123,103 @@
       >
         <component :is="ttsEnabled ? Volume2 : VolumeX" class="size-4.5" aria-hidden="true" />
       </Button>
-      <Button variant="ghost" size="iconSm" type="button" class="text-muted-foreground" :aria-label="`Contexto del hilo (${threadActions.length} acciones)`" title="Contexto del hilo" @click="inspectorOpen = true">
+      <Button variant="ghost" size="iconSm" type="button" class="size-11 shrink-0 text-muted-foreground" aria-haspopup="dialog" :aria-expanded="inspectorOpen" :aria-label="`Contexto del hilo (${threadActions.length} acciones)`" title="Contexto del hilo" @click="inspectorOpen = true">
         <Info class="size-4.5" aria-hidden="true" />
       </Button>
-      <Button variant="ghost" size="iconSm" type="button" aria-label="Nuevo chat" title="Nuevo chat" @click="newThread()">
+      <Button variant="ghost" size="iconSm" class="size-11 shrink-0" type="button" aria-label="Nuevo chat" title="Nuevo chat" @click="newThread()">
         <SquarePen class="size-4.5" aria-hidden="true" />
       </Button>
     </header>
 
     <!-- Feed de mensajes: el único bloque que hace scroll -->
-    <div class="relative min-w-0 flex" :class="isEmpty ? 'flex-1 min-h-0 md:flex-none md:shrink-0 md:mt-auto' : 'flex-1 min-h-0'">
+    <div class="relative min-w-0 flex flex-1 min-h-0">
     <div
       ref="logEl"
-      class="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-2.5 md:p-5 text-foreground"
+      class="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain p-1.5 @lg/thread:p-4 text-foreground"
+      tabindex="0"
+      aria-label="Historial de mensajes"
       @scroll.passive="onLogScroll"
     >
-    <div class="w-full max-w-4xl min-h-full mx-auto flex flex-col gap-3.5 md:gap-5">
+    <div class="w-full max-w-4xl min-h-full mx-auto flex flex-col gap-4 @lg/thread:gap-6">
       <!-- Bienvenida del diseño: emblema, titular con itálica serif y tarjetas para empezar -->
-      <div v-if="isEmpty" class="m-auto md:mt-0 max-w-2xl w-full text-center pt-4 md:pt-8 flex flex-col items-center gap-4">
-        <div class="relative w-36 h-28 hidden sm:block" aria-hidden="true">
+      <div v-if="isEmpty" class="m-auto max-w-3xl w-full text-center py-3 @lg/thread:py-8 flex flex-col items-center gap-3">
+        <div class="relative w-36 h-28 hidden @lg/thread:block" aria-hidden="true">
           <span class="absolute left-0 top-7 w-34 h-16 rounded-[50%] border border-border -rotate-[35deg]"></span>
           <span class="absolute left-3 top-9 w-30 h-12 rounded-[50%] border border-border rotate-[20deg]"></span>
           <!-- El logo de Corvy en el emblema (va derecho aunque el cuadro esté girado) -->
           <span class="absolute left-9.5 top-6 grid place-items-center w-17 h-17 rounded-[23px] -rotate-[9deg] overflow-hidden bg-tertiary shadow-[inset_0_0_0_1px_var(--border-strong)]">
-            <img :src="LOGO" alt="" class="w-full h-full object-cover rotate-[9deg] scale-110">
+            <Sparkles class="size-7 text-primary" />
+            <img v-if="!logoFailed" :src="LOGO" alt="" class="absolute inset-0 w-full h-full object-cover rotate-[9deg] scale-110" @error="logoFailed = true">
           </span>
           <span class="absolute right-3 top-3 w-2 h-2 rounded-full bg-[#c4a8d8]"></span>
           <span class="absolute left-2 bottom-8 w-1.5 h-1.5 rounded-full bg-serif"></span>
           <span class="absolute right-6 bottom-3 text-sm leading-none text-serif">+</span>
         </div>
         <span class="eyebrow">Un espacio, infinitas ideas</span>
-        <h1 class="headline m-0 text-[40px] md:text-[60px] text-foreground">
+        <h1 class="headline m-0 text-[clamp(1.85rem,6cqi,3.75rem)] text-foreground">
           Tu próxima gran idea.<br><em>Empieza por aquí.</em>
         </h1>
         <p class="m-0 max-w-lg text-sm md:text-[15px] leading-relaxed text-muted-foreground">
           Hola{{ store.ownerName ? `, ${store.ownerName.split(' ')[0]}` : '' }}. Una pregunta, un plan o eso que todavía no tiene nombre.<br class="hidden md:inline">
           Tú pones la chispa. Juntos hacemos el resto.
         </p>
+        <section class="mt-2 @lg/thread:mt-4 w-full text-left" aria-label="Para empezar">
+          <h2 class="m-0 mb-2 text-sm font-semibold text-muted-foreground">Ideas para empezar</h2>
+          <div class="grid grid-cols-1 @2xl/thread:grid-cols-3 gap-2">
+            <button
+              v-for="st in starters"
+              :key="st.title"
+              type="button"
+              class="group flex items-center gap-2.5 min-w-0 min-h-11 rounded-xl border border-border bg-surface-2 p-2.5 text-left hover:border-border-strong @2xl/thread:flex-col @2xl/thread:items-start @2xl/thread:p-4"
+              @click="sendQuick(st.prompt)"
+            >
+              <span class="grid place-items-center size-8 shrink-0 rounded-lg" :class="st.tone"><component :is="st.icon" class="size-4" aria-hidden="true" /></span>
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-semibold text-foreground">{{ st.title }}</span>
+                <span class="hidden @2xl/thread:block mt-1 text-sm text-muted-foreground">{{ st.text }}</span>
+              </span>
+              <ArrowUpRight class="size-4 shrink-0 text-muted-foreground group-hover:text-foreground @2xl/thread:hidden" aria-hidden="true" />
+            </button>
+          </div>
+        </section>
       </div>
 
-      <div
+      <article
         v-for="(m, idx) in displayedMessages"
         :key="msgKey(m, idx)"
-        class="group shrink-0 min-w-0 text-sm leading-relaxed [overflow-wrap:anywhere]"
-        :class="m.role === 'user' ? 'self-end flex flex-col items-end max-w-[90%] md:max-w-[72%]' : 'self-start w-full flex gap-2 sm:gap-3'"
+        class="shrink-0 min-w-0 text-sm leading-relaxed [overflow-wrap:anywhere]"
+        :aria-label="m.role === 'user' ? 'Tu mensaje' : 'Respuesta de Corvy'"
+        :class="m.role === 'user' ? 'self-end max-w-[95%] @xl/thread:max-w-[75%]' : 'self-start w-full'"
       >
-        <img v-if="m.role === 'bot'" :src="LOGO" alt="" class="size-7 sm:size-8 shrink-0 rounded-full object-cover ring-1 ring-border mt-0.5" :class="m.streaming && 'ring-2 ring-primary/60'">
-        <div class="min-w-0" :class="m.role === 'bot' ? 'flex-1' : 'flex flex-col items-end'">
+        <div v-if="m.role === 'user'" class="mb-1.5 flex flex-wrap items-baseline justify-end gap-x-2 px-1 text-sm">
+          <span v-if="m.meta" class="text-muted-foreground tabular-nums">{{ m.meta }}</span>
+          <span class="font-semibold text-foreground">Tú</span>
+        </div>
+        <div
+          class="min-w-0"
+          :class="m.role === 'bot' ? 'rounded-2xl rounded-tl-md border border-border bg-surface p-3 @xl/thread:p-5' : 'flex flex-col items-end rounded-2xl rounded-tr-md border border-primary/30 bg-soft px-3 py-2 @xl/thread:px-4'"
+        >
         <!-- Cabecera de Corvy: nombre del agente activo en tiempo real, modelo y tipo de trabajo -->
-        <div v-if="m.role === 'bot'" class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1.5 text-xs">
+        <div v-if="m.role === 'bot'" class="mb-3 flex flex-wrap items-center gap-2 border-b border-border pb-3 text-sm">
+          <span class="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg bg-soft text-primary" aria-hidden="true">
+            <Sparkles class="size-4" />
+            <img v-if="!logoFailed" :src="LOGO" alt="" class="absolute inset-0 size-full object-cover" @error="logoFailed = true">
+          </span>
           <span class="font-semibold text-foreground">{{ m.streaming && m.activeAgent?.title ? m.activeAgent.title : 'Corvy' }}</span>
           <span
             v-if="m.streaming && m.activeAgent?.slug && m.activeAgent.slug !== 'corvy'"
-            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-soft text-primary text-2xs font-semibold"
+            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-soft text-primary text-xs font-semibold"
           >
-            <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" aria-hidden="true"></span>
+            <span class="w-1.5 h-1.5 rounded-full bg-primary motion-safe:animate-pulse" aria-hidden="true"></span>
             Agente activo
           </span>
-          <span v-if="metaModel(m)" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary text-2xs font-medium">
+          <span v-if="metaModel(m)" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-soft text-primary text-xs font-medium">
             <Sparkles class="size-3" aria-hidden="true" />{{ metaModel(m) }}
           </span>
-          <span v-if="metaTask(m)" class="text-2xs text-muted-foreground">{{ metaTask(m) }}</span>
+          <span v-if="metaTask(m)" class="rounded-full border border-border px-2 py-0.5 text-xs text-subtle">{{ metaTask(m) }}</span>
         </div>
 
-        <div v-if="m.role === 'user' && (m.displayText || imagesOf(m).length || chipFiles(m).length)" class="rounded-2xl rounded-br-md px-4 py-3 bg-primary/15 border border-primary/25 text-foreground">
+        <div v-if="m.role === 'user' && m.displayText" class="max-w-full self-start text-foreground">
           <template v-if="m.displayText">
             <div
               class="whitespace-pre-wrap"
@@ -191,7 +228,7 @@
             <button
               v-if="isLong(m)"
               type="button"
-              class="mt-1 min-h-7 px-0 bg-transparent border-0 text-xs font-semibold text-primary cursor-pointer"
+              class="min-h-11 rounded-sm px-1 bg-transparent border-0 text-sm font-semibold text-serif cursor-pointer focus-visible:outline-2 focus-visible:outline-ring"
               :aria-expanded="expanded.has(msgKey(m, idx))"
               @click="toggleExpanded(msgKey(m, idx))"
             >{{ expanded.has(msgKey(m, idx)) ? 'Ver menos' : 'Ver más' }}</button>
@@ -321,13 +358,13 @@
           </template>
         </div>
 
-        <div v-if="m.options?.length && !m.streaming" class="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2 whitespace-normal">
+        <div v-if="m.options?.length && !m.streaming" class="mt-3 grid grid-cols-1 @sm/thread:grid-cols-2 @2xl/thread:grid-cols-3 gap-2 whitespace-normal">
           <button
             v-for="o in m.options"
             :key="o.url"
             type="button"
             class="text-left rounded-xl overflow-hidden border bg-surface cursor-pointer hover:border-primary/50 transition-colors"
-            :class="o.chosen ? 'col-span-2 sm:col-span-3 border-primary ring-1 ring-primary/40' : 'border-border'"
+            :class="o.chosen ? 'col-span-full border-primary ring-1 ring-primary/40' : 'border-border'"
             :disabled="o.opening"
             @click="playOption(o)"
           >
@@ -387,8 +424,7 @@
                   <Check v-if="qq.multi && m.answers[qi].picked.includes(o.label)" class="size-3" />
                   <span v-else-if="!qq.multi && m.answers[qi].picked.includes(o.label)" class="w-1.5 h-1.5 rounded-full bg-primary-foreground"></span>
                 </span>
-                <span class="flex-1 min-w-0 leading-snug">{{ o.label }}</span>
-                <span v-if="o.recommended" class="shrink-0 text-2xs font-medium text-primary">Recomendado</span>
+                <span class="flex-1 min-w-0 leading-snug">{{ o.label }}<span v-if="o.recommended" class="block mt-0.5 text-xs font-medium text-primary">Recomendado</span></span>
                 <span class="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/70">{{ oi + 1 }}</span>
               </button>
               <label
@@ -441,9 +477,8 @@
           </ul>
         </details>
 
-        <div class="mt-1.5 text-2xs text-muted-foreground flex items-center gap-2" :class="m.role === 'user' ? 'flex-row-reverse' : 'justify-between'">
-          <span v-if="m.role === 'user'" class="tabular-nums px-1">{{ m.meta }}</span>
-          <span v-if="!m.streaming" class="shrink-0 inline-flex items-center gap-0.5 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+        <div v-if="!m.streaming" class="mt-2 flex flex-wrap items-center gap-1" :class="m.role === 'user' ? 'justify-end' : 'border-t border-border pt-2'">
+          <span class="inline-flex max-w-full flex-wrap items-center">
             <button
               v-if="m.role === 'user' && m.displayText"
               type="button"
@@ -468,6 +503,7 @@
               type="button"
               :class="[ICON_BTN, playingMsgId === m.id && '!text-primary']"
               aria-label="Escuchar respuesta"
+              :aria-pressed="playingMsgId === m.id"
               title="Escuchar respuesta"
               @click="speakBotMessage(m)"
             >
@@ -504,7 +540,7 @@
           </button>
         </form>
         </div>
-      </div>
+      </article>
     </div>
     </div>
     <button
@@ -521,7 +557,7 @@
 
     <!-- Archivos adjuntos pendientes -->
     <input ref="fileInput" type="file" multiple hidden @change="onFilesSelected">
-    <div v-if="pendingFiles.length || uploading" class="w-full max-w-4xl mx-auto flex flex-wrap gap-1.5 shrink-0 max-h-24 overflow-y-auto">
+    <div v-if="pendingFiles.length || uploading" class="w-full max-w-4xl mx-auto flex flex-wrap gap-1.5 shrink-0 max-h-[min(6rem,20dvh)] overflow-y-auto">
       <span v-if="uploading" class="px-2.5 py-1 rounded-sm text-xs font-medium bg-surface border border-border text-muted-foreground inline-flex items-center gap-1.5" role="status">
         <span class="w-3 h-3 shrink-0 rounded-full border-2 border-current border-t-transparent animate-spin" aria-hidden="true"></span>
         Subiendo…
@@ -530,53 +566,59 @@
         <img v-if="IMG_RE.test(f.path)" :src="imageHref(f.path)" :alt="f.name" class="size-6 rounded-xs object-cover shrink-0 border border-border bg-background">
         <FileText v-else class="size-3.5 shrink-0 text-primary ml-1" aria-hidden="true" />
         <span class="truncate">{{ f.name }}</span>
-        <button type="button" class="size-6 shrink-0 inline-flex items-center justify-center bg-transparent border-0 text-foreground cursor-pointer" :aria-label="`Quitar ${f.name}`" @click="pendingFiles.splice(i, 1)">
+        <button type="button" class="size-11 shrink-0 inline-flex items-center justify-center rounded-lg bg-transparent border-0 text-foreground cursor-pointer" :aria-label="`Quitar ${f.name}`" @click="pendingFiles.splice(i, 1)">
           <X class="size-3.5" aria-hidden="true" />
         </button>
       </span>
     </div>
 
     <!-- Compositor: clip, micrófono, texto multilínea y enviar -->
-    <div class="w-full mx-auto shrink-0 flex flex-col gap-1.5" :class="isEmpty ? 'max-w-3xl md:mt-6' : 'max-w-4xl'">
+    <div class="w-full max-w-4xl mx-auto shrink-0 flex flex-col gap-1">
     <!-- Caja de mensaje del diseño: texto arriba, herramientas abajo y enviar en verde lima -->
-    <form class="flex flex-col gap-1 min-w-0 px-3.5 pt-3 pb-2.5 rounded-xl border border-input bg-surface shadow-[0_8px_24px_-12px_rgba(41,54,46,0.18)] focus-within:border-border-strong transition-colors" @submit.prevent="send">
+    <form class="flex flex-col gap-1 min-w-0 px-2 @lg/thread:px-3 pt-1.5 @lg/thread:pt-3 pb-1.5 rounded-2xl border border-input bg-surface focus-within:border-primary focus-within:ring-1 focus-within:ring-primary transition-colors" @submit.prevent="send" @keydown.esc="closeComposerMenu">
+      <div class="flex items-start gap-1 min-w-0">
       <textarea
         ref="inputEl"
         v-model="draft"
-        rows="2"
-        class="w-full min-w-0 min-h-12 max-h-[40dvh] px-1 py-1 border-0 bg-transparent text-foreground text-base md:text-[15px] leading-normal outline-none resize-none overflow-y-auto placeholder:text-muted-foreground"
+        rows="1"
+        class="flex-1 min-w-0 min-h-10 @lg/thread:min-h-14 max-h-[min(10rem,26dvh)] px-2 py-2 border-0 bg-transparent text-foreground text-base leading-normal outline-none resize-none overflow-y-auto placeholder:text-muted-foreground"
         :placeholder="recording ? 'Escuchando… toca el micrófono al terminar' : transcribing ? 'Transcribiendo…' : '¿Qué tienes en mente?'"
         aria-label="Mensaje para Corvy"
         @input="autoGrow"
         @keydown.enter="onEnterKey"
       ></textarea>
-      <div class="flex flex-wrap items-center gap-1 min-w-0">
+        <Button v-if="draft" variant="ghost" size="iconSm" type="button" class="size-11 shrink-0 text-muted-foreground" aria-label="Borrar texto" title="Borrar" @click="clearDraft">
+          <X class="size-4" aria-hidden="true" />
+        </Button>
+      </div>
+      <div class="relative flex flex-wrap items-center gap-0.5 @lg/thread:gap-1 min-w-0 border-t border-border pt-1">
         <!-- Modelo: Automático deja que Corvy elija (su orquestador); los demás fuerzan uno para el próximo mensaje -->
-        <div class="relative min-w-0">
+        <div class="min-w-0">
           <button
+            ref="modelTrigger"
             type="button"
-            class="inline-flex items-center gap-1.5 sm:gap-2 min-h-8 max-w-full pl-1.5 pr-2 sm:pr-2.5 rounded-md border border-border bg-surface-2 text-[12px] font-medium text-subtle cursor-pointer hover:border-border-strong"
+            class="inline-flex items-center justify-center gap-1.5 min-h-11 min-w-11 px-2 rounded-lg border border-border bg-surface-2 text-sm font-medium text-subtle cursor-pointer hover:border-border-strong"
             :aria-expanded="modelOpen"
-            aria-haspopup="listbox"
-            @click="modelOpen = !modelOpen"
+            :aria-label="`Elegir modelo (${currentModel.label})`"
+            :title="`Modelo: ${currentModel.label}`"
+            @click="modelOpen = !modelOpen; targetOpen = false"
           >
             <span class="grid place-items-center w-5 h-5 shrink-0 rounded-[5px] text-[11px] font-bold" :class="currentModel.tone">{{ currentModel.symbol }}</span>
-            <span class="max-w-24 sm:max-w-40 truncate">{{ currentModel.label }}</span>
-            <ChevronDown class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span class="hidden @min-[24rem]/thread:inline max-w-28 @2xl/thread:max-w-40 truncate">{{ currentModel.label }}</span>
+            <ChevronDown class="hidden @min-[24rem]/thread:inline size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </button>
-          <div v-if="modelOpen" class="absolute left-0 bottom-full mb-2 z-30 w-72 max-w-[calc(100vw-2.5rem)] p-2 rounded-lg border border-border bg-surface shadow-xl" role="listbox" aria-label="Elige tu modelo">
-            <div class="px-2 pt-1 pb-2 flex items-baseline justify-between text-[10px] font-semibold tracking-[0.14em] uppercase text-muted-foreground">
+          <div v-if="modelOpen" class="absolute left-0 bottom-full mb-1 z-30 w-80 max-w-full max-h-[min(20rem,40dvh)] overflow-y-auto overscroll-contain p-2 rounded-xl border border-border bg-surface shadow-xl" role="group" aria-label="Elige tu modelo">
+            <div class="px-2 pt-1 pb-2 flex flex-wrap items-baseline justify-between gap-1 text-sm font-semibold text-muted-foreground">
               Elige tu modelo <span class="normal-case tracking-normal font-normal">Para el próximo mensaje</span>
             </div>
             <button
               v-for="m in modelChoices"
               :key="m.id || 'auto'"
               type="button"
-              role="option"
-              :aria-selected="selectedEngine === m.id"
-              class="w-full flex items-center gap-2.5 px-2 py-2 rounded-md border-0 text-left cursor-pointer"
+              :aria-pressed="selectedEngine === m.id"
+              class="w-full min-h-11 flex items-center gap-2.5 px-2 py-2 rounded-md border-0 text-left cursor-pointer"
               :class="selectedEngine === m.id ? 'bg-soft' : 'bg-transparent hover:bg-muted'"
-              @click="selectedEngine = m.id; modelOpen = false"
+              @click="selectedEngine = m.id; modelOpen = false; modelTrigger?.focus()"
             >
               <span class="grid place-items-center w-7 h-7 shrink-0 rounded-md text-[12px] font-bold" :class="m.tone">{{ m.symbol }}</span>
               <span class="min-w-0 flex flex-col">
@@ -588,29 +630,28 @@
           </div>
         </div>
         <!-- Equipo: Este PC o un nodo remoto de Mini-Corvy -->
-        <div class="relative min-w-0">
+        <div class="min-w-0">
           <button
+            ref="targetTrigger"
             type="button"
-            class="inline-flex items-center gap-1.5 min-h-8 max-w-full px-2 rounded-md border border-border bg-surface-2 text-[12px] font-medium cursor-pointer hover:border-border-strong"
+            class="inline-flex justify-center items-center gap-1.5 min-h-11 min-w-11 px-2 rounded-lg border border-border bg-surface-2 text-sm font-medium cursor-pointer hover:border-border-strong"
             :class="selectedTarget ? 'text-primary border-primary/40 bg-soft' : 'text-subtle'"
             :aria-expanded="targetOpen"
-            aria-haspopup="listbox"
             :title="`Equipo: ${selectedTarget || 'Este PC'}`"
             :aria-label="`Elegir equipo (${selectedTarget || 'Este PC'})`"
-            @click="targetOpen = !targetOpen; if (targetOpen) loadMiniNodes()"
+            @click="targetOpen = !targetOpen; modelOpen = false; if (targetOpen) loadMiniNodes()"
           >
             <Monitor class="size-3.5 shrink-0" aria-hidden="true" />
-            <span class="hidden sm:inline max-w-28 truncate">{{ selectedTarget || 'Este PC' }}</span>
-            <ChevronDown class="hidden sm:inline size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
+            <span class="hidden @xl/thread:inline max-w-28 truncate">{{ selectedTarget || 'Este PC' }}</span>
+            <ChevronDown class="hidden @xl/thread:inline size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
           </button>
-          <div v-if="targetOpen" class="absolute left-0 bottom-full mb-2 z-30 w-64 max-w-[calc(100vw-2.5rem)] p-2 rounded-lg border border-border bg-surface shadow-xl" role="listbox" aria-label="Elige el equipo">
-            <div class="px-2 pt-1 pb-2 flex items-baseline justify-between text-[10px] font-semibold tracking-[0.14em] uppercase text-muted-foreground">
+          <div v-if="targetOpen" class="absolute left-0 bottom-full mb-1 z-30 w-80 max-w-full max-h-[min(20rem,40dvh)] overflow-y-auto overscroll-contain p-2 rounded-xl border border-border bg-surface shadow-xl" role="group" aria-label="Elige el equipo">
+            <div class="px-2 pt-1 pb-2 flex flex-wrap items-baseline justify-between gap-1 text-sm font-semibold text-muted-foreground">
               Equipo destino <span class="normal-case tracking-normal font-normal">Para el chat</span>
             </div>
             <button
               type="button"
-              role="option"
-              :aria-selected="!selectedTarget"
+              :aria-pressed="!selectedTarget"
               class="w-full flex items-center gap-2 px-2 py-2 rounded-md border-0 text-left cursor-pointer"
               :class="!selectedTarget ? 'bg-soft' : 'bg-transparent hover:bg-muted'"
               @click="selectTarget('')"
@@ -626,8 +667,7 @@
               v-for="n in miniNodes"
               :key="n.id || n.nodeId"
               type="button"
-              role="option"
-              :aria-selected="selectedTarget === (n.id || n.nodeId)"
+              :aria-pressed="selectedTarget === (n.id || n.nodeId)"
               class="w-full flex items-center gap-2 px-2 py-2 rounded-md border-0 text-left cursor-pointer"
               :class="selectedTarget === (n.id || n.nodeId) ? 'bg-soft' : 'bg-transparent hover:bg-muted'"
               @click="selectTarget(n.id || n.nodeId)"
@@ -646,15 +686,15 @@
             </button>
           </div>
         </div>
-        <span class="hidden sm:inline-block w-px h-5 mx-1 bg-border" aria-hidden="true"></span>
-        <Button variant="ghost" size="iconSm" type="button" class="text-muted-foreground" :disabled="uploading" aria-label="Adjuntar archivo" title="Adjuntar archivo" @click="fileInput?.click()">
+        <Button variant="ghost" size="iconSm" type="button" class="size-11 shrink-0 text-muted-foreground" :disabled="uploading" aria-label="Adjuntar archivo" title="Adjuntar archivo" @click="fileInput?.click()">
           <Paperclip class="size-4.5" aria-hidden="true" />
         </Button>
         <Button
           :variant="recording ? 'destructive' : 'ghost'"
           size="iconSm"
           type="button"
-          :class="recording ? 'animate-pulse' : 'text-muted-foreground'"
+          class="size-11 shrink-0"
+          :class="recording ? 'motion-safe:animate-pulse' : 'text-muted-foreground'"
           :disabled="transcribing"
           :aria-pressed="recording"
           :aria-label="recording ? 'Terminar dictado' : 'Dictar por voz'"
@@ -665,22 +705,19 @@
         </Button>
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 min-h-8 px-2.5 rounded-md border-0 text-[12px] cursor-pointer transition-colors"
+          class="inline-flex items-center justify-center gap-1.5 min-h-11 min-w-11 px-2 rounded-lg border-0 text-sm cursor-pointer transition-colors"
           :class="webSearch ? 'bg-soft text-primary font-medium' : 'bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground'"
           :aria-pressed="webSearch"
+          aria-label="Buscar en la web"
           title="Pedirle a Corvy que busque en internet y cite fuentes"
           @click="webSearch = !webSearch"
         >
           <Globe class="size-4" aria-hidden="true" />
-          <span class="hidden sm:inline">Buscar en la web</span>
-          <Check v-if="webSearch" class="size-3.5" aria-hidden="true" />
+          <span class="hidden @2xl/thread:inline">Buscar en la web</span>
         </button>
-        <Button v-if="draft" variant="ghost" size="iconSm" type="button" class="text-muted-foreground" aria-label="Borrar texto" title="Borrar" @click="clearDraft">
-          <X class="size-4" aria-hidden="true" />
-        </Button>
         <button
           type="submit"
-          class="ml-auto shrink-0 grid place-items-center w-9 h-9 rounded-md border-0 bg-tertiary text-tertiary-foreground cursor-pointer transition hover:brightness-95 disabled:opacity-60 disabled:cursor-default"
+          class="ml-auto shrink-0 grid place-items-center size-11 rounded-xl border-0 bg-primary text-primary-foreground cursor-pointer transition hover:brightness-110 disabled:bg-surface-2 disabled:text-muted-foreground disabled:cursor-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           :disabled="uploading || (!draft.trim() && !pendingFiles.length)"
           :aria-label="activeThreadJobs.length ? 'Agregar a la cola' : 'Enviar'"
           :title="activeThreadJobs.length ? 'Agregar a la cola' : 'Enviar'"
@@ -689,32 +726,11 @@
         </button>
       </div>
     </form>
-    <p class="hidden md:flex m-0 px-1 justify-between text-3xs text-muted-foreground">
+    <p class="hidden @2xl/thread:flex [@media(max-height:440px)]:hidden m-0 px-1 justify-between text-sm text-muted-foreground">
       <span class="inline-flex items-center gap-1.5"><span class="w-1 h-1 rounded-full bg-serif" aria-hidden="true"></span>Tu espacio, tus ideas. Siempre en tu PC.</span>
       <span>↵ para enviar</span>
     </p>
     </div>
-    <section v-if="isEmpty" class="hidden md:block w-full max-w-3xl mx-auto mt-10 mb-auto shrink-0" aria-label="Para empezar">
-      <div class="flex items-center gap-3 mb-3 text-[10px] font-medium tracking-[0.14em] uppercase text-muted-foreground">
-        A veces solo hace falta un comienzo <span class="flex-1 h-px bg-border"></span>
-      </div>
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <button
-          v-for="st in starters"
-          :key="st.title"
-          type="button"
-          class="group relative p-4 rounded-lg bg-surface-2 border border-border hover:border-border-strong hover:bg-surface text-left cursor-pointer transition-colors"
-          @click="sendQuick(st.prompt)"
-        >
-          <span class="grid place-items-center w-9 h-9 mb-3 rounded-md" :class="st.tone">
-            <component :is="st.icon" class="size-4.5" aria-hidden="true" />
-          </span>
-          <ArrowUpRight class="absolute right-3.5 top-4 size-4 text-muted-foreground group-hover:text-foreground transition-colors" aria-hidden="true" />
-          <div class="text-sm font-semibold text-foreground">{{ st.title }}</div>
-          <div class="mt-0.5 text-xs text-muted-foreground line-clamp-2">{{ st.text }}</div>
-        </button>
-      </div>
-    </section>
     </section>
   </div>
 </template>
@@ -742,7 +758,8 @@ const liveJobs = reactive(new Map()); // jobId -> { id, chatId, chatTitle, text,
 const nowTick = ref(Date.now());
 // Lo sirve el servidor de Corvy (carpeta assets/), no Vite.
 const LOGO = '/assets/corvy.jpg';
-const ICON_BTN = 'size-8 inline-flex items-center justify-center rounded-full bg-transparent border-0 text-muted-foreground hover:text-foreground hover:bg-surface-2 cursor-pointer transition-colors';
+const logoFailed = ref(false);
+const ICON_BTN = 'size-11 shrink-0 inline-flex items-center justify-center rounded-lg bg-transparent border-0 text-subtle hover:text-foreground hover:bg-surface-2 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-background';
 // "gemini-4-hydrogen-medium · code" -> modelo legible y tipo de trabajo en palabras.
 const TASK_NAMES = { chat: 'Charla', code: 'Código', media: 'Multimedia', pc: 'Tu PC', files: 'Archivos', research: 'Investigación', summary: 'Resumen', heavy: 'Trabajo pesado' };
 function prettyModel(id) {
@@ -758,8 +775,10 @@ const stepParts = (s) => { const i = String(s).lastIndexOf(' · '); return i < 0
 const DEMO = new URLSearchParams(location.search).get('demo') === 'chat';
 const selectedEngine = ref('');
 const modelOpen = ref(false);
+const modelTrigger = ref(null);
 const selectedTarget = ref(localStorage.getItem('corvy.chatTarget') || '');
 const targetOpen = ref(false);
+const targetTrigger = ref(null);
 const miniNodes = ref([]);
 async function loadMiniNodes() {
   try {
@@ -778,6 +797,14 @@ function selectTarget(id) {
   selectedTarget.value = id || '';
   if (id) localStorage.setItem('corvy.chatTarget', id);
   else localStorage.removeItem('corvy.chatTarget');
+  targetOpen.value = false;
+  targetTrigger.value?.focus();
+}
+function closeComposerMenu(event) {
+  if (!modelOpen.value && !targetOpen.value) return;
+  event.stopPropagation();
+  (modelOpen.value ? modelTrigger.value : targetTrigger.value)?.focus();
+  modelOpen.value = false;
   targetOpen.value = false;
 }
 const webSearch = ref(false);
@@ -803,6 +830,15 @@ const recording = ref(false);
 const transcribing = ref(false);
 const sideOpen = ref(false);
 const inspectorOpen = ref(false);
+const sideDialog = ref(null);
+const inspectorDialog = ref(null);
+for (const [state, element] of [[sideOpen, sideDialog], [inspectorOpen, inspectorDialog]]) {
+  watch(state, (open) => {
+    const dialog = element.value;
+    if (open && dialog?.isConnected && !dialog.open) dialog.showModal();
+    else if (!open && dialog?.open) dialog.close();
+  }, { flush: 'post' });
+}
 const atBottom = ref(true);
 const expanded = reactive(new Set());
 const renaming = ref(false);
@@ -1865,13 +1901,8 @@ watch(() => store.activity?.running, (n) => {
   if (n > 0 && !liveJobs.size) pollJobsOnce();
 });
 
-const closeDrawers = (e) => {
-  if (e.key === 'Escape') { sideOpen.value = false; inspectorOpen.value = false; }
-};
-
 onMounted(async () => {
   loadMiniNodes();
-  window.addEventListener('keydown', closeDrawers);
   const list = await refreshThreads().catch(() => []);
   const wanted = store.chatOpenId;
   store.chatOpenId = '';
@@ -1886,7 +1917,6 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
-  window.removeEventListener('keydown', closeDrawers);
   clearTimeout(stopTimer);
   clearTimeout(clearTimer);
   liveStop?.(true);

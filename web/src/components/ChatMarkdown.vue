@@ -46,16 +46,16 @@ function blockNode(block, key) {
   }
   if (block.type === 'code') {
     return h('div', { key, class: 'min-w-0 rounded-xl border border-border bg-surface overflow-hidden' }, [
-      h('div', { class: 'flex items-center justify-between gap-2 pl-3.5 pr-1 py-1 border-b border-border bg-surface-2/60 text-2xs text-muted-foreground font-mono' }, [
+      h('div', { class: 'flex items-center justify-between gap-2 pl-3 pr-1 border-b border-border bg-surface-2/60 text-xs text-muted-foreground font-mono' }, [
         h('span', { class: 'truncate' }, block.lang || 'código'),
         h('button', {
           type: 'button',
-          class: 'inline-flex items-center gap-1 min-h-7 px-2.5 rounded-full bg-transparent border-0 text-muted-foreground hover:text-foreground hover:bg-surface cursor-pointer',
+          class: 'inline-flex shrink-0 items-center gap-1 min-h-11 px-2.5 rounded-lg bg-transparent border-0 text-subtle hover:text-foreground hover:bg-surface cursor-pointer',
           'aria-label': 'Copiar código',
           onClick: () => copyCode(block.value)
         }, [h(Copy, { class: 'size-3.5', 'aria-hidden': 'true' }), 'Copiar'])
       ]),
-      h('pre', { class: 'm-0 p-3.5 overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre [overflow-wrap:normal]' }, h('code', block.value))
+      h('pre', { tabindex: 0, 'aria-label': `Bloque de ${block.lang || 'código'}`, class: 'm-0 p-3 overflow-x-auto overscroll-x-contain font-mono text-sm leading-relaxed whitespace-pre [overflow-wrap:normal] focus-visible:-outline-offset-2' }, h('code', block.value))
     ]);
   }
   return h('p', { key, class: 'm-0 whitespace-pre-wrap' }, inline(block.children));

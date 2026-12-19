@@ -1,20 +1,20 @@
 <template>
   <div>
     <!-- MODAL REUTILIZABLE -->
-    <div v-if="store.modal" class="fixed inset-0 bg-black/65 backdrop-blur-xs z-50 flex items-end md:items-center justify-center md:p-4 animate-in fade-in duration-150" @click.self="store.modal = null">
+    <div v-if="store.modal" class="fixed inset-0 bg-black/65 backdrop-blur-xs z-50 flex items-end md:items-center justify-center md:p-4 motion-safe:animate-in motion-safe:fade-in duration-150" @click.self="store.modal = null">
       <div
         role="dialog"
         aria-modal="true"
-        class="w-full md:max-w-xl max-h-[88dvh] overflow-y-auto bg-surface border-t md:border border-hairline rounded-t-[28px] md:rounded-3xl px-4 pt-1 pb-[max(24px,env(safe-area-inset-bottom))] md:p-5 shadow-2xl transition-transform duration-200"
+        class="w-full min-w-0 md:max-w-xl max-h-[88dvh] overflow-y-auto overflow-x-hidden overscroll-contain bg-surface border-t md:border border-hairline rounded-t-[28px] md:rounded-3xl px-[max(1rem,env(safe-area-inset-left),env(safe-area-inset-right))] pt-1 pb-[max(1rem,env(safe-area-inset-bottom))] md:p-5 shadow-2xl motion-safe:transition-transform duration-200 [overflow-wrap:anywhere]"
         :style="dragY ? { transform: `translateY(${dragY}px)`, transition: 'none' } : null"
       >
         <div
-          class="md:hidden flex justify-center pt-2 pb-3 -mx-4 touch-none cursor-grab"
+          class="md:hidden flex justify-center touch-none cursor-grab"
           @touchstart.passive="onDragStart"
           @touchmove.passive="onDragMove"
           @touchend="onDragEnd"
         >
-          <button class="w-14 h-5 flex items-center justify-center" aria-label="Cerrar" @click="store.modal = null"><span class="w-10 h-1.25 rounded-full bg-border-strong"></span></button>
+          <button class="w-14 h-11 rounded-lg flex items-center justify-center" aria-label="Cerrar" @click="store.modal = null"><span class="w-10 h-1.25 rounded-full bg-border-strong"></span></button>
         </div>
 
         <template v-if="store.modal.kind === 'inbox'">
