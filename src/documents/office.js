@@ -14,6 +14,11 @@
  *   node src/documents/office.js replace "<archivo>" --map '{"viejo":"nuevo"}' [--out "<salida>"]
  *   node src/documents/office.js fix-fonts "<archivo>" [--font "Segoe UI"] [--from "Open Sans,Open Sans Light"] [--out "<salida>"]
  *   node src/documents/office.js append-slides "<archivo.pptx>" --spec "<slides.json>" [--out "<salida.pptx>"]
+ *   node src/documents/office.js verify "<archivo>" [--render]     chequeos sin IA (densidad, viñetas, letra chica, cajas largas)
+ *   node src/documents/office.js render "<archivo>" [--width 1280] [--out carpeta]   un PNG por lámina
+ *   node src/documents/office.js critique "<archivo>" [--all]       reglas + modelo con visión sobre los PNG
+ *   node src/documents/office.js redesign "<archivo.pptx>" [--theme oscuro|claro|corporativo|calido] [--out "<salida>"]
+ *   node src/documents/office.js lint --spec "<spec.json>"          revisa un spec antes de crear
  *   node src/documents/office.js selftest
  */
 const fs = require('fs');
@@ -445,70 +450,198 @@ async function createXlsx(spec, outPath) {
 
 // ============================================================================
 // CREACIÓN DE PRESENTACIONES (PPTX / ODP / PDF) vía FODP -> LibreOffice Impress
+//
+// Importante: Impress solo respeta estilos AUTOMÁTICOS para fondo, formas y texto. Los estilos comunes
+// (<office:styles>) se pierden al exportar a PPTX (fondo blanco, Times negro): por eso todo va en automatic-styles.
+//
+// Layouts: cover, section, bullets (por defecto), columns, table, quote, stat, timeline, comparison, image.
+// Campos extra por lámina: image { path, fit: contain|cover, position: left|right|full, caption }, shapes [{ type, x, y, w, h, color }].
+// Medidas en cm sobre una lámina 16:9 de 25.4 x 14.2875 cm.
 // ============================================================================
+
+const SLIDE_W = 25.4;
+const SLIDE_H = 14.2875;
+const MARGIN = 1.6; // > 5 % del ancho
+const CONTENT_W = SLIDE_W - MARGIN * 2;
+
+const DEFAULT_THEME = {
+  bg: '#0f172a',
+  surface: '#1e293b',
+  accent: '#38bdf8',
+  text: '#f8fafc',
+  muted: '#94a3b8',
+  font: 'Segoe UI'
+};
+
+// Escala tipográfica (rúbrica de la skill "presentaciones": cuerpo >= 18 pt, títulos ~2x el cuerpo).
+const TYPE = { cover: 44, title: 32, sub: 20, colTitle: 20, body: 18, bodySm: 16, meta: 12, th: 16, td: 14, quote: 30, stat: 60, statLabel: 18, section: 40 };
+
+function hexToRgb(hex) {
+  const m = String(hex || '').trim().replace('#', '');
+  const h = m.length === 3 ? m.split('').map((c) => c + c).join('') : m;
+  if (!/^[0-9a-f]{6}$/i.test(h)) return null;
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+}
+/** Contraste WCAG entre dos colores hex (1 a 21). */
+function contrastRatio(a, b) {
+  const lum = (rgb) => {
+    const [r, g, bl] = rgb.map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const ra = hexToRgb(a);
+  const rb = hexToRgb(b);
+  if (!ra || !rb) return 21;
+  const [l1, l2] = [lum(ra), lum(rb)].sort((x, y) => y - x);
+  return (l1 + 0.05) / (l2 + 0.05);
+}
+
+const wordsOf = (s) => String(s || '').split(/\s+/).filter(Boolean).length;
+function slideWordCount(s) {
+  let n = wordsOf(s.title) + wordsOf(s.subtitle);
+  for (const p of s.paragraphs || []) n += wordsOf(p);
+  for (const b of s.bullets || []) n += wordsOf(b);
+  for (const c of s.columns || []) { n += wordsOf(c.title); for (const b of c.bullets || []) n += wordsOf(b); }
+  for (const side of ['left', 'right']) if (s[side]) { n += wordsOf(s[side].title); for (const b of s[side].bullets || []) n += wordsOf(b); }
+  for (const it of s.items || []) n += wordsOf(it.title) + wordsOf(it.text) + wordsOf(it.label);
+  for (const st of s.stats || []) n += wordsOf(st.value) + wordsOf(st.label);
+  if (s.quote) n += wordsOf(s.quote);
+  if (s.table) for (const r of [s.table.headers || [], ...(s.table.rows || [])]) for (const c of r || []) n += wordsOf(c);
+  return n;
+}
+
+/**
+ * Revisión determinista (0 tokens) de un spec antes de construir: densidad, viñetas, contraste e imágenes.
+ * Devuelve [{ slide, severity, kind, detail, fix }].
+ */
+function lintSpec(spec, { maxWords = 60, maxBullets = 6, maxBulletWords = 12 } = {}) {
+  const theme = { ...DEFAULT_THEME, ...(spec?.theme || {}) };
+  const issues = [];
+  const cr = contrastRatio(theme.text, theme.bg);
+  if (cr < 4.5) issues.push({ slide: 0, severity: 'high', kind: 'contrast', detail: `Contraste texto/fondo ${cr.toFixed(1)}:1 (mínimo 4.5:1).`, fix: 'Usa un texto más claro u oscuro que el fondo.' });
+  const crm = contrastRatio(theme.muted, theme.bg);
+  if (crm < 3) issues.push({ slide: 0, severity: 'medium', kind: 'contrast', detail: `Texto secundario con contraste ${crm.toFixed(1)}:1.`, fix: 'Aclara el color "muted".' });
+  (spec?.slides || []).forEach((s, i) => {
+    const n = i + 1;
+    const w = slideWordCount(s);
+    if (w > maxWords) issues.push({ slide: n, severity: w > maxWords * 2 ? 'high' : 'medium', kind: 'dense_slide', detail: `${w} palabras (máx. ${maxWords}).`, fix: 'Divide la lámina o lleva el detalle a las notas del orador.' });
+    const bullets = s.bullets || [];
+    if (bullets.length > maxBullets) issues.push({ slide: n, severity: 'medium', kind: 'too_many_bullets', detail: `${bullets.length} viñetas (máx. ${maxBullets}).`, fix: 'Agrupa o divide en dos láminas.' });
+    const long = bullets.filter((b) => wordsOf(b) > maxBulletWords).length;
+    if (long) issues.push({ slide: n, severity: 'low', kind: 'long_bullet', detail: `${long} viñeta(s) de más de ${maxBulletWords} palabras.`, fix: 'Acorta a una idea por viñeta.' });
+    if (s.image?.path && !fs.existsSync(s.image.path)) issues.push({ slide: n, severity: 'high', kind: 'missing_image', detail: `No existe la imagen ${s.image.path}.`, fix: 'Corrige la ruta o quita la imagen.' });
+    if (s.table && (s.table.rows || []).length > 8) issues.push({ slide: n, severity: 'medium', kind: 'long_table', detail: `Tabla de ${(s.table.rows || []).length} filas.`, fix: 'Muestra solo lo clave o usa un gráfico.' });
+  });
+  return issues;
+}
+
+// --- Imágenes embebidas (Flat ODF exige base64 dentro del documento) --------------------------------------
+function imageSize(buf) {
+  if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+  if (buf[0] === 0xff && buf[1] === 0xd8) {
+    let i = 2;
+    while (i < buf.length) {
+      if (buf[i] !== 0xff) { i++; continue; }
+      const marker = buf[i + 1];
+      const len = buf.readUInt16BE(i + 2);
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { w: buf.readUInt16BE(i + 7), h: buf.readUInt16BE(i + 5) };
+      i += 2 + len;
+    }
+  }
+  return null;
+}
+function imageFrame(img, box, extraStyle = 'gr_img') {
+  const p = typeof img === 'string' ? img : img?.path;
+  if (!p || !fs.existsSync(p)) return '';
+  const buf = fs.readFileSync(p);
+  if (buf.length > 12 * 1024 * 1024) return '';
+  const size = imageSize(buf);
+  let { x, y, w, h } = box;
+  if (size && size.w > 0 && size.h > 0 && (img.fit || 'contain') === 'contain') {
+    const ar = size.w / size.h;
+    if (w / h > ar) { const nw = h * ar; x += (w - nw) / 2; w = nw; } else { const nh = w / ar; y += (h - nh) / 2; h = nh; }
+  }
+  return `<draw:frame draw:style-name="${extraStyle}" svg:width="${w.toFixed(2)}cm" svg:height="${h.toFixed(2)}cm" svg:x="${x.toFixed(2)}cm" svg:y="${y.toFixed(2)}cm"><draw:image><office:binary-data>${buf.toString('base64')}</office:binary-data></draw:image></draw:frame>`;
+}
+
+const textFrame = (x, y, w, h, paras) => `<draw:frame draw:style-name="gr_text" svg:width="${w.toFixed(2)}cm" svg:height="${h.toFixed(2)}cm" svg:x="${x.toFixed(2)}cm" svg:y="${y.toFixed(2)}cm"><draw:text-box>${paras}</draw:text-box></draw:frame>`;
+const para = (pStyle, tStyle, text) => `<text:p text:style-name="${pStyle}"><text:span text:style-name="${tStyle}">${escXml(text)}</text:span></text:p>`;
+const rect = (style, x, y, w, h) => `<draw:rect draw:style-name="${style}" svg:width="${w.toFixed(2)}cm" svg:height="${h.toFixed(2)}cm" svg:x="${x.toFixed(2)}cm" svg:y="${y.toFixed(2)}cm"/>`;
+
+function bulletParas(s, small) {
+  const t = small ? 'T_body_sm' : 'T_body';
+  const ps = [];
+  for (const p of s.paragraphs || []) ps.push(para('P_body', t, p));
+  for (const b of s.bullets || []) ps.push(para('P_body', t, `•  ${b}`));
+  return ps.join('');
+}
+
+function inferLayout(slide, idx) {
+  if (slide.layout) return slide.layout;
+  if (idx === 0 && !slide.bullets?.length && !slide.columns?.length && !slide.table && !slide.image) return 'cover';
+  if (slide.image) return 'image';
+  if (slide.stats?.length) return 'stat';
+  if (slide.quote) return 'quote';
+  if (slide.items?.length) return 'timeline';
+  if (slide.left && slide.right) return 'comparison';
+  if (slide.columns?.length) return 'columns';
+  if (slide.table) return 'table';
+  return 'bullets';
+}
 
 function buildSlideXml(slide, idx, total, theme) {
   const pageName = `slide_${idx + 1}`;
-  const isCover = slide.layout === 'cover' || (idx === 0 && !slide.bullets?.length && !slide.columns?.length && !slide.table);
+  const layout = inferLayout(slide, idx);
   const frames = [];
+  const small = slideWordCount(slide) > 45 || (slide.bullets || []).length > 5;
 
-  // Barra superior de acento
-  frames.push(`<draw:rect draw:style-name="gr_accent" svg:width="25.4cm" svg:height="0.22cm" svg:x="0cm" svg:y="0cm"/>`);
+  // Barra de acento superior (en portada y sección va a la izquierda, más gruesa).
+  if (layout === 'cover' || layout === 'section') frames.push(rect('gr_accent', 0, 0, 0.5, SLIDE_H));
+  else frames.push(rect('gr_accent', 0, 0, SLIDE_W, 0.18));
 
-  if (isCover) {
-    frames.push(`<draw:frame draw:style-name="gr_text" svg:width="21.8cm" svg:height="4.0cm" svg:x="1.8cm" svg:y="4.0cm">
-      <draw:text-box><text:p text:style-name="P_cover_title"><text:span text:style-name="T_cover_title">${escXml(slide.title || '')}</text:span></text:p></draw:text-box>
-    </draw:frame>`);
-    if (slide.subtitle) {
-      frames.push(`<draw:frame draw:style-name="gr_text" svg:width="21.0cm" svg:height="2.4cm" svg:x="1.8cm" svg:y="8.2cm">
-        <draw:text-box><text:p text:style-name="P_sub"><text:span text:style-name="T_sub">${escXml(slide.subtitle)}</text:span></text:p></draw:text-box>
-      </draw:frame>`);
-    }
-    if (slide.footer) {
-      frames.push(`<draw:frame draw:style-name="gr_text" svg:width="21.0cm" svg:height="1.0cm" svg:x="1.8cm" svg:y="12.2cm">
-        <draw:text-box><text:p text:style-name="P_meta"><text:span text:style-name="T_meta">${escXml(slide.footer)}</text:span></text:p></draw:text-box>
-      </draw:frame>`);
-    }
+  if (layout === 'cover') {
+    frames.push(textFrame(MARGIN, 3.6, CONTENT_W, 4.4, para('P_cover_title', 'T_cover_title', slide.title || '')));
+    if (slide.subtitle) frames.push(textFrame(MARGIN, 8.1, CONTENT_W - 2, 2.4, para('P_sub', 'T_sub', slide.subtitle)));
+    if (slide.footer) frames.push(textFrame(MARGIN, 12.2, CONTENT_W, 1.0, para('P_meta', 'T_meta', slide.footer)));
+  } else if (layout === 'section') {
+    if (slide.kicker || slide.number) frames.push(textFrame(MARGIN, 4.2, CONTENT_W, 1.2, para('P_meta', 'T_kicker', slide.kicker || `${String(slide.number).padStart(2, '0')}`)));
+    frames.push(textFrame(MARGIN, 5.4, CONTENT_W, 3.2, para('P_cover_title', 'T_section', slide.title || '')));
+    if (slide.subtitle) frames.push(textFrame(MARGIN, 8.7, CONTENT_W - 2, 2.0, para('P_sub', 'T_sub', slide.subtitle)));
   } else {
-    // Título de diapositiva
-    frames.push(`<draw:frame draw:style-name="gr_text" svg:width="21.8cm" svg:height="1.6cm" svg:x="1.6cm" svg:y="0.9cm">
-      <draw:text-box><text:p text:style-name="P_title"><text:span text:style-name="T_title">${escXml(slide.title || '')}</text:span></text:p></draw:text-box>
-    </draw:frame>`);
+    frames.push(textFrame(MARGIN, 0.8, CONTENT_W, 1.9, para('P_title', 'T_title', slide.title || '')));
+    let y = 2.9;
+    if (slide.subtitle) { frames.push(textFrame(MARGIN, 2.6, CONTENT_W, 1.1, para('P_sub', 'T_sub', slide.subtitle))); y = 3.9; }
+    const bottom = 12.9;
+    const h = bottom - y;
 
-    let contentY = 2.8;
-    if (slide.subtitle) {
-      frames.push(`<draw:frame draw:style-name="gr_text" svg:width="21.8cm" svg:height="1.0cm" svg:x="1.6cm" svg:y="2.5cm">
-        <draw:text-box><text:p text:style-name="P_sub"><text:span text:style-name="T_sub">${escXml(slide.subtitle)}</text:span></text:p></draw:text-box>
-      </draw:frame>`);
-      contentY = 3.7;
-    }
-
-    if (slide.columns?.length) {
-      const cols = slide.columns.slice(0, 3);
+    if (layout === 'columns') {
+      const cols = (slide.columns || []).slice(0, 3);
       const gap = 0.7;
-      const totalW = 22.2;
-      const colW = (totalW - gap * (cols.length - 1)) / cols.length;
-      const colH = 13.0 - contentY;
+      const colW = (CONTENT_W - gap * (cols.length - 1)) / Math.max(1, cols.length);
       cols.forEach((col, ci) => {
-        const x = 1.6 + ci * (colW + gap);
-        frames.push(`<draw:rect draw:style-name="gr_card" svg:width="${colW.toFixed(2)}cm" svg:height="${colH.toFixed(2)}cm" svg:x="${x.toFixed(2)}cm" svg:y="${contentY.toFixed(2)}cm"/>`);
+        const x = MARGIN + ci * (colW + gap);
+        frames.push(rect('gr_card', x, y, colW, h));
         const ps = [];
-        if (col.title) {
-          ps.push(`<text:p text:style-name="P_col_title"><text:span text:style-name="T_col_title">${escXml(col.title)}</text:span></text:p>`);
-        }
-        for (const b of col.bullets || []) {
-          ps.push(`<text:p text:style-name="P_body"><text:span text:style-name="T_body">• ${escXml(b)}</text:span></text:p>`);
-        }
-        frames.push(`<draw:frame draw:style-name="gr_text" svg:width="${(colW - 0.8).toFixed(2)}cm" svg:height="${(colH - 0.8).toFixed(2)}cm" svg:x="${(x + 0.4).toFixed(2)}cm" svg:y="${(contentY + 0.4).toFixed(2)}cm">
-          <draw:text-box>${ps.join('')}</draw:text-box>
-        </draw:frame>`);
+        if (col.title) ps.push(para('P_col_title', 'T_col_title', col.title));
+        for (const b of col.bullets || []) ps.push(para('P_body', small ? 'T_body_sm' : 'T_body', `•  ${b}`));
+        frames.push(textFrame(x + 0.4, y + 0.4, colW - 0.8, h - 0.8, ps.join('')));
       });
-    } else if (slide.table) {
+    } else if (layout === 'comparison') {
+      const gap = 0.9;
+      const colW = (CONTENT_W - gap) / 2;
+      ['left', 'right'].forEach((side, ci) => {
+        const col = slide[side] || {};
+        const x = MARGIN + ci * (colW + gap);
+        frames.push(rect(ci === 0 ? 'gr_card' : 'gr_card_accent', x, y, colW, h));
+        const ps = [];
+        if (col.title) ps.push(para('P_col_title', ci === 0 ? 'T_col_title_muted' : 'T_col_title', col.title));
+        for (const b of col.bullets || []) ps.push(para('P_body', small ? 'T_body_sm' : 'T_body', `•  ${b}`));
+        frames.push(textFrame(x + 0.4, y + 0.4, colW - 0.8, h - 0.8, ps.join('')));
+      });
+    } else if (layout === 'table' && slide.table) {
       const { headers = [], rows = [] } = slide.table;
       const allRows = headers.length ? [headers, ...rows] : rows;
       const colCount = Math.max(1, ...allRows.map((r) => (r || []).length));
-      const colW = (22.2 / colCount).toFixed(2);
-      const colsXml = Array.from({ length: colCount }, () => `<table:table-column table:style-name="tcol"/>`).join('');
+      const colsXml = Array.from({ length: colCount }, () => `<table:table-column table:style-name="tcol_${colCount}"/>`).join('');
       const rowsXml = allRows.map((r, ri) => {
         const isHead = headers.length > 0 && ri === 0;
         const cells = Array.from({ length: colCount }, (_, ci) => {
@@ -517,49 +650,119 @@ function buildSlideXml(slide, idx, total, theme) {
         }).join('');
         return `<table:table-row>${cells}</table:table-row>`;
       }).join('');
-      frames.push(`<draw:frame svg:width="22.2cm" svg:height="${(12.6 - contentY).toFixed(2)}cm" svg:x="1.6cm" svg:y="${contentY.toFixed(2)}cm">
-        <table:table>${colsXml.replace(/tcol/g, 'tcol_' + colCount)}${rowsXml}</table:table>
-      </draw:frame>`);
-      void colW;
+      frames.push(`<draw:frame svg:width="${CONTENT_W.toFixed(2)}cm" svg:height="${(h - 0.3).toFixed(2)}cm" svg:x="${MARGIN}cm" svg:y="${y.toFixed(2)}cm"><table:table>${colsXml}${rowsXml}</table:table></draw:frame>`);
+    } else if (layout === 'quote') {
+      frames.push(textFrame(MARGIN - 0.2, y - 1.2, 2.4, 2.6, para('P_meta', 'T_quote_mark', '“')));
+      frames.push(textFrame(MARGIN + 2.0, y + 0.8, CONTENT_W - 3.6, h - 2.8, para('P_quote', 'T_quote', slide.quote || '')));
+      if (slide.author) frames.push(textFrame(MARGIN + 2.0, bottom - 1.8, CONTENT_W - 3.2, 1.2, para('P_meta', 'T_sub', `— ${slide.author}`)));
+    } else if (layout === 'stat') {
+      const stats = (slide.stats || []).slice(0, 3);
+      const gap = 0.8;
+      const colW = (CONTENT_W - gap * (stats.length - 1)) / Math.max(1, stats.length);
+      stats.forEach((st, ci) => {
+        const x = MARGIN + ci * (colW + gap);
+        frames.push(rect('gr_card', x, y + 0.6, colW, h - 1.4));
+        const val = String(st.value ?? '');
+        frames.push(textFrame(x + 0.4, y + 1.2, colW - 0.8, 3.2, para('P_center', val.length > 6 || (stats.length === 3 && val.length > 4) ? 'T_stat_sm' : 'T_stat', val)));
+        frames.push(textFrame(x + 0.4, y + 4.6, colW - 0.8, h - 5.6, para('P_center', 'T_stat_label', st.label || '')));
+      });
+      if (slide.bullets?.length && stats.length < 3) frames.push(textFrame(MARGIN, bottom - 1.6, CONTENT_W, 1.4, bulletParas({ bullets: slide.bullets.slice(0, 1) }, true)));
+    } else if (layout === 'timeline') {
+      const items = (slide.items || []).slice(0, 5);
+      const lineY = y + 2.0;
+      frames.push(rect('gr_accent', MARGIN, lineY, CONTENT_W, 0.08));
+      const colW = CONTENT_W / Math.max(1, items.length);
+      items.forEach((it, ci) => {
+        const x = MARGIN + ci * colW;
+        frames.push(`<draw:ellipse draw:style-name="gr_accent" svg:width="0.6cm" svg:height="0.6cm" svg:x="${(x + 0.1).toFixed(2)}cm" svg:y="${(lineY - 0.26).toFixed(2)}cm"/>`);
+        if (it.label) frames.push(textFrame(x, y, colW - 0.3, 1.4, para('P_meta', 'T_kicker', it.label)));
+        const ps = [];
+        if (it.title) ps.push(para('P_col_title', 'T_col_title', it.title));
+        if (it.text) ps.push(para('P_body', 'T_body_sm', it.text));
+        frames.push(textFrame(x, lineY + 0.7, colW - 0.4, bottom - lineY - 0.7, ps.join('')));
+      });
+    } else if (layout === 'image' && slide.image) {
+      const pos = slide.image.position || 'right';
+      if (pos === 'full') {
+        frames.push(imageFrame(slide.image, { x: MARGIN, y, w: CONTENT_W, h: h - (slide.image.caption ? 1.2 : 0) }));
+        if (slide.image.caption) frames.push(textFrame(MARGIN, bottom - 1.1, CONTENT_W, 1.0, para('P_center', 'T_meta', slide.image.caption)));
+      } else {
+        const imgW = CONTENT_W * 0.48;
+        const textW = CONTENT_W - imgW - 0.8;
+        const imgX = pos === 'left' ? MARGIN : MARGIN + textW + 0.8;
+        const textX = pos === 'left' ? MARGIN + imgW + 0.8 : MARGIN;
+        frames.push(imageFrame(slide.image, { x: imgX, y, w: imgW, h }));
+        frames.push(textFrame(textX, y, textW, h, bulletParas(slide, true)));
+      }
     } else if (slide.bullets?.length || slide.paragraphs?.length) {
-      const ps = [];
-      for (const p of slide.paragraphs || []) {
-        ps.push(`<text:p text:style-name="P_body"><text:span text:style-name="T_body">${escXml(p)}</text:span></text:p>`);
-      }
-      for (const b of slide.bullets || []) {
-        ps.push(`<text:p text:style-name="P_body"><text:span text:style-name="T_body">• ${escXml(b)}</text:span></text:p>`);
-      }
-      frames.push(`<draw:frame draw:style-name="gr_text" svg:width="22.0cm" svg:height="${(12.8 - contentY).toFixed(2)}cm" svg:x="1.6cm" svg:y="${contentY.toFixed(2)}cm">
-        <draw:text-box>${ps.join('')}</draw:text-box>
-      </draw:frame>`);
+      frames.push(textFrame(MARGIN, y, CONTENT_W, h, bulletParas(slide, small)));
     }
 
-    // Número de lámina
-    frames.push(`<draw:frame draw:style-name="gr_text" svg:width="3.0cm" svg:height="0.7cm" svg:x="21.0cm" svg:y="13.2cm">
-      <draw:text-box><text:p text:style-name="P_num"><text:span text:style-name="T_meta">${idx + 1} / ${total}</text:span></text:p></draw:text-box>
-    </draw:frame>`);
+    frames.push(textFrame(SLIDE_W - MARGIN - 3, 13.25, 3.0, 0.7, para('P_num', 'T_meta', `${idx + 1} / ${total}`)));
+  }
+
+  for (const sh of (slide.shapes || []).slice(0, 8)) {
+    const style = sh.color === 'surface' ? 'gr_card' : 'gr_accent';
+    const geo = `svg:width="${Number(sh.w || 1).toFixed(2)}cm" svg:height="${Number(sh.h || 1).toFixed(2)}cm" svg:x="${Number(sh.x || 0).toFixed(2)}cm" svg:y="${Number(sh.y || 0).toFixed(2)}cm"`;
+    frames.push(sh.type === 'ellipse' ? `<draw:ellipse draw:style-name="${style}" ${geo}/>` : `<draw:rect draw:style-name="${style}" ${geo}/>`);
   }
 
   const notesXml = slide.notes
-    ? `<presentation:notes><draw:frame presentation:class="notes" svg:width="17cm" svg:height="12cm" svg:x="2cm" svg:y="14cm"><draw:text-box><text:p>${escXml(slide.notes)}</text:p></draw:text-box></draw:frame></presentation:notes>`
+    ? `<presentation:notes><draw:frame presentation:class="notes" svg:width="17cm" svg:height="12cm" svg:x="2cm" svg:y="14cm"><draw:text-box>${String(slide.notes).split(/\n+/).map((l) => `<text:p>${escXml(l)}</text:p>`).join('')}</draw:text-box></draw:frame></presentation:notes>`
     : '';
 
   return `<draw:page draw:name="${pageName}" draw:style-name="dp_bg" draw:master-page-name="Default">
-    ${frames.join('\n    ')}
+    ${frames.filter(Boolean).join('\n    ')}
     ${notesXml}
   </draw:page>`;
 }
 
+/** Todos los estilos de las láminas (van en office:automatic-styles). */
+function buildDeckStyles(theme, tableColCounts = []) {
+  const f = escXml(theme.font);
+  const tp = (name, size, color, extra = '') => `<style:style style:name="${name}" style:family="text"><style:text-properties fo:font-family="${f}" style:font-family-asian="${f}" style:font-family-complex="${f}" fo:font-size="${size}pt" fo:color="${escXml(color)}"${extra}/></style:style>`;
+  const tcol = [...new Set(tableColCounts)].map((n) => `<style:style style:name="tcol_${n}" style:family="table-column"><style:table-column-properties style:column-width="${(CONTENT_W / n).toFixed(2)}cm"/></style:style>`).join('\n    ');
+  return `<style:style style:name="dp_bg" style:family="drawing-page"><style:drawing-page-properties draw:fill="solid" draw:fill-color="${escXml(theme.bg)}" draw:background-size="full"/></style:style>
+    <style:style style:name="gr_accent" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties draw:stroke="none" draw:fill="solid" draw:fill-color="${escXml(theme.accent)}"/></style:style>
+    <style:style style:name="gr_card" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties draw:stroke="none" draw:fill="solid" draw:fill-color="${escXml(theme.surface)}"/></style:style>
+    <style:style style:name="gr_card_accent" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties draw:stroke="solid" svg:stroke-color="${escXml(theme.accent)}" svg:stroke-width="0.05cm" draw:fill="solid" draw:fill-color="${escXml(theme.surface)}"/></style:style>
+    <style:style style:name="gr_text" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties draw:stroke="none" draw:fill="none" draw:textarea-vertical-align="top" draw:auto-grow-height="false" fo:padding-top="0.1cm" fo:padding-bottom="0.1cm" fo:padding-left="0.15cm" fo:padding-right="0.15cm"/></style:style>
+    <style:style style:name="gr_img" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties draw:stroke="none" draw:fill="none"/></style:style>
+    <style:style style:name="tcell_head" style:family="table-cell"><style:graphic-properties draw:fill="solid" draw:fill-color="${escXml(theme.accent)}"/><style:table-cell-properties fo:background-color="${escXml(theme.accent)}" fo:padding="0.18cm" fo:border="0.5pt solid ${escXml(theme.surface)}"/></style:style>
+    <style:style style:name="tcell_body" style:family="table-cell"><style:graphic-properties draw:fill="solid" draw:fill-color="${escXml(theme.surface)}"/><style:table-cell-properties fo:background-color="${escXml(theme.surface)}" fo:padding="0.16cm" fo:border="0.5pt solid ${escXml(theme.bg)}"/></style:style>
+    ${tcol}
+    <style:style style:name="P_cover_title" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.3cm" fo:line-height="105%"/></style:style>
+    <style:style style:name="P_title" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.2cm" fo:line-height="105%"/></style:style>
+    <style:style style:name="P_sub" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.2cm"/></style:style>
+    <style:style style:name="P_col_title" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.3cm"/></style:style>
+    <style:style style:name="P_body" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.3cm" fo:line-height="125%"/></style:style>
+    <style:style style:name="P_quote" style:family="paragraph"><style:paragraph-properties fo:line-height="125%"/></style:style>
+    <style:style style:name="P_center" style:family="paragraph"><style:paragraph-properties fo:text-align="center"/></style:style>
+    <style:style style:name="P_meta" style:family="paragraph"/>
+    <style:style style:name="P_num" style:family="paragraph"><style:paragraph-properties fo:text-align="end"/></style:style>
+    <style:style style:name="P_th" style:family="paragraph"/>
+    <style:style style:name="P_td" style:family="paragraph"/>
+    ${tp('T_cover_title', TYPE.cover, theme.text, ' fo:font-weight="bold"')}
+    ${tp('T_section', TYPE.section, theme.text, ' fo:font-weight="bold"')}
+    ${tp('T_title', TYPE.title, theme.text, ' fo:font-weight="bold"')}
+    ${tp('T_sub', TYPE.sub, theme.muted)}
+    ${tp('T_kicker', TYPE.meta + 2, theme.accent, ' fo:font-weight="bold" fo:letter-spacing="0.05cm"')}
+    ${tp('T_col_title', TYPE.colTitle, theme.accent, ' fo:font-weight="bold"')}
+    ${tp('T_col_title_muted', TYPE.colTitle, theme.muted, ' fo:font-weight="bold"')}
+    ${tp('T_body', TYPE.body, theme.text)}
+    ${tp('T_body_sm', TYPE.bodySm, theme.text)}
+    ${tp('T_meta', TYPE.meta, theme.muted)}
+    ${tp('T_th', TYPE.th, theme.bg, ' fo:font-weight="bold"')}
+    ${tp('T_td', TYPE.td, theme.text)}
+    ${tp('T_quote', TYPE.quote, theme.text, ' fo:font-style="italic"')}
+    ${tp('T_quote_mark', 96, theme.accent, ' fo:font-weight="bold"')}
+    ${tp('T_stat', TYPE.stat, theme.accent, ' fo:font-weight="bold"')}
+    ${tp('T_stat_sm', 40, theme.accent, ' fo:font-weight="bold"')}
+    ${tp('T_stat_label', TYPE.statLabel, theme.text)}`;
+}
+
 function buildFodp(spec) {
-  const theme = {
-    bg: '#0f172a',
-    surface: '#1e293b',
-    accent: '#38bdf8',
-    text: '#f8fafc',
-    muted: '#94a3b8',
-    font: 'Segoe UI',
-    ...(spec.theme || {})
-  };
+  const theme = { ...DEFAULT_THEME, ...(spec.theme || {}) };
 
   const slides = [];
   if (spec.title && !(spec.slides?.[0]?.layout === 'cover')) {
@@ -573,17 +776,7 @@ function buildFodp(spec) {
   for (const s of spec.slides || []) slides.push(s);
   if (!slides.length) slides.push({ layout: 'cover', title: 'Presentación', subtitle: '' });
 
-  const tableColCounts = new Set();
-  for (const s of slides) {
-    if (s.table) {
-      const n = Math.max(1, (s.table.headers || []).length, ...(s.table.rows || []).map((r) => (r || []).length));
-      tableColCounts.add(n);
-    }
-  }
-  const tcolStyles = [...tableColCounts].map((n) =>
-    `<style:style style:name="tcol_${n}" style:family="table-column"><style:table-column-properties style:column-width="${(22.2 / n).toFixed(2)}cm"/></style:style>`
-  ).join('\n    ');
-
+  const tableColCounts = slides.filter((s) => s.table).map((s) => Math.max(1, (s.table.headers || []).length, ...(s.table.rows || []).map((r) => (r || []).length)));
   const pagesXml = slides.map((s, i) => buildSlideXml(s, i, slides.length, theme)).join('\n      ');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -594,50 +787,18 @@ function buildFodp(spec) {
   xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
   xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
   xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+  xmlns:xlink="http://www.w3.org/1999/xlink"
   xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"
   office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation">
   <office:styles>
-    <style:style style:name="dp_bg" style:family="drawing-page">
-      <style:drawing-page-properties draw:fill="solid" draw:fill-color="${escXml(theme.bg)}"/>
-    </style:style>
-    <style:style style:name="gr_accent" style:family="graphic">
-      <style:graphic-properties draw:stroke="none" draw:fill="solid" draw:fill-color="${escXml(theme.accent)}"/>
-    </style:style>
-    <style:style style:name="gr_card" style:family="graphic">
-      <style:graphic-properties draw:stroke="solid" svg:stroke-color="${escXml(theme.accent)}" svg:stroke-width="0.03cm" draw:fill="solid" draw:fill-color="${escXml(theme.surface)}"/>
-    </style:style>
-    <style:style style:name="gr_text" style:family="graphic">
-      <style:graphic-properties draw:stroke="none" draw:fill="none" fo:padding-top="0.1cm" fo:padding-bottom="0.1cm" fo:padding-left="0.15cm" fo:padding-right="0.15cm"/>
-    </style:style>
-    <style:style style:name="tcell_head" style:family="table-cell">
-      <style:table-cell-properties draw:fill="solid" draw:fill-color="${escXml(theme.accent)}" fo:padding="0.18cm" fo:border="0.5pt solid ${escXml(theme.surface)}"/>
-    </style:style>
-    <style:style style:name="tcell_body" style:family="table-cell">
-      <style:table-cell-properties draw:fill="solid" draw:fill-color="${escXml(theme.surface)}" fo:padding="0.16cm" fo:border="0.5pt solid ${escXml(theme.bg)}"/>
-    </style:style>
-    ${tcolStyles}
-    <style:style style:name="P_cover_title" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.3cm"/></style:style>
-    <style:style style:name="P_title" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.2cm"/></style:style>
-    <style:style style:name="P_sub" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.2cm"/></style:style>
-    <style:style style:name="P_col_title" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.25cm"/></style:style>
-    <style:style style:name="P_body" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.24cm" fo:line-height="125%"/></style:style>
-    <style:style style:name="P_meta" style:family="paragraph"/>
-    <style:style style:name="P_num" style:family="paragraph"><style:paragraph-properties fo:text-align="end"/></style:style>
-    <style:style style:name="P_th" style:family="paragraph"/>
-    <style:style style:name="P_td" style:family="paragraph"/>
-    <style:style style:name="T_cover_title" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="36pt" fo:font-weight="bold" fo:color="${escXml(theme.text)}"/></style:style>
-    <style:style style:name="T_title" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="24pt" fo:font-weight="bold" fo:color="${escXml(theme.text)}"/></style:style>
-    <style:style style:name="T_sub" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="16pt" fo:color="${escXml(theme.muted)}"/></style:style>
-    <style:style style:name="T_col_title" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="16pt" fo:font-weight="bold" fo:color="${escXml(theme.accent)}"/></style:style>
-    <style:style style:name="T_body" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="15pt" fo:color="${escXml(theme.text)}"/></style:style>
-    <style:style style:name="T_meta" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="11pt" fo:color="${escXml(theme.muted)}"/></style:style>
-    <style:style style:name="T_th" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="13pt" fo:font-weight="bold" fo:color="${escXml(theme.bg)}"/></style:style>
-    <style:style style:name="T_td" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="12.5pt" fo:color="${escXml(theme.text)}"/></style:style>
+    <!-- Padre común: sin él, la exportación a PPTX omite los rellenos y PowerPoint pinta el color del tema (verde). -->
+    <style:style style:name="standard" style:family="graphic"><style:graphic-properties draw:stroke="none" draw:fill="none"/></style:style>
   </office:styles>
   <office:automatic-styles>
     <style:page-layout style:name="PM1">
-      <style:page-layout-properties fo:margin-top="0cm" fo:margin-bottom="0cm" fo:margin-left="0cm" fo:margin-right="0cm" fo:page-width="25.4cm" fo:page-height="14.2875cm" style:print-orientation="landscape"/>
+      <style:page-layout-properties fo:margin-top="0cm" fo:margin-bottom="0cm" fo:margin-left="0cm" fo:margin-right="0cm" fo:page-width="${SLIDE_W}cm" fo:page-height="${SLIDE_H}cm" style:print-orientation="landscape"/>
     </style:page-layout>
+    ${buildDeckStyles(theme, tableColCounts)}
   </office:automatic-styles>
   <office:master-styles>
     <style:master-page style:name="Default" style:page-layout-name="PM1" draw:style-name="dp_bg"/>
@@ -702,8 +863,11 @@ async function inspect(filePath) {
     if (kind === 'presentation') {
       const pages = xml.match(/<draw:page(?:\s|>)[\s\S]*?<\/draw:page>/g) || [];
       const slides = pages.map((pg, idx) => {
-        const ps = (pg.match(/<text:p(?:\s|>)[^>]*>[\s\S]*?<\/text:p>/g) || []).map(stripTags).filter(Boolean);
-        return { index: idx + 1, title: ps[0] || `(Diapositiva ${idx + 1})`, lines: ps.slice(0, 6) };
+        const body = pg.replace(/<presentation:notes\b[\s\S]*?<\/presentation:notes>/g, '');
+        const ps = (body.match(/<text:p(?:\s|>)[^>]*>[\s\S]*?<\/text:p>/g) || []).map(stripTags).filter(Boolean);
+        const notesM = pg.match(/<presentation:notes\b[\s\S]*?<\/presentation:notes>/);
+        const notes = notesM ? (notesM[0].match(/<text:p(?:\s|>)[^>]*>[\s\S]*?<\/text:p>/g) || []).map(stripTags).filter(Boolean).join('\n') : '';
+        return { index: idx + 1, title: ps[0] || `(Diapositiva ${idx + 1})`, lines: ps.slice(0, 6), texts: ps, notes, images: (body.match(/<draw:image\b/g) || []).length };
       });
       return { file: absIn, kind, slideCount: slides.length, fonts, slides };
     }
@@ -814,41 +978,18 @@ async function appendSlides(filePath, spec, { outPath = null } = {}) {
     const existingCount = (xml.match(/<draw:page(?:\s|>)/g) || []).length;
     const total = existingCount + newSlides.length;
 
-    const theme = {
-      bg: '#0f172a',
-      surface: '#1e293b',
-      accent: '#38bdf8',
-      text: '#f8fafc',
-      muted: '#94a3b8',
-      font: 'Segoe UI',
-      ...(spec?.theme || {})
-    };
+    const theme = { ...DEFAULT_THEME, ...(spec?.theme || {}) };
 
-    // Inyectar estilos propios prefijados (corvy_*) en <office:styles> si no existen
-    const extraStyles = `
-    <style:style style:name="dp_bg" style:family="drawing-page"><style:drawing-page-properties draw:fill="solid" draw:fill-color="${escXml(theme.bg)}"/></style:style>
-    <style:style style:name="gr_accent" style:family="graphic"><style:graphic-properties draw:stroke="none" draw:fill="solid" draw:fill-color="${escXml(theme.accent)}"/></style:style>
-    <style:style style:name="gr_card" style:family="graphic"><style:graphic-properties draw:stroke="solid" svg:stroke-color="${escXml(theme.accent)}" svg:stroke-width="0.03cm" draw:fill="solid" draw:fill-color="${escXml(theme.surface)}"/></style:style>
-    <style:style style:name="gr_text" style:family="graphic"><style:graphic-properties draw:stroke="none" draw:fill="none"/></style:style>
-    <style:style style:name="P_cover_title" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.3cm"/></style:style>
-    <style:style style:name="P_title" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.2cm"/></style:style>
-    <style:style style:name="P_sub" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.2cm"/></style:style>
-    <style:style style:name="P_col_title" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.25cm"/></style:style>
-    <style:style style:name="P_body" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.24cm" fo:line-height="125%"/></style:style>
-    <style:style style:name="P_meta" style:family="paragraph"/>
-    <style:style style:name="P_num" style:family="paragraph"><style:paragraph-properties fo:text-align="end"/></style:style>
-    <style:style style:name="T_cover_title" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="36pt" fo:font-weight="bold" fo:color="${escXml(theme.text)}"/></style:style>
-    <style:style style:name="T_title" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="24pt" fo:font-weight="bold" fo:color="${escXml(theme.text)}"/></style:style>
-    <style:style style:name="T_sub" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="16pt" fo:color="${escXml(theme.muted)}"/></style:style>
-    <style:style style:name="T_col_title" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="16pt" fo:font-weight="bold" fo:color="${escXml(theme.accent)}"/></style:style>
-    <style:style style:name="T_body" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="15pt" fo:color="${escXml(theme.text)}"/></style:style>
-    <style:style style:name="T_meta" style:family="text"><style:text-properties fo:font-family="${escXml(theme.font)}" fo:font-size="11pt" fo:color="${escXml(theme.muted)}"/></style:style>`;
+    // Estilos de Corvy como estilos AUTOMÁTICOS (los comunes se pierden al exportar a PPTX).
+    const tableCols = newSlides.filter((sl) => sl.table).map((sl) => Math.max(1, (sl.table.headers || []).length, ...(sl.table.rows || []).map((r) => (r || []).length)));
+    const extraStyles = buildDeckStyles(theme, tableCols);
 
     const masterM = /<style:master-page\b[^>]*style:name="([^"]+)"/.exec(xml);
     const masterName = masterM ? masterM[1] : 'Default';
 
-    if (xml.includes('</office:styles>') && !xml.includes('style:name="T_title"')) {
-      xml = xml.replace('</office:styles>', `${extraStyles}\n  </office:styles>`);
+    if (!xml.includes('style:name="T_title"')) {
+      if (xml.includes('</office:automatic-styles>')) xml = xml.replace('</office:automatic-styles>', `${extraStyles}\n  </office:automatic-styles>`);
+      else if (xml.includes('<office:automatic-styles/>')) xml = xml.replace('<office:automatic-styles/>', `<office:automatic-styles>${extraStyles}</office:automatic-styles>`);
     }
 
     const addedXml = newSlides.map((s, i) =>
@@ -908,13 +1049,46 @@ async function extractText(filePath) {
   }
 }
 
+// ============================================================================
+// CALIDAD VISUAL: verify (0 tokens), render por lámina, critique con visión y redesign ("mejórame este PPT").
+// ============================================================================
+
+const RENDER_DIR = path.join(paths.DATA_DIR, 'doccache', 'render');
+const CYCLES_DIR = path.join(paths.DATA_DIR, 'design-cycles');
+const QUALITY = {
+  maxWords: Number(process.env.CORVY_SLIDE_MAX_WORDS || 60),
+  maxBullets: 6,
+  minBodyPt: 14,
+  longBoxChars: 450
+};
+
+/** Tamaños de letra por lámina (desde los estilos automáticos del Flat ODF). */
+function fontSizesByPage(xml) {
+  const sizeOf = {};
+  for (const m of xml.matchAll(/<style:style\b[^>]*style:name="([^"]+)"[^>]*>([\s\S]*?)<\/style:style>/g)) {
+    const fsM = /fo:font-size="([\d.]+)pt"/.exec(m[2]);
+    if (fsM) sizeOf[m[1]] = Number(fsM[1]);
+  }
+  const pages = xml.match(/<draw:page(?:\s|>)[\s\S]*?<\/draw:page>/g) || [];
+  return pages.map((pg) => {
+    const body = pg.replace(/<presentation:notes\b[\s\S]*?<\/presentation:notes>/g, '');
+    const sizes = [];
+    for (const sp of body.matchAll(/<text:(?:span|p)\b[^>]*text:style-name="([^"]+)"[^>]*>([\s\S]*?)<\/text:(?:span|p)>/g)) {
+      const txt = stripTags(sp[2]);
+      if (txt && sizeOf[sp[1]]) sizes.push({ pt: sizeOf[sp[1]], chars: txt.length });
+    }
+    const boxes = (body.match(/<draw:text-box\b[\s\S]*?<\/draw:text-box>/g) || []).map((b) => stripTags(b).length);
+    return { sizes, boxes };
+  });
+}
+
 // Verificación visual y de calidad para PPTX / DOCX (0 tokens; funciona con o sin LibreOffice).
-async function verifyVisual(inputPath) {
+async function verifyVisual(inputPath, { render: doRender = false } = {}) {
   const absIn = path.resolve(String(inputPath || ''));
   if (!fs.existsSync(absIn)) throw new Error(`No existe: ${absIn}`);
   const ext = path.extname(absIn).toLowerCase();
   const issues = [];
-  const MOJIBAKE_RE = /Ã[¡©­³º±¼\x80-\xBF]|Â[¿¡°º]|/;
+  const MOJIBAKE_RE = /Ã[¡©­³º±¼\x80-\xBF]|Â[¿¡°º]|�/;
 
   let text = '';
   try { text = await extractText(absIn); } catch {}
@@ -927,17 +1101,36 @@ async function verifyVisual(inputPath) {
   }
 
   let slideCount = 0;
-  if (ext === '.pptx') {
-    const info = await inspect(absIn).catch(() => null);
-    const slides = info?.slides || [];
-    slideCount = slides.length;
-    slides.forEach((s, idx) => {
-      const sText = Array.isArray(s.texts) ? s.texts.join(' ') : String(s.text || '');
-      const w = sText.split(/\s+/).filter(Boolean).length;
-      if (w === 0) issues.push({ severity: 'medium', kind: 'empty_slide', slide: idx + 1, detail: `Diapositiva ${idx + 1} sin texto.` });
-      if (w > 160) issues.push({ severity: 'medium', kind: 'dense_slide', slide: idx + 1, detail: `Diapositiva ${idx + 1} muy cargada (${w} palabras; riesgo de desborde).` });
-      if (MOJIBAKE_RE.test(sText)) issues.push({ severity: 'high', kind: 'mojibake', slide: idx + 1, detail: `Diapositiva ${idx + 1} tiene caracteres rotos.` });
-    });
+  if (['.pptx', '.ppt', '.odp', '.fodp'].includes(ext)) {
+    const workDir = makeTempDir('corvy-lo-ver-');
+    try {
+      const flatPath = await convert(absIn, 'fodp', { outPath: path.join(workDir, 'deck.fodp'), overwrite: true });
+      const xml = fs.readFileSync(flatPath, 'utf8');
+      const pages = xml.match(/<draw:page(?:\s|>)[\s\S]*?<\/draw:page>/g) || [];
+      const fonts = fontSizesByPage(xml);
+      slideCount = pages.length;
+      pages.forEach((pg, idx) => {
+        const n = idx + 1;
+        const body = pg.replace(/<presentation:notes\b[\s\S]*?<\/presentation:notes>/g, '');
+        const ps = (body.match(/<text:p(?:\s|>)[^>]*>[\s\S]*?<\/text:p>/g) || []).map(stripTags).filter(Boolean);
+        const sText = ps.join(' ');
+        const w = sText.split(/\s+/).filter(Boolean).length;
+        const hasImage = /<draw:image\b/.test(body);
+        if (w === 0 && !hasImage) issues.push({ severity: 'medium', kind: 'empty_slide', slide: n, detail: `Diapositiva ${n} sin texto ni imágenes.` });
+        if (w > QUALITY.maxWords) issues.push({ severity: w > QUALITY.maxWords * 2 ? 'high' : 'medium', kind: 'dense_slide', slide: n, detail: `Diapositiva ${n} muy cargada (${w} palabras; máx. ${QUALITY.maxWords}).`, fix: 'Divide la lámina o pasa el detalle a las notas.' });
+        const bulletLines = ps.slice(1).length;
+        if (bulletLines > QUALITY.maxBullets) issues.push({ severity: 'medium', kind: 'too_many_bullets', slide: n, detail: `Diapositiva ${n} con ${bulletLines} líneas de cuerpo (máx. ${QUALITY.maxBullets}).`, fix: 'Agrupa ideas o divide en dos láminas.' });
+        const small = (fonts[idx]?.sizes || []).filter((x) => x.pt < QUALITY.minBodyPt && x.chars > 25);
+        if (small.length) issues.push({ severity: 'medium', kind: 'tiny_text', slide: n, detail: `Diapositiva ${n} tiene texto de ${Math.min(...small.map((x) => x.pt))} pt (mín. ${QUALITY.minBodyPt}).`, fix: 'Sube el cuerpo a 18 pt o recorta texto.' });
+        const longBox = (fonts[idx]?.boxes || []).find((c) => c > QUALITY.longBoxChars);
+        if (longBox) issues.push({ severity: 'medium', kind: 'long_text_box', slide: n, detail: `Diapositiva ${n} tiene una caja con ${longBox} caracteres.`, fix: 'Convierte el párrafo en 3 a 5 viñetas cortas.' });
+        if (MOJIBAKE_RE.test(sText)) issues.push({ severity: 'high', kind: 'mojibake', slide: n, detail: `Diapositiva ${n} tiene caracteres rotos.` });
+      });
+    } catch (e) {
+      issues.push({ severity: 'low', kind: 'inspect_failed', detail: `No pude inspeccionar las láminas: ${e.message}` });
+    } finally {
+      rmSafe(workDir);
+    }
   }
 
   // Si LibreOffice está disponible, genera PDF de vista previa para inspección visual directa.
@@ -945,6 +1138,10 @@ async function verifyVisual(inputPath) {
   const lo = await status().catch(() => ({ available: false }));
   if (lo.available && (ext === '.pptx' || ext === '.docx' || ext === '.ppt' || ext === '.doc')) {
     try { pdfPath = await previewPdf(absIn); } catch {}
+  }
+  let images = [];
+  if (doRender && lo.available) {
+    try { images = (await render(absIn)).images; } catch (e) { issues.push({ severity: 'low', kind: 'render_failed', detail: e.message }); }
   }
 
   return {
@@ -955,8 +1152,292 @@ async function verifyVisual(inputPath) {
     slideCount,
     libreOffice: Boolean(lo.available),
     pdfPath,
+    images,
     issues
   };
+}
+
+/**
+ * Renderiza un PNG por lámina: PPTX -> Flat ODP -> un FODP por lámina -> una sola llamada a LibreOffice que exporta todos.
+ * (El filtro PNG de Impress solo exporta la primera página, por eso se divide.) DOCX/PDF: primera página.
+ */
+async function render(inputPath, { width = 1280, outDir = '' } = {}) {
+  const absIn = path.resolve(String(inputPath || ''));
+  if (!fs.existsSync(absIn)) throw new Error(`No existe: ${absIn}`);
+  const st = fs.statSync(absIn);
+  const key = crypto.createHash('sha1').update(`${absIn}|${st.size}|${st.mtimeMs}|${width}`).digest('hex').slice(0, 16);
+  const dest = outDir ? path.resolve(outDir) : path.join(RENDER_DIR, key);
+  const height = Math.round(width * 9 / 16);
+  const ext = path.extname(absIn).toLowerCase();
+  const cached = fs.existsSync(dest) ? fs.readdirSync(dest).filter((f) => /^slide-\d+\.png$/.test(f)).sort() : [];
+  if (!outDir && cached.length) return { file: absIn, dir: dest, images: cached.map((f) => path.join(dest, f)), cached: true };
+
+  fs.mkdirSync(dest, { recursive: true });
+  const workDir = makeTempDir('corvy-lo-render-');
+  try {
+    const isDeck = ['.pptx', '.ppt', '.odp', '.fodp'].includes(ext);
+    const filter = isDeck
+      ? `png:impress_png_Export:{"PixelWidth":{"type":"long","value":"${width}"},"PixelHeight":{"type":"long","value":"${height}"}}`
+      : `png:writer_png_Export:{"PixelWidth":{"type":"long","value":"${Math.round(width * 0.75)}"},"PixelHeight":{"type":"long","value":"${width}"}}`;
+    if (!isDeck) {
+      await runSoffice(['--convert-to', filter, '--outdir', workDir, absIn], { timeout: 120000 });
+      const out = fs.readdirSync(workDir).find((f) => f.endsWith('.png'));
+      if (!out) throw new Error('LibreOffice no generó la imagen.');
+      const target = path.join(dest, 'slide-01.png');
+      fs.copyFileSync(path.join(workDir, out), target);
+      return { file: absIn, dir: dest, images: [target], note: 'Documento: solo se renderiza la primera página.' };
+    }
+    const flatPath = await convert(absIn, 'fodp', { outPath: path.join(workDir, 'deck.fodp'), overwrite: true });
+    const xml = fs.readFileSync(flatPath, 'utf8');
+    const pages = xml.match(/<draw:page(?:\s|>)[\s\S]*?<\/draw:page>/g) || [];
+    if (!pages.length) throw new Error('La presentación no tiene láminas.');
+    const start = xml.indexOf(pages[0]);
+    const end = xml.lastIndexOf(pages[pages.length - 1]) + pages[pages.length - 1].length;
+    const head = xml.slice(0, start);
+    const tail = xml.slice(end);
+    const files = pages.map((pg, i) => {
+      const f = path.join(workDir, `slide-${String(i + 1).padStart(2, '0')}.fodp`);
+      fs.writeFileSync(f, head + pg + tail, 'utf8');
+      return f;
+    });
+    // Lotes de 20 archivos por llamada (límite de la línea de comandos de Windows).
+    for (let i = 0; i < files.length; i += 20) {
+      await runSoffice(['--convert-to', filter, '--outdir', dest, ...files.slice(i, i + 20)], { timeout: 60000 + 8000 * Math.min(20, files.length - i) });
+    }
+    const images = files.map((f) => path.join(dest, path.basename(f).replace(/\.fodp$/, '.png'))).filter((f) => fs.existsSync(f));
+    if (!images.length) throw new Error('LibreOffice no generó las imágenes.');
+    return { file: absIn, dir: dest, images, slideCount: pages.length };
+  } finally {
+    rmSafe(workDir);
+  }
+}
+
+const CRITIQUE_RUBRIC = [
+  'Eres director de arte de presentaciones. Evalúa cada imagen (una lámina cada una, en orden) con esta rúbrica:',
+  'desborde (texto que se sale o se corta), contraste (texto poco legible), desbalance (espacio mal repartido, todo cargado a un lado),',
+  'texto diminuto (cuerpo < 18 pt aparente), superposición (elementos encima de otros), lámina vacía o sin propósito, demasiado texto,',
+  'jerarquía (no se distingue título de cuerpo), inconsistencia (márgenes o estilos distintos entre láminas).',
+  'Responde SOLO JSON: [{"slide":n,"severity":"high|medium|low","kind":"overflow|contrast|imbalance|tiny_text|overlap|empty|dense|hierarchy|inconsistency","detail":"qué se ve mal","fix":"cambio concreto"}].',
+  'Si una lámina está bien, no la incluyas. No inventes problemas. Máximo 3 problemas por lámina.'
+].join('\n');
+
+/**
+ * Crítica visual: primero chequeos deterministas (0 tokens); a visión solo van las láminas con problemas o que cambiaron
+ * desde la última crítica. Guarda cada ciclo en data/design-cycles/ como registro de calidad.
+ */
+async function critique(inputPath, { all = false, ask = null, maxSlides = 12 } = {}) {
+  const absIn = path.resolve(String(inputPath || ''));
+  const ver = await verifyVisual(absIn);
+  const rendered = await render(absIn);
+  const cacheFile = path.join(paths.DATA_DIR, 'doccache', 'critique-cache.json');
+  let cache = {};
+  try { cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch {}
+  const flagged = new Set(ver.issues.filter((i) => i.slide).map((i) => i.slide));
+  const picks = [];
+  rendered.images.forEach((img, i) => {
+    const h = crypto.createHash('sha1').update(fs.readFileSync(img)).digest('hex');
+    const changed = !cache[h];
+    if (all || flagged.has(i + 1) || changed) picks.push({ slide: i + 1, img, hash: h });
+  });
+  const chosen = picks.slice(0, maxSlides);
+  let visual = [];
+  let via = 'sin visión';
+  if (chosen.length) {
+    const askFn = ask || (async (prompt, files) => {
+      const gemini = require('../ai/gemini');
+      const r = await gemini.ask(prompt, { files, model: gemini.MODELS?.fast });
+      return r?.text || '';
+    });
+    try {
+      const prompt = `${CRITIQUE_RUBRIC}\nLas imágenes corresponden a las láminas: ${chosen.map((c) => c.slide).join(', ')}.`;
+      const txt = await askFn(prompt, chosen.map((c) => c.img));
+      const m = String(txt || '').match(/\[[\s\S]*\]/);
+      const arr = m ? JSON.parse(m[0]) : [];
+      const slideMap = chosen.map((c) => c.slide);
+      visual = (Array.isArray(arr) ? arr : []).filter((x) => x && x.detail).map((x) => {
+        let sn = Number(x.slide);
+        // Si el modelo numeró las imágenes 1..k en vez de usar el número de lámina, se traduce.
+        if (!slideMap.includes(sn) && sn >= 1 && sn <= slideMap.length) sn = slideMap[sn - 1];
+        return { slide: sn, severity: ['high', 'medium', 'low'].includes(x.severity) ? x.severity : 'medium', kind: String(x.kind || 'visual'), detail: String(x.detail).slice(0, 240), fix: String(x.fix || '').slice(0, 240), source: 'vision' };
+      });
+      via = 'visión';
+      for (const c of chosen) cache[c.hash] = { at: new Date().toISOString(), issues: visual.filter((v) => v.slide === c.slide).length };
+      if (!process.env.CORVY_OFFICE_SELFTEST) {
+        fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+        fs.writeFileSync(cacheFile, JSON.stringify(cache), 'utf8');
+      }
+    } catch (e) {
+      via = `visión no disponible (${e.message.slice(0, 80)})`;
+    }
+  }
+  const issues = [...ver.issues.map((i) => ({ ...i, source: 'reglas' })), ...visual];
+  const result = { file: absIn, images: rendered.images, reviewed: chosen.map((c) => c.slide), via, high: issues.filter((i) => i.severity === 'high').length, issues };
+  logCycle({ type: 'critique', file: absIn, via, reviewed: result.reviewed, issues });
+  return result;
+}
+
+function logCycle(obj) {
+  if (process.env.CORVY_OFFICE_SELFTEST) return; // las pruebas no ensucian el historial real
+  try {
+    fs.mkdirSync(CYCLES_DIR, { recursive: true });
+    fs.appendFileSync(path.join(CYCLES_DIR, `office-${new Date().toISOString().slice(0, 7)}.jsonl`), JSON.stringify({ t: new Date().toISOString(), ...obj }) + '\n', 'utf8');
+  } catch {}
+}
+
+// --- Redesign -------------------------------------------------------------------------------------------
+const THEMES = {
+  oscuro: DEFAULT_THEME,
+  dark: DEFAULT_THEME,
+  claro: { bg: '#ffffff', surface: '#f1f5f9', accent: '#2563eb', text: '#0f172a', muted: '#475569', font: 'Segoe UI' },
+  light: { bg: '#ffffff', surface: '#f1f5f9', accent: '#2563eb', text: '#0f172a', muted: '#475569', font: 'Segoe UI' },
+  corporativo: { bg: '#f8fafc', surface: '#e2e8f0', accent: '#0f766e', text: '#0f172a', muted: '#475569', font: 'Segoe UI' },
+  calido: { bg: '#1c1917', surface: '#292524', accent: '#f59e0b', text: '#fafaf9', muted: '#a8a29e', font: 'Segoe UI' }
+};
+function resolveTheme(t) {
+  if (!t) return DEFAULT_THEME;
+  if (typeof t === 'object') return { ...DEFAULT_THEME, ...t };
+  const k = String(t).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (THEMES[k]) return THEMES[k];
+  try { return { ...DEFAULT_THEME, ...JSON.parse(t) }; } catch { return DEFAULT_THEME; }
+}
+
+/** Extrae el contenido real de cada lámina: título, líneas, tabla, notas e imágenes (a archivos temporales). */
+function extractDeckContent(xml, imgDir) {
+  const pages = xml.match(/<draw:page(?:\s|>)[\s\S]*?<\/draw:page>/g) || [];
+  return pages.map((pg, idx) => {
+    const notesM = pg.match(/<presentation:notes\b[\s\S]*?<\/presentation:notes>/);
+    const notes = notesM ? (notesM[0].match(/<text:p(?:\s|>)[^>]*>[\s\S]*?<\/text:p>/g) || []).map(stripTags).filter(Boolean).join('\n') : '';
+    let body = pg.replace(/<presentation:notes\b[\s\S]*?<\/presentation:notes>/g, '');
+    // Tabla (primera) como datos.
+    let table = null;
+    const tM = body.match(/<table:table\b[\s\S]*?<\/table:table>/);
+    if (tM) {
+      const rows = (tM[0].match(/<table:table-row\b[\s\S]*?<\/table:table-row>/g) || []).map((r) => (r.match(/<table:table-cell\b[\s\S]*?(?:<\/table:table-cell>|\/>)/g) || []).map(stripTags));
+      if (rows.length) table = { headers: rows[0], rows: rows.slice(1) };
+      body = body.replace(tM[0], '');
+    }
+    // Título: el marco de clase "title" si existe; si no, el primer párrafo.
+    let title = '';
+    const titleFrame = body.match(/<draw:frame\b[^>]*presentation:class="title"[\s\S]*?<\/draw:frame>/);
+    if (titleFrame) { title = stripTags(titleFrame[0]); body = body.replace(titleFrame[0], ''); }
+    let subtitle = '';
+    const subFrame = body.match(/<draw:frame\b[^>]*presentation:class="subtitle"[\s\S]*?<\/draw:frame>/);
+    if (subFrame) { subtitle = stripTags(subFrame[0]); body = body.replace(subFrame[0], ''); }
+    const lines = (body.match(/<text:p(?:\s|>)[^>]*>[\s\S]*?<\/text:p>/g) || []).map(stripTags).map((l) => l.replace(/^[•●▪■◦\-–]\s*/, '').trim()).filter(Boolean)
+      .filter((l) => !/^\d+\s*\/\s*\d+$/.test(l));
+    if (!title && lines.length) title = lines.shift();
+    const images = [];
+    for (const im of body.matchAll(/<draw:image\b[^>]*>\s*<office:binary-data>([\s\S]*?)<\/office:binary-data>/g)) {
+      const buf = Buffer.from(im[1].replace(/\s+/g, ''), 'base64');
+      const ext = buf[0] === 0x89 ? 'png' : buf[0] === 0xff ? 'jpg' : '';
+      if (!ext || buf.length < 2048) continue; // íconos y adornos diminutos fuera
+      const f = path.join(imgDir, `s${idx + 1}-${images.length + 1}.${ext}`);
+      fs.writeFileSync(f, buf);
+      const size = imageSize(buf);
+      if (size && size.w >= 120 && size.h >= 80) images.push(f);
+    }
+    return { index: idx + 1, title, subtitle, lines, table, notes, images };
+  });
+}
+
+const STAT_RE = /^(?:[$€£]?\s?\d[\d.,]*\s?(?:%|[kKmM]|mil|millones|x)?|\d+\s?\/\s?\d+)$/;
+
+/** Plan determinista por lámina (JSON): layout, jerarquía y división de láminas densas. Conserva texto, notas e imágenes. */
+function planRedesign(content, { maxWords = QUALITY.maxWords, maxBullets = 5 } = {}) {
+  const slides = [];
+  const changes = [];
+  content.forEach((c, i) => {
+    const notes = c.notes || '';
+    if (i === 0 && c.lines.length <= 3 && !c.table) {
+      slides.push({ layout: 'cover', title: c.title, subtitle: c.subtitle || c.lines.join(' · '), notes });
+      changes.push({ slide: c.index, change: 'Portada con jerarquía clara' });
+      return;
+    }
+    if (c.table) {
+      slides.push({ layout: 'table', title: c.title, table: { headers: c.table.headers, rows: c.table.rows.slice(0, 8) }, notes: [notes, c.table.rows.length > 8 ? `Filas restantes:\n${c.table.rows.slice(8).map((r) => r.join(' | ')).join('\n')}` : ''].filter(Boolean).join('\n\n') });
+      if (c.table.rows.length > 8) changes.push({ slide: c.index, change: 'Tabla recortada a 8 filas; el resto pasó a las notas' });
+      if (c.lines.length) slides[slides.length - 1].notes = `${slides[slides.length - 1].notes}\n${c.lines.join('\n')}`.trim();
+      return;
+    }
+    if (!c.lines.length && !c.images.length) {
+      slides.push({ layout: 'section', title: c.title, subtitle: c.subtitle, notes });
+      changes.push({ slide: c.index, change: 'Lámina de sección' });
+      return;
+    }
+    // Cifras destacadas: líneas tipo "45%" seguidas de su etiqueta.
+    const statPairs = [];
+    for (let k = 0; k < c.lines.length - 1; k++) if (STAT_RE.test(c.lines[k]) && !STAT_RE.test(c.lines[k + 1])) statPairs.push({ value: c.lines[k], label: c.lines[k + 1] });
+    if (statPairs.length >= 1 && statPairs.length <= 3 && statPairs.length * 2 >= c.lines.length - 1 && !c.images.length) {
+      slides.push({ layout: 'stat', title: c.title, stats: statPairs, notes });
+      changes.push({ slide: c.index, change: 'Cifras como números destacados' });
+      return;
+    }
+    const total = c.lines.reduce((n, l) => n + wordsOf(l), 0);
+    if (c.images.length) {
+      const keep = c.lines.slice(0, 4);
+      slides.push({ layout: 'image', title: c.title, bullets: keep, image: { path: c.images[0], position: 'right' }, notes: [notes, c.lines.slice(4).join('\n')].filter(Boolean).join('\n\n') });
+      changes.push({ slide: c.index, change: c.lines.length > 4 ? 'Imagen + 4 ideas; el resto a notas' : 'Imagen con texto al lado' });
+      for (const extra of c.images.slice(1, 3)) slides.push({ layout: 'image', title: `${c.title} (cont.)`, image: { path: extra, position: 'full' } });
+      return;
+    }
+    // Párrafos largos -> viñetas por oración.
+    let bullets = [];
+    for (const l of c.lines) {
+      if (wordsOf(l) > 22) bullets.push(...l.split(/(?<=[.;:])\s+(?=[A-ZÁÉÍÓÚÑ¿¡])/).map((x) => x.trim()).filter(Boolean));
+      else bullets.push(l);
+    }
+    if (bullets.length !== c.lines.length) changes.push({ slide: c.index, change: 'Párrafos largos convertidos en viñetas' });
+    if (bullets.length <= maxBullets && total + wordsOf(c.title) <= maxWords) {
+      slides.push({ layout: 'bullets', title: c.title, subtitle: c.subtitle, bullets, notes });
+      return;
+    }
+    // Densa: se divide en láminas de hasta maxBullets viñetas (no se pierde texto).
+    const chunks = [];
+    let cur = [];
+    let curWords = 0;
+    const budget = Math.max(20, maxWords - wordsOf(c.title) - 4);
+    for (const b of bullets) {
+      if (cur.length && (cur.length >= maxBullets || curWords + wordsOf(b) > budget)) { chunks.push(cur); cur = []; curWords = 0; }
+      cur.push(b);
+      curWords += wordsOf(b);
+    }
+    if (cur.length) chunks.push(cur);
+    chunks.forEach((ch, k) => slides.push({ layout: 'bullets', title: k === 0 ? c.title : `${c.title} (${k + 1}/${chunks.length})`, bullets: ch, notes: k === 0 ? notes : '' }));
+    changes.push({ slide: c.index, change: `Lámina densa (${total} palabras) dividida en ${chunks.length}` });
+  });
+  return { slides, changes };
+}
+
+/**
+ * "Mejórame este PPT": inspecciona, planifica por lámina, reconstruye con el motor nuevo y verifica.
+ * Nunca toca el original: guarda <nombre>-mejorado.pptx.
+ */
+async function redesign(inputPath, { theme = null, outPath = null, check = true } = {}) {
+  const absIn = path.resolve(String(inputPath || ''));
+  if (!fs.existsSync(absIn)) throw new Error(`No existe: ${absIn}`);
+  const ext = path.extname(absIn).toLowerCase();
+  if (!['.pptx', '.ppt', '.odp', '.fodp'].includes(ext)) throw new Error('redesign solo aplica a presentaciones (.pptx, .ppt, .odp).');
+  const dest = outPath ? path.resolve(outPath) : path.join(path.dirname(absIn), `${path.basename(absIn, ext)}-mejorado.pptx`);
+  if (dest.toLowerCase() === absIn.toLowerCase()) throw new Error('El resultado no puede sobrescribir el original.');
+  const workDir = makeTempDir('corvy-lo-redesign-');
+  try {
+    const flatPath = await convert(absIn, 'fodp', { outPath: path.join(workDir, 'deck.fodp'), overwrite: true });
+    const xml = fs.readFileSync(flatPath, 'utf8');
+    const content = extractDeckContent(xml, workDir);
+    const plan = planRedesign(content);
+    const spec = { theme: resolveTheme(theme), slides: plan.slides };
+    const lint = lintSpec(spec);
+    await createPptx(spec, dest);
+    const result = { outPath: dest, slidesBefore: content.length, slidesAfter: plan.slides.length, changes: plan.changes, plan: plan.slides.map((s, i) => ({ slide: i + 1, layout: s.layout, title: s.title })), lint };
+    if (check) {
+      const ver = await verifyVisual(dest);
+      result.verify = { ok: ver.ok, issues: ver.issues };
+    }
+    logCycle({ type: 'redesign', file: absIn, out: dest, slidesBefore: result.slidesBefore, slidesAfter: result.slidesAfter, changes: plan.changes, remaining: result.verify?.issues || [] });
+    return result;
+  } finally {
+    rmSafe(workDir);
+  }
 }
 
 module.exports = {
@@ -966,6 +1447,13 @@ module.exports = {
   convert,
   previewPdf,
   verifyVisual,
+  render,
+  critique,
+  redesign,
+  planRedesign,
+  lintSpec,
+  contrastRatio,
+  buildFodp,
   createDocx,
   createXlsx,
   createPptx,
@@ -1005,6 +1493,26 @@ function readJsonArg(specArg) {
 
 async function selftest() {
   const assert = require('assert');
+  process.env.CORVY_OFFICE_SELFTEST = '1';
+  // 0. Reglas puras (sin LibreOffice): lint, contraste, plan de rediseño y estilos automáticos.
+  assert.ok(contrastRatio('#ffffff', '#000000') > 20 && contrastRatio('#999999', '#ffffff') < 4.5, 'contraste WCAG');
+  const lint = lintSpec({ theme: { text: '#999999', bg: '#ffffff' }, slides: [{ title: 'x', bullets: Array.from({ length: 8 }, (_, i) => `punto ${i} con varias palabras de relleno aquí`) }] });
+  assert.ok(lint.some((i) => i.kind === 'contrast') && lint.some((i) => i.kind === 'too_many_bullets') && lint.some((i) => i.kind === 'dense_slide'), 'lint detecta contraste, viñetas y densidad');
+  const fodp = buildFodp({ title: 'T', slides: [{ title: 'A', bullets: ['b'] }] });
+  assert.ok(/<office:automatic-styles>[\s\S]*style:name="T_title"[\s\S]*<\/office:automatic-styles>/.test(fodp), 'estilos de lámina en automatic-styles (los comunes se pierden al exportar a PPTX)');
+  assert.ok(/style:name="gr_card" style:family="graphic" style:parent-style-name="standard"/.test(fodp), 'gráficos heredan de standard (si no, PPTX pierde el relleno)');
+  const plan = planRedesign([
+    { index: 1, title: 'Portada', subtitle: '', lines: ['Sub'], table: null, notes: '', images: [] },
+    { index: 2, title: 'Denso', subtitle: '', lines: Array.from({ length: 9 }, (_, i) => `idea número ${i} con bastante texto para sumar palabras`), table: null, notes: 'nota', images: [] },
+    { index: 3, title: 'Cifras', subtitle: '', lines: ['45%', 'menos reclamos', '3x', 'más rastreo'], table: null, notes: '', images: [] }
+  ]);
+  assert.strictEqual(plan.slides[0].layout, 'cover', 'portada');
+  assert.ok(plan.slides.filter((x) => x.title.startsWith('Denso')).length >= 2, 'lámina densa dividida');
+  const allText = plan.slides.flatMap((x) => x.bullets || []).join(' ');
+  for (let i = 0; i < 9; i++) assert.ok(allText.includes(`idea número ${i}`), 'no se pierde texto al dividir');
+  assert.strictEqual(plan.slides.find((x) => x.layout === 'stat')?.stats.length, 2, 'cifras destacadas');
+  assert.strictEqual(plan.slides.find((x) => x.title === 'Denso').notes, 'nota', 'notas conservadas');
+
   const st = await status();
   if (!st.available) {
     console.log('OK office.js (sin LibreOffice instalado: se omiten pruebas de conversión)');
@@ -1055,7 +1563,22 @@ async function selftest() {
     const pdfPath = await convert(pptxPath, 'pdf', { outPath: path.join(tmp, 'demo.pdf') });
     assert.ok(fs.existsSync(pdfPath) && fs.statSync(pdfPath).size > 2000, 'PPTX -> PDF convertido');
 
-    console.log(`OK office.js (${st.version}) — DOCX, PPTX, XLSX, edición y PDF verificados`);
+    // 5. Render por lámina, verify (texto real por lámina), critique con visión simulada y redesign.
+    const ver = await verifyVisual(added.outPath);
+    assert.ok(!ver.issues.some((i) => i.kind === 'empty_slide'), 'verify lee el texto de cada lámina');
+    const rend = await render(added.outPath, { outDir: path.join(tmp, 'png'), width: 640 });
+    assert.strictEqual(rend.images.length, 3, 'un PNG por lámina');
+    const crit = await critique(added.outPath, { all: true, ask: async (prompt, files) => {
+      assert.strictEqual(files.length, 3, 'visión recibe las 3 láminas');
+      return '[{"slide":2,"severity":"low","kind":"imbalance","detail":"mucho espacio vacío abajo","fix":"agrega una imagen"}]';
+    } });
+    assert.ok(crit.issues.some((i) => i.source === 'vision' && i.slide === 2), 'critique integra la visión');
+    const red = await redesign(added.outPath, { theme: 'claro', check: false });
+    assert.ok(fs.existsSync(red.outPath) && /-mejorado\.pptx$/.test(red.outPath), 'redesign crea -mejorado.pptx sin tocar el original');
+    const redText = await extractText(red.outPath);
+    assert.ok(redText.includes('Gestión de visitantes') && redText.includes('Listo para defensa'), 'redesign conserva el texto');
+
+    console.log(`OK office.js (${st.version}) — DOCX, PPTX, XLSX, edición, PDF, render, critique y redesign verificados`);
   } finally {
     rmSafe(tmp);
   }
@@ -1102,13 +1625,28 @@ if (require.main === module) {
     }
     if (cmd === 'verify') {
       if (!pos[1]) throw new Error('Falta <archivo>');
-      return console.log(JSON.stringify(await verifyVisual(pos[1]), null, 2));
+      return console.log(JSON.stringify(await verifyVisual(pos[1], { render: !!flags.render }), null, 2));
+    }
+    if (cmd === 'render') {
+      if (!pos[1]) throw new Error('Falta <archivo>');
+      return console.log(JSON.stringify(await render(pos[1], { width: Number(flags.width || 1280), outDir: flags.out || '' }), null, 2));
+    }
+    if (cmd === 'critique') {
+      if (!pos[1]) throw new Error('Falta <archivo>');
+      return console.log(JSON.stringify(await critique(pos[1], { all: !!flags.all }), null, 2));
+    }
+    if (cmd === 'redesign') {
+      if (!pos[1]) throw new Error('Falta <archivo.pptx>');
+      return console.log(JSON.stringify(await redesign(pos[1], { theme: flags.theme || null, outPath: flags.out || null }), null, 2));
+    }
+    if (cmd === 'lint') {
+      return console.log(JSON.stringify(lintSpec(readJsonArg(flags.spec)), null, 2));
     }
     if (cmd === 'append-slides') {
       const spec = readJsonArg(flags.spec);
       return console.log(JSON.stringify(await appendSlides(pos[1], spec, { outPath: flags.out || null }), null, 2));
     }
-    console.log('Uso: node src/documents/office.js status|convert|inspect|verify|create-docx|create-pptx|create-xlsx|replace|fix-fonts|append-slides|selftest');
+    console.log('Uso: node src/documents/office.js status|convert|inspect|verify [--render]|render|critique [--all]|redesign [--theme oscuro|claro|corporativo|calido] [--out]|lint --spec|create-docx|create-pptx|create-xlsx|replace|fix-fonts|append-slides|selftest');
     process.exit(1);
   })().catch((e) => {
     console.error(e.message);

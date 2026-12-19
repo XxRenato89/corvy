@@ -42,12 +42,20 @@ const NO_PLAN_RE = /\b(no\s+(necesitas|hace\s+falta|hagas|armes|quiero)\s+(un\s+
 const STALE_RUNNING_MS = 30 * 60 * 1000;
 const QUESTION_TAG_RE = /\n*\[PREGUNTA\][^\n]*/gi;
 
-const DEFAULT_STEP_TIMEOUT_MS = 120000;
-const COLD_AGENT_TIMEOUT_MS = 240000;
+// Límites configurables en data/config.json -> "planner": { maxSteps, stepTimeoutMs, coldTimeoutMs, maxRounds, maxTokens, review }.
+const plannerConfig = () => { const c = readJson(path.join(ROOT, 'data', 'config.json'), {}); return (c && typeof c.planner === 'object' && c.planner) || {}; };
+const clampInt = (v, min, max, def) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def; };
+const DEFAULT_STEP_TIMEOUT_MS = clampInt(plannerConfig().stepTimeoutMs, 30000, 1800000, 120000);
+const COLD_AGENT_TIMEOUT_MS = clampInt(plannerConfig().coldTimeoutMs, 60000, 1800000, 240000);
 const DEFAULT_RETRY_DELAY_MS = 3500;
 const DEFAULT_MAX_STEP_ATTEMPTS = 2;
 const DEFAULT_MAX_RECOVERY_CALLS = 2;
-const MAX_TOTAL_STEPS = 8;
+const MAX_TOTAL_STEPS = clampInt(plannerConfig().maxSteps, 2, 25, 8);
+const DEFAULT_MAX_ROUNDS = clampInt(plannerConfig().maxRounds, 0, 3, 2);
+const HARD_MAX_ROUNDS = 3;
+const DEFAULT_MAX_TOKENS = clampInt(plannerConfig().maxTokens, 20000, 5000000, 600000);
+// Comandos que el planner puede correr solo para verificar un paso (build/tests): nada que borre, publique o instale global.
+const VERIFY_CMD_RE = /^(?:npm\s+(?:run\s+[\w:-]+|test|ci)|pnpm\s+(?:run\s+)?[\w:-]+|yarn\s+(?:run\s+)?[\w:-]+|npx\s+(?:tsc|vue-tsc|eslint|vitest\s+run)\b[^&|;]*|node\s+[\w./\\-]+\.m?js(?:\s+[\w:-]+)*|python\s+-m\s+(?:pytest|compileall)\b[^&|;]*|pytest\b[^&|;]*|cargo\s+(?:build|test|check)\b[^&|;]*|go\s+(?:build|test|vet)\b[^&|;]*)$/i;
 
 const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 
@@ -126,7 +134,27 @@ function isAskingPermissionOrDeferred(text = '') {
   return false;
 }
 
-function makeStep({ idx, title, owner, prompt, dependsOn = null, needsApproval = false }) {
+// Criterios verificables de un paso ("TERMINADO CUANDO"): el planner los ejecuta y decide con ellos, no con el texto.
+function normalizeVerify(raw) {
+  const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+  const out = [];
+  for (const v of list.slice(0, 4)) {
+    if (typeof v === 'string') {
+      const t = v.trim();
+      if (/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\b/i.test(t)) out.push({ type: 'url', url: t });
+      else if (VERIFY_CMD_RE.test(t)) out.push({ type: 'cmd', cmd: t });
+      else if (/^(?:[a-z]:)?[\w./\\ -]+\.[a-z0-9]{1,6}$/i.test(t)) out.push({ type: 'file', path: t });
+      continue;
+    }
+    if (!v || typeof v !== 'object') continue;
+    if (v.type === 'cmd' && VERIFY_CMD_RE.test(String(v.cmd || '').trim())) out.push({ type: 'cmd', cmd: String(v.cmd).trim() });
+    else if (v.type === 'url' && /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?/i.test(String(v.url || ''))) out.push({ type: 'url', url: String(v.url) });
+    else if (v.type === 'file' && v.path) out.push({ type: 'file', path: String(v.path).slice(0, 260) });
+  }
+  return out;
+}
+
+function makeStep({ idx, title, owner, prompt, dependsOn = null, needsApproval = false, verify = null, epic = '' }) {
   const cleanT = cleanTitle(title || `Paso ${idx}`, 84);
   const cleanP = String(prompt || cleanT).trim().slice(0, 900);
   return {
@@ -145,7 +173,9 @@ function makeStep({ idx, title, owner, prompt, dependsOn = null, needsApproval =
     strategy: 'initial',
     lastError: '',
     triedOwners: [],
-    history: []
+    history: [],
+    verify: normalizeVerify(verify),
+    ...(epic ? { epic: cleanTitle(epic, 60) } : {})
   };
 }
 
@@ -314,7 +344,7 @@ function parsePlanJson(raw, fallbackGoal) {
           .map((d) => (typeof d === 'number' ? `s${d}` : String(d || '').trim()))
           .filter((d) => /^s\d+$/.test(d) && Number(d.slice(1)) < idx)
       : (idx > 1 ? [`s${idx - 1}`] : []);
-    return makeStep({ idx, title, owner, prompt, dependsOn, needsApproval });
+    return makeStep({ idx, title, owner, prompt, dependsOn, needsApproval, verify: s?.verify, epic: s?.epic || '' });
   }).filter((s) => s.title);
 
   // Si el LLM falló o colapsó un pedido multi-paso en 1 solo paso, usar extractor/divisor determinista 0-tokens.
@@ -359,6 +389,13 @@ async function generatePlan(goal, { projectsDir = '', agentsDefs = null } = {}) 
     return { ...explicit, title: await generateTitle(goal) };
   }
 
+  // 2) Plantilla de una misión parecida que salió bien y el usuario aprobó (👍): 0 tokens.
+  const tpl = findTemplate(goal);
+  if (tpl) {
+    const steps = tpl.steps.map((st, i) => makeStep({ idx: i + 1, title: st.title, owner: st.owner, prompt: `${st.prompt}\n\n(Pedido actual: ${String(goal).slice(0, 600)})`, dependsOn: st.dependsOn, verify: st.verify, epic: st.epic }));
+    return { title: titleFromGoal(goal), projectDir: tpl.projectDir || '', steps, fromTemplate: tpl.key };
+  }
+
   const ask = require('./ask');
   const agents = require('./agents');
   const defs = agentsDefs || agents.loadDefs();
@@ -371,7 +408,7 @@ async function generatePlan(goal, { projectsDir = '', agentsDefs = null } = {}) 
 
   const specLines = defs.map((d) => `- ${d.name}: ${d.description.split('.')[0]}`).join('\n');
   const prompt = [
-    `Divide el siguiente pedido en un plan concreto de 2 a 5 pasos secuenciales y asigna el mejor ejecutor a cada paso.`,
+    `Divide el siguiente pedido en un plan concreto de 2 a ${Math.min(MAX_TOTAL_STEPS, 12)} pasos secuenciales (agrúpalos en "epic" si es un proyecto grande) y asigna el mejor ejecutor a cada paso.`,
     `Ejecutores disponibles:`,
     specLines,
     `- ask: resúmenes, borradores o análisis cortos (modelos baratos/gratis)`,
@@ -379,7 +416,8 @@ async function generatePlan(goal, { projectsDir = '', agentsDefs = null } = {}) 
     dirs.length ? `Carpetas en Proyectos: ${dirs.join(', ')}` : '',
     `Pedido: "${goal}"`,
     `Responde SOLO con JSON válido (sin markdown ni texto extra):`,
-    `{"title":"título de la tarea","projectDir":"subcarpeta o vacío","steps":[{"title":"verbo + acción concreta","owner":"secret|inspector|archi|hunter|office|pixel|watch|ask|corvy","prompt":"encargo autocontenido y ejecutable","needsApproval":false,"dependsOn":[]}]}`,
+    `{"title":"título de la tarea","projectDir":"subcarpeta o vacío","steps":[{"title":"verbo + acción concreta","owner":"secret|inspector|archi|hunter|office|pixel|watch|ask|corvy","prompt":"encargo autocontenido y ejecutable","needsApproval":false,"dependsOn":[],"epic":"","verify":["npm run build","http://localhost:5173","ruta/archivo.ext"]}]}`,
+    `"verify" = cómo se comprueba que el paso quedó TERMINADO: comandos de build o pruebas (npm run build, npm test), una URL local que debe responder 200, o archivos que deben existir. Déjalo vacío si el paso no se puede comprobar así.`,
     `Reglas: ${TITLE_RULES} Los títulos de los pasos también: cortos, con verbo, sin copiar el dictado literal. El pedido suele venir dictado por voz: ignora muletillas y repeticiones. SIEMPRE genera al menos 2 pasos si el pedido implica varias acciones. dependsOn es un array de índices 1-based de pasos previos requeridos. Marca needsApproval:false en todo trabajo local, código, diseño, pruebas o capturas; solo true en git push o envío de correos/WhatsApp a terceros.`
   ].filter(Boolean).join('\n');
 
@@ -422,8 +460,14 @@ function createMission({ goal, chatId = '', plan, waitApproval = false }) {
       maxTotalAttempts: Math.max(4, steps.length * 2 + 2),
       usedAttempts: 0,
       maxRecoveryCalls: DEFAULT_MAX_RECOVERY_CALLS,
-      usedRecoveryCalls: 0
+      usedRecoveryCalls: 0,
+      maxTokens: DEFAULT_MAX_TOKENS,
+      maxReportCalls: 1,
+      usedReportCalls: 0
     },
+    rounds: 0,
+    metrics: { tokens: 0, tokensEstimated: true, calls: 0, rounds: 0, ms: 0 },
+    ...(plan.fromTemplate ? { fromTemplate: plan.fromTemplate } : {}),
     steps,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString()
@@ -566,6 +610,347 @@ function splitBlockedStep(mission, step, substeps) {
   return true;
 }
 
+// ============================================================================
+// Especificación 2: informe de entrega, revisión del objetivo, "continúa", lecciones, plantillas y métricas.
+// ============================================================================
+const dataPath = (name) => path.join(path.dirname(MISSIONS_FILE), name);
+const estTokens = (s) => Math.ceil(String(s || '').length / 4);
+const FILE_MARK_RE = /\[ARCHIVO:\s*([^\]\n]+)\]/g;
+const LOCAL_URL_RE = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(?::\d+)?(?:\/[^\s)\]'"`]*)?/g;
+
+function ensureMetrics(mission) {
+  if (!mission.metrics) mission.metrics = { tokens: 0, tokensEstimated: true, calls: 0, rounds: 0, ms: 0 };
+  return mission.metrics;
+}
+function addUsage(mission, { prompt = '', text = '', usage = null } = {}) {
+  const m = ensureMetrics(mission);
+  m.calls += 1;
+  const real = usage && (Number(usage.input_tokens || usage.inputTokens || usage.prompt_tokens || 0) + Number(usage.output_tokens || usage.outputTokens || usage.completion_tokens || 0));
+  // tokensEstimated queda en true si al menos una llamada se estimó (chars/4) en vez de venir del proveedor.
+  if (real) { m.tokens += real; m.realCalls = (m.realCalls || 0) + 1; if (m.calls === 1) m.tokensEstimated = false; }
+  else { m.tokens += estTokens(prompt) + estTokens(text); m.tokensEstimated = true; }
+  return m;
+}
+
+/** Informe determinista (0 tokens) de una misión. */
+function buildReport(mission) {
+  const steps = mission.steps || [];
+  const files = new Set();
+  const urls = new Set();
+  for (const st of steps) {
+    const out = String(st.output || '');
+    for (const mm of out.matchAll(FILE_MARK_RE)) files.add(mm[1].trim());
+    for (const mm of out.matchAll(LOCAL_URL_RE)) urls.add(mm[0].replace(/[.,;:]+$/, ''));
+  }
+  const verificaciones = [];
+  for (const st of steps) for (const v of st.verifyResults || []) verificaciones.push({ paso: st.title, ...v });
+  for (const v of mission.review?.checks || []) verificaciones.push({ paso: 'Revisión final', ...v });
+  const pendientes = steps.filter((st) => !['done', 'skipped'].includes(st.status)).map((st) => ({ titulo: st.title, estado: st.status, error: String(st.lastError || '').slice(0, 160) }));
+  const created = Date.parse(mission.createdAt || '') || Date.now();
+  const metrics = ensureMetrics(mission);
+  return {
+    objetivo: String(mission.goal || '').slice(0, 400),
+    titulo: mission.title,
+    estado: mission.status,
+    pasos: steps.map((st) => ({ titulo: st.title, estado: st.status, ms: st.ms || 0, modelo: st.model || ownerLabel(st.owner), intentos: st.attempts || 0, ...(st.role ? { rol: st.role } : {}), ...(st.epic ? { epic: st.epic } : {}) })),
+    archivos: [...files].slice(0, 12),
+    url: [...urls][0] || '',
+    verificaciones: verificaciones.slice(0, 12),
+    pendientes,
+    rondas: mission.rounds || 0,
+    recuperaciones: mission.recoveries || 0,
+    brechas: (mission.review?.gaps || []).map((g) => g.titulo || g.title).filter(Boolean),
+    bloqueo: mission.status === 'paused' ? String(mission.pauseReason || '') : '',
+    tokens: metrics.tokens,
+    tokensEstimados: metrics.tokensEstimated !== false,
+    duracion_ms: Math.max(0, (Date.parse(mission.updatedAt || '') || Date.now()) - created)
+  };
+}
+
+const fmtDur = (ms) => (ms >= 60000 ? `${Math.round(ms / 60000)} min` : `${Math.max(1, Math.round(ms / 1000))} s`);
+
+/** Informe por plantilla (0 tokens): mismas secciones que el resumen con modelo. Máx. 6 líneas. */
+function templateReport(report) {
+  const done = report.pasos.filter((p) => p.estado === 'done');
+  const lines = [];
+  const paused = report.estado === 'paused' || report.estado === 'waiting_approval' || report.estado === 'failed';
+  const hecho = done.length ? done.slice(0, 3).map((p) => p.titulo).join('; ') + (done.length > 3 ? ` y ${done.length - 3} más` : '') : 'nada todavía';
+  lines.push(`**${paused ? 'Hecho hasta ahora' : 'Hecho'}:** ${hecho}.`);
+  if (paused) {
+    lines.push(`**Bloqueo:** ${report.bloqueo || (report.pendientes[0] ? `${report.pendientes[0].titulo}${report.pendientes[0].error ? ` (${report.pendientes[0].error})` : ''}` : 'espera tu aprobación')}.`);
+    lines.push(`**Qué necesito de ti:** ${report.estado === 'waiting_approval' ? 'aprueba el paso pendiente' : 'revisa el bloqueo y escribe "continúa", o salta el paso'}.`);
+  } else {
+    const prueba = report.url ? `abre ${report.url}` : report.archivos.length ? `revisa ${report.archivos.slice(0, 2).join(', ')}` : report.verificaciones.length ? 'las verificaciones automáticas pasaron' : 'revisa el resultado de cada paso';
+    lines.push(`**Cómo probarlo:** ${prueba}.`);
+    lines.push(`**Falta:** ${report.brechas.length ? report.brechas.join('; ') : report.pendientes.length ? report.pendientes.map((p) => p.titulo).join('; ') : 'nada pendiente'}.`);
+    lines.push(`**Siguiente paso recomendado:** ${report.brechas.length || report.pendientes.length ? 'escribe "continúa" para cerrar lo que falta' : 'pruébalo tú y califica con 👍 o 👎'}.`);
+  }
+  lines.push(`_${report.pasos.length} pasos · ${report.rondas} ronda(s) de revisión · ${report.recuperaciones} recuperación(es) · ~${report.tokens} tokens${report.tokensEstimados ? ' (estimado)' : ''} · ${fmtDur(report.duracion_ms)}_`);
+  return lines.slice(0, 6).join('\n');
+}
+
+/** Resumen corto (1 llamada barata, ~2 s, timeout 10 s). Si falla o no hay modelo, plantilla determinista. */
+async function summarizeReport(report, { llm = quickLlm, timeoutMs = 10000 } = {}) {
+  const paused = ['paused', 'waiting_approval', 'failed'].includes(report.estado);
+  const base = templateReport(report);
+  if (!llm) return { text: base, via: 'plantilla' };
+  const compact = JSON.stringify({ ...report, pasos: report.pasos.map((p) => `${p.estado === 'done' ? '✓' : p.estado} ${p.titulo}`) }).slice(0, 1500);
+  const prompt = [
+    'Escribe el informe de entrega de esta tarea en español, para el usuario final. Máximo 6 líneas, sin introducción.',
+    paused
+      ? 'Usa exactamente estas etiquetas en negrita: **Hecho hasta ahora:**, **Bloqueo:**, **Qué necesito de ti:**.'
+      : 'Usa exactamente estas etiquetas en negrita: **Hecho:**, **Cómo probarlo:**, **Falta:**, **Siguiente paso recomendado:**.',
+    'No inventes archivos, URLs ni resultados que no estén en los datos. Si una verificación falló, dilo.',
+    `Datos: ${compact}`
+  ].join('\n');
+  let timer;
+  try {
+    const txt = await Promise.race([llm(prompt, timeoutMs), new Promise((r) => { timer = setTimeout(() => r(null), timeoutMs); })]);
+    const clean = String(txt || '').trim().split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 5).join('\n');
+    const needs = paused ? /Hecho hasta ahora/i : /\*\*Hecho:\*\*/i;
+    if (clean && needs.test(clean)) {
+      const tail = base.split('\n').pop();
+      return { text: `${clean}\n${tail}`, via: 'modelo', prompt, out: clean };
+    }
+  } catch {} finally { clearTimeout(timer); }
+  return { text: base, via: 'plantilla' };
+}
+
+// --- Comprobaciones por código (sin IA) --------------------------------------------------------------
+function runCheckCmd(cmd, cwd, timeoutMs = 300000) {
+  return new Promise((resolve) => {
+    if (!VERIFY_CMD_RE.test(cmd)) return resolve({ type: 'cmd', cmd, ok: false, detail: 'Comando no permitido para verificación automática.' });
+    try {
+      const g = require('./guard').decide({ toolCall: { args: { command: cmd } }, lastUserInput: '', cwd });
+      if (g && g.decision === 'deny') return resolve({ type: 'cmd', cmd, ok: false, detail: g.reason || 'Bloqueado por la guardia.' });
+    } catch {}
+    const t0 = Date.now();
+    require('child_process').exec(cmd, { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, CI: '1' } }, (err, stdout, stderr) => {
+      const tail = String(stderr || stdout || (err && err.message) || '').trim().split(/\r?\n/).slice(-6).join('\n').slice(-500);
+      resolve({ type: 'cmd', cmd, ok: !err, code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, ms: Date.now() - t0, detail: err ? tail : '' });
+    });
+  });
+}
+async function checkUrl(url, timeoutMs = 8000) {
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
+    return { type: 'url', url, ok: r.status === 200, status: r.status, detail: r.status === 200 ? '' : `HTTP ${r.status}` };
+  } catch (e) {
+    return { type: 'url', url, ok: false, detail: e.message };
+  }
+}
+function checkFile(p, baseDir) {
+  const abs = path.isAbsolute(p) ? p : path.join(baseDir || ROOT, p);
+  const ok = fs.existsSync(abs) && fs.statSync(abs).size > 0;
+  return { type: 'file', path: p, ok, detail: ok ? '' : 'No existe o está vacío.' };
+}
+async function runVerify(list, cwd, { runCmd = runCheckCmd, fetchUrl = checkUrl } = {}) {
+  const results = [];
+  for (const v of list || []) {
+    if (v.type === 'cmd') results.push(await runCmd(v.cmd, cwd || ROOT));
+    else if (v.type === 'url') results.push(await fetchUrl(v.url));
+    else if (v.type === 'file') results.push(checkFile(v.path, cwd));
+  }
+  return results;
+}
+
+/** Comprobaciones por tipo de misión: build/tests si hay package.json, URL local prometida, archivos entregados. */
+function defaultChecksFor(mission, dir) {
+  const checks = [];
+  if (dir && fs.existsSync(path.join(dir, 'package.json'))) {
+    const pkg = readJson(path.join(dir, 'package.json'), {});
+    const sc = pkg.scripts || {};
+    if (sc.build) checks.push({ type: 'cmd', cmd: 'npm run build' });
+    if (sc.test && !/no test specified/i.test(sc.test)) checks.push({ type: 'cmd', cmd: 'npm test' });
+  }
+  const rep = buildReport(mission);
+  for (const f of rep.archivos.slice(0, 6)) checks.push({ type: 'file', path: f });
+  if (rep.url && /localhost|127\.0\.0\.1/.test(rep.url)) checks.push({ type: 'url', url: rep.url });
+  return checks;
+}
+
+const normGap = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * Revisión del objetivo antes de marcar "done": comprobaciones por código + 1 llamada barata.
+ * Devuelve { cumplido, brechas: [{titulo, owner, prompt}], checks, via }.
+ */
+async function reviewGoal(mission, { dir = '', llm = quickLlm, runCmd, fetchUrl, checks = null } = {}) {
+  const list = checks || defaultChecksFor(mission, dir);
+  const results = await runVerify(list, dir, { runCmd, fetchUrl });
+  const failed = results.filter((r) => !r.ok);
+  const brechas = failed.slice(0, 3).map((r) => ({
+    titulo: r.type === 'cmd' ? `Corregir fallo de "${r.cmd}"` : r.type === 'url' ? `Levantar y verificar ${r.url}` : `Generar archivo faltante ${r.path}`,
+    owner: 'corvy',
+    prompt: r.type === 'cmd'
+      ? `El comando "${r.cmd}" falla en ${dir || 'el proyecto'}. Salida:\n${r.detail}\nCorrige la causa raíz y vuelve a correrlo hasta que pase.`
+      : r.type === 'url' ? `La URL ${r.url} no responde 200 (${r.detail}). Levanta el servidor y corrige lo necesario.` : `El archivo ${r.path} que se entregó no existe o está vacío. Genéralo correctamente.`,
+    verify: [r.type === 'cmd' ? { type: 'cmd', cmd: r.cmd } : r.type === 'url' ? { type: 'url', url: r.url } : { type: 'file', path: r.path }]
+  }));
+  let via = 'código';
+  if (!brechas.length && llm) {
+    const rep = buildReport(mission);
+    const prompt = [
+      'Revisa si este objetivo quedó cumplido con lo que se hizo. Responde SOLO JSON: {"cumplido":true|false,"brechas":[{"titulo":"verbo + qué falta","owner":"corvy|inspector|secret|office|ask","prompt":"encargo concreto"}]}. Máximo 3 brechas, solo cosas que el objetivo pidió explícitamente y no están hechas. No pidas mejoras opcionales.',
+      `Objetivo: ${String(mission.goal || '').slice(0, 700)}`,
+      `Pasos: ${rep.pasos.map((p) => `${p.estado === 'done' ? '✓' : p.estado} ${p.titulo}`).join(' | ').slice(0, 600)}`,
+      `Salidas: ${(mission.steps || []).map((st) => String(st.output || '').slice(0, 160)).join(' | ').slice(0, 900)}`,
+      results.length ? `Verificaciones: ${results.map((r) => `${r.ok ? 'OK' : 'FALLA'} ${r.cmd || r.url || r.path}`).join('; ')}` : ''
+    ].filter(Boolean).join('\n');
+    let timer;
+    try {
+      const txt = await Promise.race([llm(prompt, 15000), new Promise((r) => { timer = setTimeout(() => r(null), 15000); })]);
+      const m = String(txt || '').match(/\{[\s\S]*\}/);
+      const parsed = m ? JSON.parse(m[0]) : null;
+      if (parsed && parsed.cumplido === false && Array.isArray(parsed.brechas)) {
+        for (const b of parsed.brechas.slice(0, 3)) {
+          if (b && b.titulo) brechas.push({ titulo: cleanTitle(b.titulo, 84), owner: b.owner || 'corvy', prompt: String(b.prompt || b.titulo).slice(0, 700) });
+        }
+      }
+      via = 'código+modelo';
+      if (mission.metrics) addUsage(mission, { prompt, text: txt || '' });
+    } catch {} finally { clearTimeout(timer); }
+  }
+  return { cumplido: brechas.length === 0, brechas, checks: results, via };
+}
+
+/** Agrega pasos al final de una misión (brechas de la revisión o "y ahora X"). Pasos sensibles quedan esperando aprobación. */
+function appendSteps(mission, items, { round = 0 } = {}) {
+  const added = [];
+  let idx = Math.max(0, ...mission.steps.map((st) => Number(String(st.id).replace(/\D/g, '')) || 0));
+  const lastId = mission.steps[mission.steps.length - 1]?.id;
+  let prev = lastId;
+  for (const it of items) {
+    if (mission.steps.length >= Math.max(MAX_TOTAL_STEPS, 25)) break;
+    const item = typeof it === 'string' ? { titulo: titleFromGoal(it, 84), prompt: it } : it;
+    idx += 1;
+    const st = makeStep({ idx, title: item.titulo || item.title, owner: item.owner && ['secret', 'inspector', 'archi', 'hunter', 'office', 'pixel', 'watch', 'ask', 'corvy'].includes(item.owner) ? item.owner : undefined, prompt: item.prompt, dependsOn: prev ? [prev] : [], verify: item.verify });
+    if (SENSITIVE_STEP_RE.test(`${st.title} ${st.prompt}`)) st.needsApproval = true;
+    if (round) st.round = round;
+    mission.steps.push(st);
+    added.push(st);
+    prev = st.id;
+  }
+  return added;
+}
+
+// --- "Continúa" con contexto ------------------------------------------------------------------------
+const CONTINUE_RE = /^(?:ya\s*,?\s*)?(?:ok\s*,?\s*)?(?:contin[uú]a(?:r)?|sigue|segu[ií]|dale|termina(?:lo)?|retoma(?:lo)?|reanuda(?:lo)?|prosigue|contin[uú]a\s+(?:con\s+)?(?:eso|lo\s+que\s+(?:quedaste|estabas)(?:\s+haciendo)?|donde\s+quedaste)|sigue\s+(?:con\s+)?(?:eso|donde\s+quedaste|lo\s+que\s+estabas\s+haciendo))(?:\s+por\s+favor|\s+porfa)?[.!]*$/i;
+const CONTINUE_PLUS_RE = /^(?:ya\s*,?\s*)?(?:y\s+)?(?:contin[uú]a|sigue|dale)?\s*,?\s*y\s+ahora\s+(.{4,400})$/i;
+function matchContinuation(text) {
+  const t = String(text || '').trim();
+  if (!t || t.length > 420) return null;
+  const n = t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
+  if (n.length <= 60 && CONTINUE_RE.test(n.normalize('NFC'))) return { kind: 'continue', extra: '' };
+  const plus = t.match(CONTINUE_PLUS_RE);
+  if (plus) return { kind: 'continue', extra: plus[1].trim() };
+  return null;
+}
+
+/** Misión retomable del chat: pausada, esperando aprobación o cortada (la más reciente). */
+function findResumableMission(chatId) {
+  if (!chatId) return null;
+  return loadMissions().find((m) => m.chatId === chatId && ['paused', 'waiting_approval', 'pending'].includes(m.status)) || null;
+}
+
+// --- Aprender de cada misión (0 tokens) --------------------------------------------------------------
+function appendJsonlFile(file, obj) {
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, JSON.stringify(obj) + '\n', 'utf8'); } catch {}
+}
+function recordLesson(mission) {
+  const recov = (mission.steps || []).filter((st) => ['fallback_owner', 'replan_narrow', 'split'].includes(st.strategy) && st.status === 'done');
+  const lesson = {
+    t: new Date().toISOString(),
+    misionId: mission.id,
+    objetivo: String(mission.goal || '').slice(0, 300),
+    estado: mission.status,
+    pasos: (mission.steps || []).map((st) => ({ titulo: st.title, owner: st.owner, estado: st.status, intentos: st.attempts, estrategia: st.strategy })),
+    fallos: (mission.steps || []).filter((st) => (st.history || []).some((h) => !h.ok)).map((st) => ({ titulo: st.title, error: String(st.lastError || (st.history || []).find((h) => !h.ok)?.error || '').slice(0, 160) })),
+    recuperacion_que_funciono: recov.map((st) => ({ titulo: st.title, estrategia: st.strategy, owner: st.owner, triedOwners: st.triedOwners })),
+    rondas: mission.rounds || 0,
+    duracion_ms: buildReport(mission).duracion_ms,
+    modelo_por_paso: (mission.steps || []).map((st) => st.model || st.owner),
+    tokens: mission.metrics?.tokens || 0,
+    calificacion: mission.rating || null
+  };
+  appendJsonlFile(dataPath('mission-lessons.jsonl'), lesson);
+  // Reglas candidatas: una recuperación que resolvió un paso sugiere empezar directo con ese ejecutor.
+  for (const r of lesson.recuperacion_que_funciono) {
+    const first = (r.triedOwners || [])[0];
+    if (r.estrategia === 'fallback_owner' && first && first !== r.owner) {
+      appendJsonlFile(dataPath('rule-candidates.jsonl'), {
+        t: lesson.t, estado: 'candidata', tema: 'planner', origen: `mision:${mission.id}`,
+        regla: `Para pasos como "${r.titulo}", empezar con ${ownerLabel(r.owner)} en vez de ${ownerLabel(first)}.`,
+        condicion_de_uso: 'al asignar ejecutor en generatePlan', confianza: 0.4, fuentes: 1
+      });
+    } else if (r.estrategia === 'split' || r.estrategia === 'replan_narrow') {
+      appendJsonlFile(dataPath('rule-candidates.jsonl'), {
+        t: lesson.t, estado: 'candidata', tema: 'planner', origen: `mision:${mission.id}`,
+        regla: `Pasos como "${r.titulo}" salen mejor divididos en encargos más chicos y concretos.`,
+        condicion_de_uso: 'al planificar tareas parecidas', confianza: 0.35, fuentes: 1
+      });
+    }
+  }
+  return lesson;
+}
+
+function loadTemplates() { const t = readJson(dataPath('mission-templates.json'), []); return Array.isArray(t) ? t : []; }
+function saveTemplateFrom(mission) {
+  if (!mission || mission.status !== 'done' || (mission.recoveries || 0) > 0 || !(mission.steps || []).length) return null;
+  const key = normGap(mission.goal).slice(0, 160);
+  const list = loadTemplates().filter((x) => x.key !== key);
+  const tpl = {
+    key, goal: String(mission.goal || '').slice(0, 400), title: mission.title, projectDir: mission.projectDir || '', savedAt: new Date().toISOString(), uses: 0,
+    steps: mission.steps.filter((st) => st.status === 'done').map((st) => ({ title: st.title, owner: st.owner, prompt: String(st.prompt || '').slice(0, 600), dependsOn: st.dependsOn, verify: st.verify || [], epic: st.epic || '' }))
+  };
+  list.unshift(tpl);
+  writeJson(dataPath('mission-templates.json'), list.slice(0, 50));
+  return tpl;
+}
+function findTemplate(goal) {
+  let similar;
+  try { similar = require('./brain').similarRequest; } catch { return null; }
+  const tpl = loadTemplates().find((x) => x.steps?.length >= 2 && similar(x.goal, goal));
+  return tpl || null;
+}
+/** 👍/👎 de la tarjeta de misión: 👍 en una misión limpia la guarda como plantilla. */
+function rateMission(missionId, rating, note = '') {
+  const m = getMission(missionId);
+  if (!m) throw new Error('Misión no encontrada.');
+  m.rating = rating === 'up' || rating === 'down' ? rating : null;
+  if (note) m.ratingNote = String(note).slice(0, 300);
+  const saved = upsertMission(m);
+  let template = null;
+  if (m.rating === 'up') template = saveTemplateFrom(saved);
+  appendJsonlFile(dataPath('mission-lessons.jsonl'), { t: new Date().toISOString(), misionId: m.id, calificacion: m.rating, nota: m.ratingNote || '' });
+  return { mission: saved, template };
+}
+
+// --- Puntos de control de git por paso (solo en proyectos nuevos, nunca en el repo de Corvy) ---------
+function gitRun(args, cwd) {
+  try {
+    return { ok: true, out: require('child_process').execFileSync('git', args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).toString() };
+  } catch (e) { return { ok: false, out: String(e.stderr || e.message || '') }; }
+}
+function gitCheckpoint(mission, dir, step) {
+  if (!dir || !mission.gitAuto) return null;
+  const abs = path.resolve(dir);
+  if (abs.toLowerCase() === path.resolve(ROOT).toLowerCase() || abs.toLowerCase().startsWith(path.resolve(ROOT).toLowerCase() + path.sep)) return null;
+  if (!fs.existsSync(path.join(abs, '.git'))) {
+    const init = gitRun(['init'], abs);
+    if (!init.ok) return null;
+    if (!fs.existsSync(path.join(abs, '.gitignore'))) { try { fs.writeFileSync(path.join(abs, '.gitignore'), 'node_modules/\ndist/\n.env\n.env.*\n*.log\n', 'utf8'); } catch {} }
+  }
+  gitRun(['add', '-A'], abs);
+  const idx = mission.steps.indexOf(step) + 1;
+  const msg = `corvy: paso ${idx} — ${step.title}`;
+  const c = gitRun(['-c', 'user.name=Corvy', '-c', 'user.email=corvy@localhost', 'commit', '-m', msg, '--allow-empty'], abs);
+  if (!c.ok) return null;
+  const tag = `corvy-${mission.id}-s${idx}`;
+  gitRun(['tag', '-f', tag], abs);
+  return tag;
+}
+
 const activeRuns = new Set();
 
 async function runMission(missionId, {
@@ -577,9 +962,18 @@ async function runMission(missionId, {
   retryDelayMs = DEFAULT_RETRY_DELAY_MS,
   maxRecoveryCalls = DEFAULT_MAX_RECOVERY_CALLS,
   notify,
-  onUpdate
+  onUpdate,
+  review = undefined,
+  summarize = undefined,
+  verifyOverride = null,
+  gitCheckpoints = undefined
 } = {}) {
   if (activeRuns.has(missionId)) return getMission(missionId);
+  // En pruebas (runStepOverride) nada llama a modelos ni a git salvo que se pida explícitamente.
+  const testing = typeof runStepOverride === 'function';
+  const reviewFn = review === false ? null : (typeof review === 'function' ? review : (m, o) => reviewGoal(m, { ...o, llm: testing ? null : quickLlm, ...(verifyOverride || {}) }));
+  const summarizeFn = summarize === false ? null : (typeof summarize === 'function' ? summarize : (rep) => summarizeReport(rep, { llm: testing ? null : quickLlm }));
+  const useGit = gitCheckpoints === undefined ? !testing : Boolean(gitCheckpoints);
   let mission = getMission(missionId);
   if (!mission) throw new Error(`Misión no encontrada: ${missionId}`);
   if (mission.status === 'done' || mission.status === 'cancelled') return mission;
@@ -592,9 +986,32 @@ async function runMission(missionId, {
     try { onUpdate?.(mission); } catch {}
     return mission;
   };
+  const job_step = (m, text) => { m.phase = text; };
+  // Informe de entrega (chat, notificación y push): 1 llamada barata por misión como máximo; el resto, plantilla.
+  const finalizeReport = async (m) => {
+    m.phase = '';
+    m.updatedAt = new Date().toISOString();
+    const rep = buildReport(m);
+    const b = m.budget || {};
+    let out = { text: templateReport(rep), via: 'plantilla' };
+    if (summarizeFn && (b.usedReportCalls || 0) < (b.maxReportCalls ?? 1) && m.status === 'done') {
+      b.usedReportCalls = (b.usedReportCalls || 0) + 1;
+      out = await summarizeFn(rep);
+      if (out.via === 'modelo') addUsage(m, { prompt: out.prompt || '', text: out.out || '' });
+    }
+    m.report = rep;
+    m.summary = out.text;
+    m.summaryVia = out.via;
+    m.detail = formatSummary(m);
+    return m;
+  };
 
   try {
     const budget = ensureBudget(mission, maxRecoveryCalls);
+    if (!budget.maxTokens) budget.maxTokens = DEFAULT_MAX_TOKENS;
+    if (budget.maxReportCalls === undefined) { budget.maxReportCalls = 1; budget.usedReportCalls = 0; }
+    ensureMetrics(mission);
+    if (mission.rounds === undefined) mission.rounds = 0;
 
     // Recupera pasos que quedaron colgados en "running" (ej. tras reinicio del servidor).
     let recoveredStale = false;
@@ -613,6 +1030,12 @@ async function runMission(missionId, {
     const stepDir = mission.projectDir && projectsDir
       ? (fs.existsSync(path.join(projectsDir, mission.projectDir)) ? path.join(projectsDir, mission.projectDir) : projectsDir)
       : projectsDir;
+    const projectPath = mission.projectDir && projectsDir ? path.join(projectsDir, mission.projectDir) : '';
+    // Proyecto nuevo (la carpeta aún no existe o no tiene git): un commit + etiqueta por paso terminado.
+    if (mission.gitAuto === undefined) {
+      mission.gitAuto = Boolean(useGit && projectPath && (!fs.existsSync(projectPath) || !fs.existsSync(path.join(projectPath, '.git'))) && !fs.existsSync(path.join(projectPath, '..', '.git')));
+    }
+    if (!useGit) mission.gitAuto = false;
 
     const executeOneStep = async (step) => {
       const prevCtx = mission.steps
@@ -638,19 +1061,28 @@ async function runMission(missionId, {
 
       const t0 = Date.now();
       let res = { ok: false, error: 'Sin ejecutor' };
+      // Modelo por rol (data/model-ladder.json "roles"): planificar, arquitectura y revisión con el modelo fuerte;
+      // implementar con el barato; revisión cruzada con otra familia en misiones grandes.
+      let policy = { role: 'code', task: null, wanted: '' };
+      try {
+        const writer = [...mission.steps].reverse().find((s) => s.status === 'done' && s.model && s.id !== step.id)?.model || '';
+        policy = require('./ladder').policyFor(step, { writerModel: writer, totalSteps: mission.steps.length, forceCross: mission.crossReview === true });
+      } catch {}
+      step.role = policy.role;
+      const policyTarget = policy.wanted || policy.task || '';
       const runStep = async () => {
         if (typeof runStepOverride === 'function') {
           return runStepOverride(step, stepPrompt, stepDir);
         }
         if (step.owner === 'ask') {
-          return ask.delegate({ target: 'auto', dir: stepDir || null, prompt: stepPrompt });
+          return ask.delegate({ target: policyTarget || 'auto', dir: stepDir || null, prompt: stepPrompt });
         }
         if (step.owner === 'corvy') {
           if (typeof runCorvyStep === 'function') {
             const out = await runCorvyStep(stepPrompt, stepDir);
             return { ok: true, text: String(out || 'Listo.'), model: 'Corvy' };
           }
-          return ask.delegate({ target: 'auto', dir: stepDir || null, prompt: stepPrompt });
+          return ask.delegate({ target: policyTarget || 'auto', dir: stepDir || null, prompt: stepPrompt });
         }
         return agents.runAgent(step.owner, stepPrompt, stepDir || null);
       };
@@ -669,6 +1101,7 @@ async function runMission(missionId, {
       }
 
       step.ms = Date.now() - t0;
+      addUsage(mission, { prompt: stepPrompt, text: res?.text || '', usage: res?.usage || null });
       const prevOutputs = (step.history || []).map((h) => h.output).filter(Boolean);
       let combinedRaw = String(res?.text || '').replace(QUESTION_TAG_RE, '').trim();
 
@@ -708,12 +1141,30 @@ async function runMission(missionId, {
       const deferred = isAskingPermissionOrDeferred(String(res?.text || ''));
       const noProgress = !res?.ok || isNoProgressOutput(rawText, prevOutputs) || deferred;
 
-      if (!noProgress) {
+      // Criterios verificables: si el paso declaró cómo se comprueba, el resultado sale de ahí y no del texto del modelo.
+      let verifyFail = '';
+      if (!noProgress && Array.isArray(step.verify) && step.verify.length) {
+        const vDir = projectPath && fs.existsSync(projectPath) ? projectPath : stepDir;
+        step.verifyResults = await runVerify(step.verify, vDir, verifyOverride || {});
+        const bad = step.verifyResults.filter((r) => !r.ok);
+        if (bad.length) verifyFail = `Verificación falló: ${bad.map((r) => `${r.cmd || r.url || r.path}${r.detail ? ` (${String(r.detail).split('\n').pop().slice(0, 120)})` : ''}`).join('; ')}`;
+      }
+
+      if (!noProgress && !verifyFail) {
         step.status = 'done';
         step.output = rawText.slice(0, 1200);
         step.model = res.model || ownerLabel(step.owner);
         step.lastError = '';
         step.history.push({ attempt: step.attempts, owner: step.owner, ok: true, ms: step.ms, output: step.output.slice(0, 140) });
+        if (mission.gitAuto && projectPath && fs.existsSync(projectPath)) {
+          const tag = gitCheckpoint(mission, projectPath, step);
+          if (tag) step.gitTag = tag;
+        }
+      } else if (verifyFail) {
+        step.status = 'failed';
+        step.lastError = verifyFail.slice(0, 300);
+        step.output = `${rawText.slice(0, 600)}\n${verifyFail}`.trim();
+        step.history.push({ attempt: step.attempts, owner: step.owner, ok: false, ms: step.ms, error: verifyFail.slice(0, 140), output: rawText.slice(0, 140) });
       } else {
         const errMsg = String(res?.error || (deferred ? 'Solo anunció o pidió permiso sin ejecutar el paso.' : (rawText ? `Sin avance útil: ${rawText}` : 'El paso no devolvió resultado útil.'))).slice(0, 300);
         step.status = 'failed';
@@ -814,6 +1265,8 @@ async function runMission(missionId, {
       return { recovered: false, reason: step.lastError || 'El paso no avanzó tras los intentos permitidos.' };
     };
 
+    // eslint-disable-next-line no-constant-condition
+    outer: while (true) {
     while (true) {
       mission = getMission(missionId) || mission;
       if (mission.status === 'cancelled') return mission;
@@ -847,6 +1300,16 @@ async function runMission(missionId, {
         return mission;
       }
 
+      if (ensureMetrics(mission).tokens >= budget.maxTokens) {
+        mission.status = 'paused';
+        mission.pauseReason = `Tope de tokens de la misión alcanzado (~${mission.metrics.tokens} de ${budget.maxTokens}). Escribe "continúa" para ampliarlo.`;
+        mission.budgetHit = 'tokens';
+        await finalizeReport(mission);
+        emit(mission);
+        notify?.add?.('alert', `Plan pausado: ${mission.title}`, mission.summary, { actions: { 'Reanudar': { type: 'mission.resume', missionId: mission.id }, 'Cancelar plan': { type: 'mission.cancel', missionId: mission.id } } });
+        return mission;
+      }
+
       for (const s of ready) s.status = 'running';
       mission.status = 'running';
       mission.pauseReason = '';
@@ -873,8 +1336,9 @@ async function runMission(missionId, {
           mission.status = 'paused';
           mission.pauseReason = pauseMsg.slice(0, 220);
           mission.currentStepId = failedSteps.find((s) => s.status === 'paused')?.id || mission.currentStepId;
+          await finalizeReport(mission);
           emit(mission);
-          notify?.add?.('alert', `Plan pausado por bloqueo: ${mission.title}`, mission.pauseReason, {
+          notify?.add?.('alert', `Plan pausado por bloqueo: ${mission.title}`, mission.summary || mission.pauseReason, {
             actions: {
               'Reanudar': { type: 'mission.resume', missionId: mission.id },
               'Saltar paso': { type: 'mission.skip', missionId: mission.id },
@@ -890,19 +1354,63 @@ async function runMission(missionId, {
     if (!allFinished) {
       mission.status = 'paused';
       mission.pauseReason = mission.pauseReason || 'Hay pasos bloqueados por dependencias sin completar.';
-      mission.summary = formatSummary(mission);
+      await finalizeReport(mission);
       emit(mission);
-      notify?.add?.('alert', `Plan pausado: ${mission.title}`, mission.pauseReason);
+      notify?.add?.('alert', `Plan pausado: ${mission.title}`, mission.summary || mission.pauseReason);
       return mission;
+    }
+
+    // Revisión del objetivo: ¿se cumplió? Si faltan cosas, nuevas rondas de pasos (máx. 2 por defecto, nunca más de 3).
+    const maxRounds = Math.min(HARD_MAX_ROUNDS, clampInt(mission.maxRounds, 0, HARD_MAX_ROUNDS, DEFAULT_MAX_ROUNDS));
+    if (reviewFn && !mission.noReview && plannerConfig().review !== false) {
+      const dir = projectPath && fs.existsSync(projectPath) ? projectPath : (mission.projectDir ? stepDir : '');
+      mission.status = 'running';
+      mission.pauseReason = '';
+      job_step(mission, 'Revisando si el objetivo quedó cumplido…');
+      emit(mission);
+      let rv = null;
+      try { rv = await reviewFn(mission, { dir }); } catch (e) { rv = { cumplido: true, brechas: [], checks: [], via: `error: ${e.message}` }; }
+      const codeFails = (rv.checks || []).filter((c) => !c.ok);
+      mission.review = { at: new Date().toISOString(), via: rv.via, checks: rv.checks || [], gaps: rv.brechas || [] };
+      if (!rv.cumplido && (rv.brechas || []).length) {
+        const seen = new Set(mission.gapHistory || []);
+        const fresh = rv.brechas.filter((b) => !seen.has(normGap(b.titulo)));
+        const stopReason = !fresh.length
+          ? `La misma brecha se repite: ${rv.brechas[0].titulo}. Me detengo para no gastar más.`
+          : mission.rounds >= maxRounds
+            ? `Se alcanzó el máximo de ${maxRounds} ronda(s) de revisión y aún falta: ${rv.brechas.map((b) => b.titulo).join('; ')}.`
+            : ensureMetrics(mission).tokens >= budget.maxTokens ? 'Se alcanzó el tope de tokens de la misión.' : '';
+        if (!stopReason) {
+          mission.rounds += 1;
+          mission.metrics.rounds = mission.rounds;
+          mission.gapHistory = [...seen, ...fresh.map((b) => normGap(b.titulo))].slice(-20);
+          const added = appendSteps(mission, fresh, { round: mission.rounds });
+          budget.maxTotalAttempts = Math.min(budget.maxTotalAttempts + added.length * 2, budget.usedAttempts + 2 * added.length + 2 + (mission.steps.length * 2));
+          mission.status = 'running';
+          emit(mission);
+          if (added.length) continue outer;
+        }
+        if (codeFails.length || !fresh.length) {
+          mission.status = 'paused';
+          mission.pauseReason = stopReason.slice(0, 300);
+          await finalizeReport(mission);
+          emit(mission);
+          recordLesson(mission);
+          notify?.add?.('alert', `Plan pausado: ${mission.title}`, mission.summary, { actions: { 'Reanudar': { type: 'mission.resume', missionId: mission.id }, 'Cancelar plan': { type: 'mission.cancel', missionId: mission.id } } });
+          return mission;
+        }
+      }
     }
 
     mission.status = 'done';
     mission.pauseReason = '';
     mission.currentStepId = null;
-    mission.summary = formatSummary(mission);
+    await finalizeReport(mission);
     emit(mission);
-    notify?.add?.('system', `Plan terminado: ${mission.title}`, mission.summary.slice(0, 300));
+    recordLesson(mission);
+    notify?.add?.('system', `Listo: ${mission.title}`, mission.summary, { actions: { 'Ver detalle': { type: 'mission.open', missionId: mission.id } } });
     return mission;
+    }
   } finally {
     activeRuns.delete(missionId);
   }
@@ -937,6 +1445,14 @@ function resumeMission(missionId) {
   }
   if (resumedAny && budget.usedAttempts >= budget.maxTotalAttempts) {
     budget.maxTotalAttempts = budget.usedAttempts + 2;
+  }
+  // Pausada por tope de tokens: se amplía un 50 % al reanudar (el usuario lo pidió explícitamente).
+  if (m.budgetHit === 'tokens') { budget.maxTokens = Math.round((budget.maxTokens || DEFAULT_MAX_TOKENS) * 1.5); delete m.budgetHit; }
+  // Pausada por la revisión final (brecha repetida o rondas agotadas): una ronda más y se olvida el historial de brechas.
+  if (!resumedAny && m.review?.gaps?.length) {
+    m.maxRounds = Math.min(HARD_MAX_ROUNDS, (m.rounds || 0) + 1);
+    m.gapHistory = [];
+    budget.maxTotalAttempts = Math.max(budget.maxTotalAttempts, budget.usedAttempts + 6);
   }
   m.manualPause = false;
   m.pauseReason = '';
@@ -1133,6 +1649,88 @@ async function selftest() {
     assert.strictEqual(isIncompleteTail("I'll follow the attached instructions. First, let me load the work-method skill and inspect the current state of the MiApp project."), true);
     assert.strictEqual(isAskingPermissionOrDeferred('Actualicé Navbar.tsx y compiló sin errores (46 rutas).'), false);
 
+    // 10. Informe de entrega determinista (Spec 2.1): <= 6 líneas, con secciones, sin cortar a 300 caracteres
+    const m4 = createMission({ goal: 'Crear landing de prueba', plan: parsePlanJson('{"title":"Landing","steps":[{"title":"Crear página","owner":"ask","prompt":"crea index.html"},{"title":"Revisar enlaces","owner":"ask","prompt":"revisa"},{"title":"Optimizar","owner":"ask","prompt":"x"},{"title":"Entregar","owner":"ask","prompt":"y"}]}', 'Crear landing') });
+    const r4 = await runMission(m4.id, { retryDelayMs: 0, review: false, runStepOverride: async (st) => ({ ok: true, text: `Creé ${st.title}. [ARCHIVO: C:\\tmp\\${st.id}.html] Servido en http://localhost:5173/`, model: 'opencode/free' }) });
+    assert.strictEqual(r4.status, 'done');
+    const lines4 = r4.summary.split('\n');
+    assert.ok(lines4.length <= 6, 'informe de 6 líneas como máximo');
+    assert.ok(/\*\*Hecho:\*\*/.test(r4.summary) && /Cómo probarlo/.test(r4.summary) && /Falta/.test(r4.summary) && /Siguiente paso/.test(r4.summary));
+    assert.ok(/tokens \(estimado\)/.test(r4.summary) && /ronda/.test(r4.summary), 'incluye rondas y tokens estimados');
+    assert.ok(r4.detail.includes('✓ Crear página'), 'detalle por paso queda aparte');
+    const rep4 = buildReport(r4);
+    assert.strictEqual(rep4.url, 'http://localhost:5173/');
+    assert.strictEqual(rep4.archivos.length, 4);
+    // Con el modelo caído, plantilla en < 1 s
+    const tS = Date.now();
+    const failing = await summarizeReport(rep4, { llm: async () => { throw new Error('caído'); } });
+    assert.strictEqual(failing.via, 'plantilla');
+    assert.ok(Date.now() - tS < 1000);
+
+    // 11. Revisión del objetivo: build roto agrega un paso de corrección y lo ejecuta; nunca más de 3 rondas
+    let buildOk = false;
+    const m5 = createMission({ goal: 'Arreglar build de la app', plan: parsePlanJson('{"title":"Build","steps":[{"title":"Editar código","owner":"ask","prompt":"edita"},{"title":"Compilar","owner":"ask","prompt":"compila"}]}', 'x') });
+    const ran5 = [];
+    const r5 = await runMission(m5.id, {
+      retryDelayMs: 0,
+      runStepOverride: async (st) => { ran5.push(st.title); if (/Corregir fallo/.test(st.title)) buildOk = true; return { ok: true, text: `Actualicé ${st.title}.` }; },
+      verifyOverride: { runCmd: async (cmd) => ({ type: 'cmd', cmd, ok: buildOk, detail: buildOk ? '' : 'error TS2304' }) },
+      review: (m) => reviewGoal(m, { llm: null, checks: [{ type: 'cmd', cmd: 'npm run build' }], runCmd: async (cmd) => ({ type: 'cmd', cmd, ok: buildOk, detail: buildOk ? '' : 'error TS2304' }) })
+    });
+    assert.strictEqual(r5.status, 'done', 'termina cuando el build pasa');
+    assert.ok(ran5.some((t) => /Corregir fallo de "npm run build"/.test(t)), 'agregó y ejecutó el paso de corrección');
+    assert.strictEqual(r5.rounds, 1);
+
+    const m6 = createMission({ goal: 'Arreglar build imposible', plan: parsePlanJson('{"title":"Build","steps":[{"title":"Editar","owner":"ask","prompt":"edita"},{"title":"Compilar","owner":"ask","prompt":"c"}]}', 'x') });
+    const r6 = await runMission(m6.id, {
+      retryDelayMs: 0,
+      runStepOverride: async (st) => ({ ok: true, text: `Actualicé ${st.title}.` }),
+      review: async () => ({ cumplido: false, brechas: [{ titulo: 'Corregir fallo de "npm run build"', owner: 'corvy', prompt: 'corrige' }], checks: [{ type: 'cmd', cmd: 'npm run build', ok: false, detail: 'error' }], via: 'test' })
+    });
+    assert.strictEqual(r6.status, 'paused', 'con el build roto no termina en done');
+    assert.ok(/misma brecha/i.test(r6.pauseReason), 'se detiene con la brecha repetida y la reporta');
+    assert.ok(r6.rounds <= 3);
+    assert.ok(/Bloqueo/.test(r6.summary));
+
+    // 12. Paso sensible agregado por la revisión queda esperando aprobación
+    const m7 = createMission({ goal: 'Publicar cambios', plan: parsePlanJson('{"title":"Pub","steps":[{"title":"Preparar","owner":"ask","prompt":"p"},{"title":"Probar","owner":"ask","prompt":"t"}]}', 'x') });
+    const r7 = await runMission(m7.id, {
+      retryDelayMs: 0,
+      runStepOverride: async (st) => ({ ok: true, text: `Actualicé ${st.title}.` }),
+      review: async () => ({ cumplido: false, brechas: [{ titulo: 'Hacer git push a main', owner: 'corvy', prompt: 'git push origin main' }], checks: [], via: 'test' })
+    });
+    assert.strictEqual(r7.status, 'waiting_approval');
+    assert.strictEqual(r7.steps[r7.steps.length - 1].needsApproval, true);
+
+    // 13. Criterios verificables: el estado del paso sale de la verificación, no del texto
+    const m8 = createMission({ goal: 'Generar archivo', plan: parsePlanJson(`{"title":"F","steps":[{"title":"Crear reporte","owner":"ask","prompt":"crea","verify":["${path.join(tmpDir, 'no-existe.txt').replace(/\\/g, '/')}"]},{"title":"Fin","owner":"ask","prompt":"f"}]}`, 'x') });
+    assert.strictEqual(m8.steps[0].verify[0].type, 'file');
+    const r8 = await runMission(m8.id, { retryDelayMs: 0, review: false, runStepOverride: async () => ({ ok: true, text: 'Implementé y creé el reporte.' }), diagnoseFn: async () => ({ action: 'pause_user', reason: 'no se generó' }) });
+    assert.strictEqual(r8.status, 'paused', 'dice "creé" pero el archivo no existe: no se da por hecho');
+    assert.ok(r8.steps[0].history.some((h) => /Verificación falló/.test(h.error || '')), 'el primer intento falló por la verificación');
+
+    // 14. "Continúa" se reconoce sin modelo
+    assert.deepStrictEqual(matchContinuation('continúa'), { kind: 'continue', extra: '' });
+    assert.deepStrictEqual(matchContinuation('Sigue por favor'), { kind: 'continue', extra: '' });
+    assert.deepStrictEqual(matchContinuation('dale'), { kind: 'continue', extra: '' });
+    assert.strictEqual(matchContinuation('ya, y ahora agrega un modo oscuro').extra, 'agrega un modo oscuro');
+    assert.strictEqual(matchContinuation('continúa la historia del dragón con más detalle'), null);
+    const m9 = createMission({ goal: 'g', chatId: 'c-test', plan: parsePlanJson('{"title":"T","steps":[{"title":"A","owner":"ask","prompt":"a"},{"title":"B","owner":"ask","prompt":"b"}]}', 'g') });
+    pauseMission(m9.id);
+    assert.strictEqual(findResumableMission('c-test').id, m9.id);
+    const added9 = appendSteps(getMission(m9.id), ['agrega un modo oscuro']);
+    assert.strictEqual(added9.length, 1);
+
+    // 15. Lecciones y plantillas: recuperación exitosa -> regla candidata; 👍 -> plantilla que evita generatePlan
+    const lessonsFile = path.join(tmpDir, 'rule-candidates.jsonl');
+    assert.ok(fs.existsSync(path.join(tmpDir, 'mission-lessons.jsonl')));
+    assert.ok(fs.existsSync(lessonsFile) && fs.readFileSync(lessonsFile, 'utf8').includes('candidata'), 'recuperación de m1 genera regla candidata');
+    const rated = rateMission(r4.id, 'up');
+    assert.ok(rated.template && rated.template.steps.length === 4);
+    const fromTpl = await generatePlan('Crear landing de prueba');
+    assert.strictEqual(fromTpl.fromTemplate, rated.template.key, 'pedido similar usa la plantilla sin llamar al planificador');
+    assert.strictEqual(fromTpl.steps.length, 4);
+
     console.log('OK planner.js');
   } finally {
     MISSIONS_FILE = origFile;
@@ -1147,6 +1745,7 @@ module.exports = { titleFromGoal, generateTitle,
   parsePlanJson,
   createMission,
   getMission,
+  upsertMission,
   loadMissions,
   runMission,
   pauseMission,
@@ -1164,6 +1763,19 @@ module.exports = { titleFromGoal, generateTitle,
   pickFallbackOwner,
   isTransientError,
   isNoProgressOutput,
+  buildReport,
+  templateReport,
+  summarizeReport,
+  reviewGoal,
+  appendSteps,
+  matchContinuation,
+  findResumableMission,
+  recordLesson,
+  rateMission,
+  saveTemplateFrom,
+  findTemplate,
+  normalizeVerify,
+  runVerify,
   _setFile: (f) => { MISSIONS_FILE = f; }
 };
 

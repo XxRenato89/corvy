@@ -129,10 +129,12 @@ Corvy/
 ├── mobile/              # APK (Expo, WebView del panel)
 ├── extension/           # Extensión Chrome/Brave/Edge
 ├── tray/                # Icono de bandeja y vigilante que reinicia el servidor
-├── workspace/.agents/skills/   # Skills de Corvy: documentos, archivos, pc, investigar, delegar, forja…
+├── workspace/.agents/skills/   # Skills de Corvy (solo se versionan las de la lista de .gitignore; forja y las aprendidas quedan locales)
 ├── tools/               # LibreHardwareMonitor (DLL), cloudflared.exe y entorno Python de MarkItDown (no se versiona)
-└── data/                # config.json, memoria, historial, rutinas, uso, avisos
+└── data/                # config.json, memoria, historial, rutinas, uso, avisos (local, no se versiona)
 ```
+
+El recorrido completo de un pedido y la lista de datos locales están en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 
 ## Instalación en detalle
 
@@ -163,6 +165,8 @@ npm run actualizar
 ```
 
 Baja la última versión sin pisar nada tuyo (solo avance rápido), instala dependencias y recompila el panel. Tus datos en `data/` no se tocan. Después reinicia Corvy desde la bandeja o el panel.
+
+**Automático:** con Corvy abierto, cada 5 minutos revisa si hay un push nuevo en `main`. Si lo hay, lo baja (solo avance rápido), reinstala dependencias o recompila el panel si cambiaron y se reinicia cuando no tenga tareas en curso. No actualiza si hay archivos de Corvy modificados sin commit, commits locales sin subir o una rama distinta de `main`. Para apagarlo: `"autoUpdate": false` en `data/config.json`. El último resultado queda en `data/update-state.json`.
 
 ## Si mantienes tu propia copia o contribuyes
 

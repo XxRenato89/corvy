@@ -5,6 +5,7 @@ use std::fs;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 use windows::core::{PCWSTR, PWSTR};
@@ -44,8 +45,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, IsZoomed, MoveWindow,
+    EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, MoveWindow,
     PostMessageW, SetCursorPos, SetForegroundWindow, ShowWindow, ShowWindowAsync, HWND_BROADCAST,
     SC_MONITORPOWER, SM_CMONITORS, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
     SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_MAXIMIZE, SW_MINIMIZE,
@@ -68,6 +69,8 @@ pub struct WindowInfo {
     pub y: i32,
     pub w: i32,
     pub h: i32,
+    pub maximized: bool,
+    pub exe: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -138,6 +141,15 @@ pub fn ordered_monitors() -> Vec<MonitorRect> {
 }
 
 fn process_name_for_pid(pid: u32) -> String {
+    let full = exe_path_for_pid(pid);
+    Path::new(&full)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn exe_path_for_pid(pid: u32) -> String {
     unsafe {
         let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             return String::new();
@@ -149,19 +161,14 @@ fn process_name_for_pid(pid: u32) -> String {
         if !ok || len == 0 {
             return String::new();
         }
-        let full = String::from_utf16_lossy(&buf[..len as usize]);
-        Path::new(&full)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string()
+        String::from_utf16_lossy(&buf[..len as usize])
     }
 }
 
 pub fn list_windows() -> Vec<WindowInfo> {
     struct EnumState {
         monitors: Vec<MonitorRect>,
-        proc_cache: HashMap<u32, String>,
+        proc_cache: HashMap<u32, (String, String)>,
         out: Vec<WindowInfo>,
     }
 
@@ -189,10 +196,14 @@ pub fn list_windows() -> Vec<WindowInfo> {
         if pid == 0 {
             return BOOL(1);
         }
-        let pname = st
+        let (pname, exe) = st
             .proc_cache
             .entry(pid)
-            .or_insert_with(|| process_name_for_pid(pid))
+            .or_insert_with(|| {
+                let full = exe_path_for_pid(pid);
+                let stem = Path::new(&full).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                (stem, full)
+            })
             .clone();
         if is_ignored_proc(&pname) {
             return BOOL(1);
@@ -217,6 +228,8 @@ pub fn list_windows() -> Vec<WindowInfo> {
             y: r.top,
             w,
             h,
+            maximized: IsZoomed(hwnd).as_bool(),
+            exe,
         });
         BOOL(1)
     }
@@ -317,24 +330,56 @@ pub fn focus_window(pid: u32, hwnd: isize, query: &str) -> Result<WindowInfo, St
     Ok(w)
 }
 
+/// Espera hasta `max_ms` a que la ventana desaparezca (o quede oculta, p. ej. apps que se van a la bandeja).
+fn wait_window_gone(hwnd: isize, max_ms: u64) -> bool {
+    let h = HWND(hwnd as *mut _);
+    let mut waited = 0u64;
+    loop {
+        unsafe {
+            if !IsWindow(h).as_bool() || !IsWindowVisible(h).as_bool() {
+                return true;
+            }
+        }
+        if waited >= max_ms {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(60));
+        waited += 60;
+    }
+}
+
 pub fn close_window(pid: u32, hwnd: isize, query: &str, force: bool) -> Result<serde_json::Value, String> {
     if let Some(w) = resolve_window(pid, hwnd, query) {
+        let mut forced = false;
         unsafe {
             let _ = PostMessageW(HWND(w.hwnd as *mut _), WM_CLOSE, WPARAM(0), LPARAM(0));
-            if force && w.pid > 0 {
-                thread::sleep(Duration::from_millis(250));
+        }
+        // Verificación: WM_CLOSE es una petición; la app puede preguntar "¿Guardar cambios?" y seguir abierta.
+        let mut closed = wait_window_gone(w.hwnd, 450);
+        if !closed && force && w.pid > 0 {
+            unsafe {
                 if let Ok(hp) = OpenProcess(PROCESS_TERMINATE, false, w.pid) {
                     let _ = TerminateProcess(hp, 1);
                     let _ = windows::Win32::Foundation::CloseHandle(hp);
+                    forced = true;
                 }
             }
+            closed = wait_window_gone(w.hwnd, 600);
         }
         return Ok(serde_json::json!({
-            "ok": true,
+            "ok": closed,
+            "closed": closed,
+            "forced": forced,
+            "pending": !closed,
+            "reason": if closed { "" } else { "La ventana sigue abierta: probablemente pide confirmar (¿guardar cambios?)." },
             "pid": w.pid,
             "hwnd": w.hwnd,
             "process": w.process,
-            "title": w.title
+            "title": w.title,
+            "exe": w.exe,
+            "x": w.x, "y": w.y, "w": w.w, "h": w.h,
+            "monitor": w.monitor,
+            "maximized": w.maximized
         }));
     }
 
@@ -342,6 +387,7 @@ pub fn close_window(pid: u32, hwnd: isize, query: &str, force: bool) -> Result<s
     if !q.is_empty() {
         let mut count = 0u32;
         let mut matched = String::new();
+        let mut hwnds: Vec<isize> = Vec::new();
         for p in list_processes() {
             let pn = p.process.to_lowercase();
             if pn == q || pn.contains(&q) {
@@ -350,6 +396,7 @@ pub fn close_window(pid: u32, hwnd: isize, query: &str, force: bool) -> Result<s
                     unsafe {
                         let _ = PostMessageW(HWND(p.hwnd as *mut _), WM_CLOSE, WPARAM(0), LPARAM(0));
                     }
+                    hwnds.push(p.hwnd);
                     count += 1;
                 } else if force {
                     unsafe {
@@ -363,11 +410,29 @@ pub fn close_window(pid: u32, hwnd: isize, query: &str, force: bool) -> Result<s
             }
         }
         if count > 0 {
-            return Ok(serde_json::json!({ "ok": true, "process": matched, "count": count }));
+            let still_open = hwnds.iter().filter(|h| !wait_window_gone(**h, 450)).count();
+            let closed = still_open == 0;
+            return Ok(serde_json::json!({
+                "ok": closed,
+                "closed": closed,
+                "pending": !closed,
+                "reason": if closed { "" } else { "Una ventana sigue abierta: probablemente pide confirmar (¿guardar cambios?)." },
+                "process": matched,
+                "count": count
+            }));
         }
     }
 
     Err("Ventana o proceso no encontrado".to_string())
+}
+
+fn monitor_index_of(screens: &[MonitorRect], x: i32, y: i32) -> usize {
+    for (idx, m) in screens.iter().enumerate() {
+        if x >= m.bounds.left && x < m.bounds.right && y >= m.bounds.top && y < m.bounds.bottom {
+            return idx;
+        }
+    }
+    0
 }
 
 pub fn move_window(pid: u32, hwnd: isize, query: &str, mode: &str) -> Result<WindowInfo, String> {
@@ -405,12 +470,27 @@ pub fn move_window(pid: u32, hwnd: isize, query: &str, mode: &str) -> Result<Win
         }
 
         let screens = ordered_monitors();
+        let cur_idx = monitor_index_of(&screens, w.x + w.w / 2, w.y + w.h / 2);
         let mon_idx = match m.as_str() {
             "monitor2" | "m2" | "2" => 1,
             "monitor3" | "m3" | "3" => 2,
+            // Relativos: "al otro monitor" / "al de al lado" alterna; "donde está el mouse" usa el cursor.
+            "next" | "other" => {
+                if screens.len() < 2 {
+                    if was_max { let _ = ShowWindow(h, SW_MAXIMIZE); }
+                    return Err("Solo hay 1 monitor: no hay otro al que moverla.".to_string());
+                }
+                (cur_idx + 1) % screens.len()
+            }
+            "mouse" => {
+                let mut pt = POINT::default();
+                let _ = GetCursorPos(&mut pt);
+                monitor_index_of(&screens, pt.x, pt.y)
+            }
             _ => 0,
         };
         if mon_idx >= screens.len() {
+            if was_max { let _ = ShowWindow(h, SW_MAXIMIZE); }
             return Err(format!("Solo hay {} monitor(es).", screens.len()));
         }
         let wa = screens[mon_idx].work;
@@ -952,3 +1032,110 @@ pub fn monitors_set(id: u32, on: bool, flag_path: &Path) -> Result<serde_json::V
 
 #[allow(dead_code)]
 fn _unused(_s: HashSet<String>) {}
+
+
+// ============================================================================
+// Ventana activa ("cierra esto", "mueve esto"): historial corto de primer plano sin ventanas de Corvy.
+// ============================================================================
+
+static FG_HISTORY: OnceLock<Mutex<Vec<isize>>> = OnceLock::new();
+
+fn window_text(h: HWND) -> String {
+    let mut buf = [0u16; 256];
+    let n = unsafe { GetWindowTextW(h, &mut buf) };
+    if n <= 0 { String::new() } else { String::from_utf16_lossy(&buf[..n as usize]) }
+}
+
+fn window_class(h: HWND) -> String {
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetClassNameW(h, &mut buf) };
+    if n <= 0 { String::new() } else { String::from_utf16_lossy(&buf[..n as usize]) }
+}
+
+/// Ventanas de Corvy (panel corvyOS, orbe, consola del servidor) y del escritorio: nunca son "esto".
+pub fn is_corvy_or_shell_window(h: HWND) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+    if pid == 0 || pid == std::process::id() {
+        return true;
+    }
+    let class = window_class(h);
+    if matches!(class.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW" | "NotifyIconOverflowWindow" | "Windows.UI.Core.CoreWindow") {
+        return true;
+    }
+    let title = window_text(h).to_lowercase();
+    if title.is_empty() {
+        return true;
+    }
+    let pname = process_name_for_pid(pid).to_lowercase();
+    if is_ignored_proc(&pname) || pname.starts_with("corvy") || pname == "explorer" && class != "CabinetWClass" {
+        return true;
+    }
+    if title.contains("corvyos") || title.starts_with("corvy") {
+        return true;
+    }
+    // Consola donde corre el servidor de Corvy (node con "corvy" en el título).
+    if matches!(pname.as_str(), "node" | "cmd" | "powershell" | "pwsh" | "windowsterminal" | "conhost" | "wscript")
+        && title.contains("corvy")
+    {
+        return true;
+    }
+    false
+}
+
+fn record_foreground() {
+    let h = unsafe { GetForegroundWindow() };
+    if h.0.is_null() || is_corvy_or_shell_window(h) {
+        return;
+    }
+    let hv = h.0 as isize;
+    let lock = FG_HISTORY.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut hist) = lock.lock() {
+        if hist.last() == Some(&hv) {
+            return;
+        }
+        hist.retain(|x| *x != hv);
+        hist.push(hv);
+        let len = hist.len();
+        if len > 12 {
+            hist.drain(0..len - 12);
+        }
+    }
+}
+
+/// Hilo de fondo: registra cada 200 ms la ventana en primer plano (barato: dos llamadas Win32).
+pub fn start_foreground_tracker() {
+    let _ = FG_HISTORY.get_or_init(|| Mutex::new(Vec::new()));
+    thread::spawn(|| loop {
+        record_foreground();
+        thread::sleep(Duration::from_millis(200));
+    });
+}
+
+/// Última ventana en primer plano que no sea de Corvy y siga abierta y visible.
+pub fn last_user_window() -> Option<WindowInfo> {
+    record_foreground();
+    let hist: Vec<isize> = FG_HISTORY
+        .get()
+        .and_then(|l| l.lock().ok().map(|h| h.clone()))
+        .unwrap_or_default();
+    if hist.is_empty() {
+        return None;
+    }
+    let wins = list_windows();
+    for hv in hist.iter().rev() {
+        let h = HWND(*hv as *mut _);
+        unsafe {
+            if !IsWindow(h).as_bool() || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+                continue;
+            }
+        }
+        if is_corvy_or_shell_window(h) {
+            continue;
+        }
+        if let Some(w) = wins.iter().find(|w| w.hwnd == *hv) {
+            return Some(w.clone());
+        }
+    }
+    None
+}

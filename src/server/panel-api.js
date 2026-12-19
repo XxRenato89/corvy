@@ -134,6 +134,8 @@ function isLocalDesktop(req) {
   return !origin || LOCAL_HOSTS.has(origin.replace(/^https?:\/\//, ''));
 }
 
+const authGuard = require('./auth-guard');
+
 function isAuthorizedPanelRequest(req, panelToken) {
   if (isLocalDesktop(req)) return true;
   const host = String(req.headers.host || '');
@@ -147,12 +149,22 @@ function isAuthorizedPanelRequest(req, panelToken) {
       return false;
     }
   }
-  if (!panelToken) return false;
   const cookies = parseCookies(req.headers.cookie);
-  if (cookies.corvy_auth && safeEq(cookies.corvy_auth, signToken(panelToken))) return true;
   const hdrToken = req.headers['x-corvy-token'] || String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  // Sesiones de dispositivos vinculados por código (revocables, no exponen el token fijo).
+  const ip = authGuard.clientIp(req);
+  if (cookies.corvy_sess && authGuard.checkSession(cookies.corvy_sess, ip)) return true;
+  if (hdrToken && String(hdrToken).startsWith('cs_') && authGuard.checkSession(hdrToken, ip)) return true;
+  if (!panelToken) return false;
+  if (cookies.corvy_auth && safeEq(cookies.corvy_auth, signToken(panelToken))) return true;
   if (hdrToken && safeEq(hdrToken, panelToken)) return true;
   return false;
+}
+
+/** ¿La petición trae alguna credencial? (para contar intentos fallidos, no visitas sin sesión). */
+function carriesCredentials(req) {
+  const cookies = parseCookies(req.headers.cookie);
+  return Boolean(cookies.corvy_auth || cookies.corvy_sess || req.headers['x-corvy-token'] || req.headers.authorization);
 }
 
 function startCloudflareTunnel(port = 4322, onReady = null) {
@@ -665,6 +677,14 @@ function createPanelHandler(deps) {
     const isHttps = req.headers['x-forwarded-proto'] === 'https' || !!req.headers['cf-connecting-ip'];
     return `corvy_auth=${signToken(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800${isHttps ? '; Secure' : ''}`;
   }
+  function sessionCookieHeader(req, sessToken) {
+    const isHttps = req.headers['x-forwarded-proto'] === 'https' || !!req.headers['cf-connecting-ip'];
+    return `corvy_sess=${sessToken}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isHttps ? '; Secure' : ''}`;
+  }
+  const tooMany = (res, secs) => {
+    res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8', 'Retry-After': String(secs), 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: false, message: `Demasiados intentos fallidos. Espera ${Math.ceil(secs / 60)} min.` }));
+  };
 
   return async function handlePanelRequest(req, res) {
     const urlObj = new URL(req.url, `http://${req.headers.host || '127.0.0.1:4322'}`);
@@ -712,25 +732,64 @@ self.addEventListener('notificationclick', (e) => {
       `.trim());
     }
 
-    // Canje de ?token= por cookie HttpOnly segura y limpieza de barra URL
-    const tokenParam = urlObj.searchParams.get('token');
-    if (req.method === 'GET' && tokenParam !== null) {
-      if (config.panelToken && safeEq(tokenParam.trim(), config.panelToken)) {
-        res.writeHead(302, {
-          'Set-Cookie': authCookieHeader(req, config.panelToken),
-          'Location': pathname === '/' ? '/' : pathname
-        });
+    // Límite de intentos: una IP con muchos fallos (o un ataque repartido) recibe 429 un rato. El PC local nunca se bloquea.
+    const clientIp = authGuard.clientIp(req);
+    const localDesk = isLocalDesktop(req);
+    const lockSecs = localDesk ? 0 : authGuard.lockedFor(clientIp);
+    const isAuthAttempt = urlObj.searchParams.has('token') || urlObj.searchParams.has('pair') || pathname === '/api/auth/login' || pathname === '/api/pair/redeem';
+    if (lockSecs && (isAuthAttempt || pathname.startsWith('/api/'))) return tooMany(res, lockSecs);
+
+    // Vinculación por código de un solo uso (?pair=CODE del QR): se canjea por una sesión revocable en cookie HttpOnly.
+    const pairParam = urlObj.searchParams.get('pair');
+    if (req.method === 'GET' && pairParam !== null) {
+      const sess = authGuard.redeemPairCode(pairParam, { device: String(req.headers['user-agent'] || '').slice(0, 60), ip: clientIp });
+      if (sess) {
+        authGuard.recordSuccess(clientIp);
+        res.writeHead(302, { 'Set-Cookie': sessionCookieHeader(req, sess.token), 'Location': '/', 'Cache-Control': 'no-store' });
         return res.end();
       }
+      authGuard.recordFailure(clientIp, 'código de vinculación inválido o usado');
       res.writeHead(302, { 'Location': '/?auth_error=1' });
       return res.end();
     }
 
-    // Login desde Vue AuthGate
-    if (req.method === 'POST' && pathname === '/api/auth/login') {
+    // Canje de ?token= por cookie HttpOnly segura y limpieza de barra URL.
+    // Compatibilidad con la app Android y enlaces antiguos; con "strictAuth": true en la config se rechaza (usar ?pair=).
+    const tokenParam = urlObj.searchParams.get('token');
+    if (req.method === 'GET' && tokenParam !== null) {
+      if (config.strictAuth === true && !localDesk) {
+        authGuard.recordFailure(clientIp, 'token en la URL rechazado (strictAuth)');
+        res.writeHead(302, { 'Location': '/?auth_error=url_token' });
+        return res.end();
+      }
+      if (config.panelToken && safeEq(tokenParam.trim(), config.panelToken)) {
+        authGuard.recordSuccess(clientIp);
+        res.writeHead(302, {
+          'Set-Cookie': authCookieHeader(req, config.panelToken),
+          'Location': pathname === '/' ? '/' : pathname,
+          'Cache-Control': 'no-store',
+          'Referrer-Policy': 'no-referrer'
+        });
+        return res.end();
+      }
+      authGuard.recordFailure(clientIp, 'token inválido en la URL');
+      res.writeHead(302, { 'Location': '/?auth_error=1' });
+      return res.end();
+    }
+
+    // Login desde Vue AuthGate (token) o desde la app con un código de vinculación ({ code }).
+    if (req.method === 'POST' && (pathname === '/api/auth/login' || pathname === '/api/pair/redeem')) {
       try {
-        const { token } = JSON.parse(await readBody(req) || '{}');
-        if (config.panelToken && safeEq(String(token || '').trim(), config.panelToken)) {
+        const { token, code, device } = JSON.parse(await readBody(req) || '{}');
+        if (code) {
+          const sess = authGuard.redeemPairCode(code, { device: device || String(req.headers['user-agent'] || '').slice(0, 60), ip: clientIp });
+          if (sess) {
+            authGuard.recordSuccess(clientIp);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Set-Cookie': sessionCookieHeader(req, sess.token) });
+            return res.end(JSON.stringify({ ok: true, token: sess.token, sessionId: sess.id }));
+          }
+        } else if (config.panelToken && safeEq(String(token || '').trim(), config.panelToken)) {
+          authGuard.recordSuccess(clientIp);
           res.writeHead(200, {
             'Content-Type': 'application/json; charset=utf-8',
             'Cache-Control': 'no-store',
@@ -739,7 +798,8 @@ self.addEventListener('notificationclick', (e) => {
           return res.end(JSON.stringify({ ok: true }));
         }
       } catch {}
-      return sendJson(res, 401, { ok: false, message: 'Token inválido' });
+      if (!localDesk) authGuard.recordFailure(clientIp, pathname === '/api/pair/redeem' ? 'código inválido' : 'login inválido');
+      return sendJson(res, 401, { ok: false, message: 'Token o código inválido' });
     }
 
     // Shell SPA en Vue (sin datos privados; los endpoints /api/* exigen autenticación)
@@ -903,8 +963,33 @@ self.addEventListener('notificationclick', (e) => {
       const dlSig = urlObj.searchParams.get('dl');
       const validDl = req.method === 'GET' && (pathname === '/api/download' || pathname === '/api/office/preview') && dlSig && safeEq(dlSig, signToken(config.panelToken));
       if (!validDl) {
+        if (carriesCredentials(req) && !localDesk) authGuard.recordFailure(clientIp, `credencial inválida en ${pathname.slice(0, 40)}`);
         return sendJson(res, 401, { ok: false, message: 'No autorizado' });
       }
+    }
+
+    // Vinculación y dispositivos: código de un solo uso para el QR, lista de sesiones, revocar y rotar el token.
+    if (req.method === 'POST' && pathname === '/api/pair/code') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      const pc = authGuard.createPairCode({ label: body.label || 'Dispositivo' });
+      const base = typeof getTunnelUrl === 'function' && body.via === 'tunnel' ? getTunnelUrl() : '';
+      return sendJson(res, 200, { ok: true, ...pc, link: base ? `${base}/?pair=${pc.code}` : `/?pair=${pc.code}` });
+    }
+    if (req.method === 'GET' && pathname === '/api/sessions') {
+      return sendJson(res, 200, { ok: true, sessions: authGuard.listSessions(), strictAuth: config.strictAuth === true });
+    }
+    if (req.method === 'POST' && pathname === '/api/sessions') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      if (body.action === 'revoke' && body.id) return sendJson(res, 200, { ok: authGuard.revokeSession(String(body.id)) });
+      if (body.action === 'revoke_all') return sendJson(res, 200, { ok: true, revoked: authGuard.revokeAll(), message: 'Cerré todas las sesiones de dispositivos vinculados.' });
+      if (body.action === 'rotate') {
+        if (!localDesk) return sendJson(res, 403, { ok: false, message: 'Rota el token desde el PC, no de forma remota.' });
+        config.panelToken = crypto.randomBytes(24).toString('hex');
+        saveConfig(config);
+        authGuard.revokeAll();
+        return sendJson(res, 200, { ok: true, message: 'Token del panel rotado y sesiones cerradas. Vuelve a vincular la app y la extensión.' });
+      }
+      return sendJson(res, 400, { ok: false, message: 'Acción no válida.' });
     }
     // Asistente de Tailscale (acceso desde el teléfono): estado, instalación y enlace para iniciar sesión.
     // Asistente de primera vez: detecta agy, opencode, Ollama y la extensión, y guarda nombre y fin del asistente.
@@ -1213,7 +1298,7 @@ self.addEventListener('notificationclick', (e) => {
         tasks: Object.entries(router.TASKS).map(([id, t]) => ({ id, label: t.label, fallback: t.model, model: (config.routing || {})[id] || t.model, today: spent.byTask[id] || { tokens: 0, calls: 0 } })),
         budget: config.dailyBudget || {},
         spent: spent.byModel,
-        sessionMaxTurns: config.sessionMaxTurns || 12,
+        sessionMaxTurns: config.sessionMaxTurns || 5,
         cheap: router.CHEAP
       });
     }
@@ -1460,13 +1545,49 @@ self.addEventListener('notificationclick', (e) => {
       return null;
     };
 
-    const runMissionBg = (missionId) => {
+    // Reanuda una misión en segundo plano; al terminar o pausarse deja el informe en su chat (sin botones ni chat nuevo).
+    const runMissionBg = (missionId, { q = '' } = {}) => {
       const corvyRunner = async (stepPrompt, stepDir) => {
         const r = routeRequest(stepPrompt);
         return executeWithEngine(r.model, buildChatPrompt(stepPrompt, [], ''), stepDir || PROYECTOS_DIR, { warm: false, task: r.task });
       };
-      planner.runMission(missionId, { projectsDir: PROYECTOS_DIR, runCorvyStep: corvyRunner, notify }).catch((e) => console.error('planner:', e.message));
+      return planner.runMission(missionId, { projectsDir: PROYECTOS_DIR, runCorvyStep: corvyRunner, notify })
+        .then((m) => {
+          if (m?.chatId && brain.getChat(m.chatId) && ['done', 'paused', 'waiting_approval'].includes(m.status)) {
+            brain.appendChatTurn(m.chatId, { q: q || `(continuación del plan "${m.title}")`, a: m.summary || planner.formatSummary(m), engine: 'Planificador', task: 'plan', actions: ['planner'], missionId: m.id });
+          }
+          return m;
+        })
+        .catch((e) => console.error('planner:', e.message));
     };
+
+    // Ruta rápida: latencias (A8), fallos que podrían ser atajos (A7) y atajos aprendidos.
+    if (req.method === 'GET' && pathname === '/api/fast-path') {
+      return sendJson(res, 200, { ok: true, stats: fastPath.getStats(), misses: fastPath.listMisses(20), aliases: fastPath.loadAliases() });
+    }
+    if (req.method === 'POST' && pathname === '/api/fast-path') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      if (body.action === 'alias') return sendJson(res, 200, fastPath.saveAlias(String(body.phrase || ''), String(body.order || '')));
+      if (body.action === 'unalias') return sendJson(res, 200, fastPath.removeAlias(String(body.phrase || '')));
+      if (body.action === 'warm') return sendJson(res, 200, { ok: await fastPath.warmLocalModel() });
+      return sendJson(res, 400, { ok: false, message: 'Acción no válida.' });
+    }
+
+    // Estudio nocturno (src/ai/study.js): cola de fuentes, reglas candidatas/validadas, aprobar, descartar y revertir lotes.
+    if (req.method === 'GET' && pathname === '/api/study') {
+      const study = require('../ai/study');
+      return sendJson(res, 200, { ok: true, status: study.status(), queue: study.loadQueue().slice(-50), rules: study.loadRules().filter((r) => r.estado !== 'descartada').slice(-100), report: study.morningReport() });
+    }
+    if (req.method === 'POST' && pathname === '/api/study') {
+      const study = require('../ai/study');
+      const body = JSON.parse(await readBody(req) || '{}');
+      if (body.action === 'add') return sendJson(res, 200, study.addSource(body.url, { tema: body.tema, prioridad: body.prioridad, nota: body.nota }));
+      if (body.action === 'approve') return sendJson(res, 200, study.setState(String(body.id || 'all'), 'validada'));
+      if (body.action === 'discard') return sendJson(res, 200, study.setState(String(body.id || 'all'), 'descartada', String(body.reason || '')));
+      if (body.action === 'revert') return sendJson(res, 200, study.revertBatch(String(body.batch || '')));
+      if (body.action === 'feedback') return sendJson(res, 200, { ok: true, summary: study.feedbackSummary() });
+      return sendJson(res, 400, { ok: false, message: 'Acción no válida.' });
+    }
 
     if (req.method === 'GET' && pathname === '/api/missions') {
       const id = urlObj.searchParams.get('id');
@@ -1486,6 +1607,15 @@ self.addEventListener('notificationclick', (e) => {
         else if (body.action === 'skip') { m = planner.skipStep(body.id); runMissionBg(m.id); }
         else if (body.action === 'retry') { m = planner.retryStep(body.id); runMissionBg(m.id); }
         else if (body.action === 'cancel') { m = planner.cancelMission(body.id); }
+        else if (body.action === 'rate') {
+          const r = planner.rateMission(body.id, body.rating, body.note);
+          m = r.mission;
+          // El turno del chat ya lleva missionId: la calificación también queda en feedback.jsonl.
+          const chat = m.chatId ? brain.getChat(m.chatId) : null;
+          const turn = chat?.turns.slice().reverse().find((t) => t.missionId === m.id);
+          if (turn) brain.rateTurn(m.chatId, turn.seq, body.rating === 'up' || body.rating === 'down' ? body.rating : null, body.note || '');
+          return sendJson(res, 200, { ok: true, mission: m, template: Boolean(r.template) });
+        }
         else return sendJson(res, 400, { ok: false, message: 'Acción de misión desconocida.' });
         return sendJson(res, 200, { ok: true, mission: m });
       } catch (e) {
@@ -2281,6 +2411,12 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       };
       const plain = !attachments.length && !body.engine;
 
+      // "Sí" / "no" a una confirmación pendiente de este chat ("cierra todo"): va antes que "dale = continúa".
+      if (plain) {
+        const conf = await fastPath.resolvePendingConfirm(chatId, text).catch(() => null);
+        if (conf) return localReply(conf.message, 'Fast-Path', 'pc', conf.action);
+      }
+
       // Atajo con receta: repite los comandos de la última vez, sin IA. Si algo falla, sigue al modelo como siempre.
       if (plain && shortcut?.run?.length) {
         const out = await recipes.run(shortcut.run).catch(() => null);
@@ -2290,6 +2426,31 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       // Enseñanzas ("recuerda que…", "cuando diga X haz Y", "qué sabes de mí"): memoria y atajos sin IA.
       const teach = plain ? brain.matchTeach(text) : null;
       if (teach) return localReply(brain.applyTeach(teach), 'Memoria', 'chat', `brain:${teach.type}`);
+
+      // "Continúa", "sigue", "dale", "ya, y ahora X": retoma la misión pendiente de este chat sin botones ni modelo.
+      const cont = plain ? planner.matchContinuation(text) : null;
+      if (cont) {
+        const pendingMission = planner.findResumableMission(chatId);
+        if (pendingMission) {
+          let m = pendingMission.status === 'waiting_approval' ? planner.approveStep(pendingMission.id) : planner.resumeMission(pendingMission.id);
+          if (cont.extra) {
+            const fresh = planner.getMission(m.id);
+            planner.appendSteps(fresh, [cont.extra]);
+            fresh.status = 'pending';
+            m = planner.upsertMission(fresh);
+          }
+          runMissionBg(m.id, { q: promptText });
+          return localReply(`Retomo el plan "${m.title}"${cont.extra ? ` y agrego: ${cont.extra}` : ''}. Te dejo el informe aquí al terminar.`, 'Planificador', 'plan', 'mission:resume');
+        }
+        const lastTurn = chat.turns[chat.turns.length - 1];
+        const lastA = String(lastTurn?.a || '');
+        const capped = /Lo detuve a los 10 minutos|escribe "contin[uú]a"/i.test(lastA) || planner.isIncompleteTail(lastA);
+        const askedQuestion = /\[PREGUNTA\]|\?\s*$/.test(lastA.trim());
+        if (!cont.extra && !capped && !askedQuestion && (!lastTurn || Date.now() - Date.parse(lastTurn.t || 0) > 6 * 3600 * 1000 || /^(?:Fast-Path|Acción rápida|Memoria|Avisos|búsqueda local)$/.test(lastTurn.engine || ''))) {
+          return localReply('No hay nada pendiente en este chat.', 'Planificador', 'chat', 'continue:none');
+        }
+        // Turno cortado por el tope o a medias: sigue por el flujo normal con el contexto de lo que quedó.
+      }
 
       // Botón de un aviso del celular ("Listo", "En 1 hora"): se resuelve sin IA con las acciones del aviso más reciente que lo tenga.
       const noticeAction = plain && chatId === 'c-avisos'
@@ -2549,7 +2710,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       }
 
       if (!attachments.length && !body.engine) {
-        const fp = await fastPath.tryFastPath(text, { useLocalFallback: true }).catch(() => null);
+        const fp = await fastPath.tryFastPath(text, { useLocalFallback: true, chatId }).catch(() => null);
         if (fp) {
           const { chat: updated } = brain.appendChatTurn(chatId, { q: promptText, a: fp.message, engine: 'Fast-Path', task: 'pc', actions: [fp.action] });
           chatJobs.set(jobId, { id: jobId, chatId, chatTitle: updated.title, status: 'done', engine: 'Fast-Path', task: 'pc', reason: '0 tokens (<1s)', text: promptText, message: fp.message, actions: [fp.action], partial: '', step: '', ms: fp.ms, createdAt: Date.now() });
@@ -2657,11 +2818,9 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
             job.mission = mission;
             job.step = '';
             job.status = 'done';
-            job.message = mission.status === 'waiting_approval'
-              ? `Plan listo: ${mission.title}. Revisa los pasos y aprueba para continuar.`
-              : mission.status === 'paused'
-                ? `Plan pausado: ${mission.title}.${mission.pauseReason ? ` ${mission.pauseReason}` : ''} Puedes reanudar o saltar el paso.`
-                : (mission.summary || planner.formatSummary(mission));
+            job.message = mission.status === 'waiting_approval' && !mission.steps.some((st) => st.status === 'done')
+              ? `Plan listo: ${mission.title}. Revisa los pasos y aprueba para continuar (o escribe "continúa").`
+              : (mission.summary || planner.formatSummary(mission));
             job.ms = Date.now() - job.createdAt;
             brain.appendChatTurn(chatId, { q: promptText, a: job.message, engine: 'Planificador', task: 'plan', actions: ['planner'], missionId: mission.id });
             signal(job);
@@ -3034,7 +3193,14 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
 
     if (req.method === 'POST' && pathname === '/api/shell') {
       const body = JSON.parse(await readBody(req, 50000) || '{}');
+      const remote = !localDesk;
+      // Desde fuera del PC, los comandos peligrosos (borrar recursivo, git push, formatear…) piden confirmación explícita.
+      if (remote && authGuard.isDangerousShell(body.command) && body.confirm !== true) {
+        authGuard.auditShell({ ip: clientIp, remote, shell: body.shell, command: body.command, cwd: body.cwd, outcome: 'needs_confirm' });
+        return sendJson(res, 409, { ok: false, needsConfirm: true, message: 'Ese comando es peligroso y viene de fuera del PC. Reenvíalo con confirmación explícita si de verdad quieres ejecutarlo.' });
+      }
       const out = await runShell(body);
+      authGuard.auditShell({ ip: clientIp, remote, shell: body.shell, command: body.command, cwd: out.cwd, outcome: out.ok ? 'ok' : `code ${out.code}` });
       return sendJson(res, 200, out);
     }
 
@@ -3122,6 +3288,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
 }
 
 module.exports = {
+  carriesCredentials,
   createPanelHandler,
   isAuthorizedPanelRequest,
   startCloudflareTunnel,

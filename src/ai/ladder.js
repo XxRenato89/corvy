@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Corvy — Escalera de modelos: decide QUÉ familia atiende cada trabajo según la cuota que le queda.
  *
  * Orden por defecto (data/model-ladder.json lo cambia, el panel lo edita):
@@ -42,10 +42,49 @@ const DEFAULT = {
       minPct: { weekly: 50, '5h': 50 },
     },
   ],
+  /*
+   * Modelo por rol dentro de una misión (planner). "heavy" = modelo fuerte de la familia con cuota; "auto" = lo de
+   * siempre (gratis/barato primero). crossReview: la revisión final la hace otra familia distinta de la que escribió;
+   * solo en misiones grandes (>= crossReviewMinSteps pasos) o si la misión lo pide. Se cambia en data/model-ladder.json.
+   */
+  roles: { plan: 'heavy', architecture: 'heavy', review: 'heavy', code: 'auto', docs: 'auto', crossReview: true, crossReviewMinSteps: 6 },
 };
 
+const ROLE_RULES = [
+  ['review', /\b(revis|verific|audit|valida|prueba(s)? de humo|qa\b|inspecci|controla calidad)/],
+  ['architecture', /\b(arquitectura|estructura del proyecto|dise(n|ñ)a (la |el )?(base de datos|api|esquema|modelo de datos)|esquema de datos)/],
+  ['plan', /\b(planific|plan de|define (el )?alcance|desglosa|prioriza|roadmap)/],
+  ['docs', /\b(documenta|readme|informe|resumen|redacta|presentaci)/],
+];
+const ROLE_BY_OWNER = { inspector: 'review', archi: 'architecture', office: 'docs' };
+
+/** Rol de un paso de misión según su dueño y su título. */
+function roleOf(step = {}) {
+  if (ROLE_BY_OWNER[step.owner]) return ROLE_BY_OWNER[step.owner];
+  const t = String(`${step.title || ''} ${String(step.prompt || '').slice(0, 160)}`).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  for (const [role, re] of ROLE_RULES) if (re.test(t)) return role;
+  return 'code';
+}
+
+/**
+ * Qué pedirle a la escalera para un paso: { role, task, wanted }. task 'heavy' usa el modelo fuerte; null = auto.
+ * writerModel: modelo que hizo el trabajo (para la revisión cruzada con otra familia).
+ */
+function policyFor(step, { ladder = load(), writerModel = '', totalSteps = 0, forceCross = false } = {}) {
+  const roles = { ...DEFAULT.roles, ...(ladder.roles || {}) };
+  const role = roleOf(step);
+  const mode = roles[role] || 'auto';
+  const out = { role, task: mode === 'heavy' ? 'heavy' : null, wanted: '' };
+  if (role === 'review' && roles.crossReview && (forceCross || totalSteps >= (roles.crossReviewMinSteps || 6)) && writerModel) {
+    const writerTier = tierOf(writerModel, ladder);
+    const other = ladder.tiers.find((t) => t.kind === 'agy' && t.enabled !== false && t.id !== writerTier?.id && t.models?.heavy);
+    if (other) { out.wanted = other.models.heavy; out.cross = other.id; }
+  }
+  return out;
+}
+
 // Trabajos que necesitan el navegador o el PC: solo familias con browser: true.
-const BROWSER_TASKS = new Set(['media', 'pc', 'research', 'files']);
+const BROWSER_TASKS = new Set(['media', 'web', 'pc', 'research', 'files']);
 const BROWSER_WORDS = /\b(navegador|pesta[nñ]a|p[aá]gina|sitio|entra (a|en)|abre (la|el) (p[aá]gina|pesta[nñ]a|sitio|navegador)|inicia sesi[oó]n|consola de|panel de|dashboard|captura de pantalla|clic|chrome|brave|whatsapp|correo|gmail|drive)\b/i;
 // Un link pegado ("https://instagram.com/…") casi siempre es "mira esto": necesita el navegador.
 const needsBrowser = (task, text = '') => BROWSER_TASKS.has(task) || BROWSER_WORDS.test(text) || /https?:\/\/\S/i.test(text);
@@ -68,7 +107,7 @@ function load() {
     const next = DEFAULT.tiers.slice(i + 1).map((d) => tiers.findIndex((x) => x.id === d.id)).find((j) => j >= 0);
     tiers.splice(next ?? tiers.length, 0, t);
   });
-  return { tiers };
+  return { tiers, roles: { ...DEFAULT.roles, ...(saved.roles || {}) } };
 }
 function save(ladder) {
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
@@ -169,7 +208,7 @@ function status({ quota = null, available = [], externalModels = [], ollamaModel
   });
 }
 
-module.exports = { DEFAULT, FILE, load, save, choose, status, tierOf, quotaBlock, needsBrowser, markExhausted, modelFor };
+module.exports = { DEFAULT, FILE, load, save, choose, status, tierOf, quotaBlock, needsBrowser, markExhausted, modelFor, roleOf, policyFor };
 
 if (require.main === module) {
   const assert = require('assert');
@@ -246,6 +285,17 @@ if (require.main === module) {
   assert.notStrictEqual(choose({ ...base, externalModels: [], wanted: '', task: 'code', quota: q(0, 0, 0, 0) }).kind, 'ollama', 'código nunca a Ollama');
   assert.strictEqual(tierOf('ollama:qwen3:8b', ladder).id, 'ollama');
   assert.strictEqual(status({ ...base, quota: q(0, 0, 90, 90) })[0].ready, false);
+  // Modelo por rol (C4)
+  assert.strictEqual(roleOf({ owner: 'inspector', title: 'x' }), 'review');
+  assert.strictEqual(roleOf({ owner: 'corvy', title: 'Diseña la base de datos de reservas' }), 'architecture');
+  assert.strictEqual(roleOf({ owner: 'corvy', title: 'Crea el componente de login' }), 'code');
+  assert.strictEqual(roleOf({ owner: 'ask', title: 'Revisa que el build pase' }), 'review');
+  assert.strictEqual(policyFor({ owner: 'archi', title: 'x' }, { ladder: DEFAULT }).task, 'heavy');
+  assert.strictEqual(policyFor({ owner: 'corvy', title: 'Crea la página' }, { ladder: DEFAULT }).task, null);
+  const cross = policyFor({ owner: 'inspector', title: 'Revisión final' }, { ladder: DEFAULT, writerModel: 'gemini-4-hydrogen-medium', totalSteps: 8 });
+  assert.strictEqual(cross.wanted, 'claude-opus-5-5-medium', 'revisión cruzada con otra familia');
+  assert.strictEqual(policyFor({ owner: 'inspector', title: 'Revisión' }, { ladder: DEFAULT, writerModel: 'gemini-4-hydrogen-medium', totalSteps: 3 }).wanted, '', 'misión chica: sin revisión cruzada');
+  assert.strictEqual(policyFor({ owner: 'inspector', title: 'R' }, { ladder: { ...DEFAULT, roles: { review: 'auto', crossReview: false } } }).task, null, 'configurable');
   console.log('OK ladder.js');
 }
 

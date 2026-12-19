@@ -1297,27 +1297,84 @@ async function handleAction(action, params = {}) {
     const filePath = String(params.filePath || '').trim();
     const caption = String(params.caption || '').trim();
     if (!filePath) throw new Error('Falta filePath para wa_send_file.');
+    const isMedia = /\.(png|jpe?g|webp|gif|bmp|mp4|mov|3gp|m4v)$/i.test(filePath) && !params.asDocument;
+    const targetLabels = isMedia
+      ? ['fotos y videos', 'photos & videos', 'photos and videos']
+      : ['documento', 'document'];
 
-    // Abre el menú de adjuntar (+) para que WhatsApp monte el <input type="file"> de Documentos.
-    await execInTab(tab.id, () => {
-      const btn = document.querySelector('#main footer button[aria-label*="Adjuntar"], #main footer button[aria-label*="Attach"], #main footer span[data-icon="plus"], #main footer span[data-icon="plus-rounded"], #main footer span[data-icon="clip"]');
-      if (btn) (btn.closest('button, [role="button"]') || btn).click();
-    });
-    await sleep(450);
+    // Abre el menú de adjuntar (+) si no está abierto aún.
+    const menuAlreadyOpen = await execInTab(tab.id, (labels) => {
+      const items = Array.from(document.querySelectorAll('[role="menuitem"], [role="menu"] li'));
+      return items.some((el) => {
+        const t = (el.getAttribute('aria-label') || el.textContent || '').trim().toLowerCase();
+        if (!labels.includes(t)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 10 && r.height > 10 && r.top >= 0 && r.bottom <= window.innerHeight;
+      });
+    }, [targetLabels]);
+
+    if (!menuAlreadyOpen) {
+      await execInTab(tab.id, () => {
+        const btn = document.querySelector('#main footer button[aria-label*="Adjuntar"], #main footer button[aria-label*="Attach"], #main footer span[data-icon="plus"], #main footer span[data-icon="plus-rounded"], #main footer span[data-icon="clip"]');
+        if (btn) (btn.closest('button, [role="button"]') || btn).click();
+      });
+      await sleep(450);
+    }
+
+    const menuHit = await execInTab(tab.id, (labels) => {
+      const items = Array.from(document.querySelectorAll('[role="menuitem"], [role="menu"] li'));
+      for (const el of items) {
+        const t = (el.getAttribute('aria-label') || el.textContent || '').trim().toLowerCase();
+        if (!labels.includes(t)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > 10 && r.height > 10 && r.top >= 0 && r.bottom <= window.innerHeight) {
+          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), label: t };
+        }
+      }
+      return null;
+    }, [targetLabels]);
 
     const dbg = { tabId: tab.id };
+    let onDbgEvent = null;
     try {
       await chrome.debugger.attach(dbg, '1.3');
       await chrome.debugger.sendCommand(dbg, 'DOM.enable');
-      const { root } = await chrome.debugger.sendCommand(dbg, 'DOM.getDocument', { depth: -1 });
-      // WhatsApp monta input[type="file"][accept="*"] para Documentos (acepta .apk, .pdf, .zip, etc.).
-      let q = await chrome.debugger.sendCommand(dbg, 'DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type="file"][accept="*"]' }).catch(() => null);
-      if (!q?.nodeId) {
-        q = await chrome.debugger.sendCommand(dbg, 'DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type="file"]' }).catch(() => null);
+      await chrome.debugger.sendCommand(dbg, 'Page.enable');
+      await chrome.debugger.sendCommand(dbg, 'Page.setInterceptFileChooserDialog', { enabled: true });
+
+      let resolveChooser;
+      const chooserPromise = new Promise((resolve) => { resolveChooser = resolve; });
+      onDbgEvent = (source, method, evParams) => {
+        if (source.tabId === tab.id && method === 'Page.fileChooserOpened') {
+          resolveChooser(evParams || {});
+        }
+      };
+      chrome.debugger.onEvent.addListener(onDbgEvent);
+
+      if (menuHit?.x && menuHit?.y) {
+        await chrome.debugger.sendCommand(dbg, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: menuHit.x, y: menuHit.y, button: 'left', clickCount: 1 });
+        await chrome.debugger.sendCommand(dbg, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: menuHit.x, y: menuHit.y, button: 'left', clickCount: 1 });
+        const chooser = await Promise.race([chooserPromise, sleep(4000).then(() => null)]);
+        if (chooser?.backendNodeId) {
+          await chrome.debugger.sendCommand(dbg, 'DOM.setFileInputFiles', { backendNodeId: chooser.backendNodeId, files: [filePath] });
+        } else {
+          // Fallback: busca input[type="file"] montado tras el clic (sin usar el de solo imagen para documentos).
+          const { root } = await chrome.debugger.sendCommand(dbg, 'DOM.getDocument', { depth: -1 });
+          const sel = isMedia ? 'input[type="file"][accept*="image"], input[type="file"][accept*="video"]' : 'input[type="file"][accept="*"], input[type="file"]:not([accept*="image"])';
+          const q = await chrome.debugger.sendCommand(dbg, 'DOM.querySelector', { nodeId: root.nodeId, selector: sel }).catch(() => null);
+          if (!q?.nodeId) throw new Error(`No se abrió el selector de ${isMedia ? 'Fotos y videos' : 'Documento'} en WhatsApp Web (chooser=${JSON.stringify(chooser)}, hit=${JSON.stringify(menuHit)}).`);
+          await chrome.debugger.sendCommand(dbg, 'DOM.setFileInputFiles', { nodeId: q.nodeId, files: [filePath] });
+        }
+      } else {
+        const { root } = await chrome.debugger.sendCommand(dbg, 'DOM.getDocument', { depth: -1 });
+        const sel = isMedia ? 'input[type="file"][accept*="image"], input[type="file"]' : 'input[type="file"][accept="*"]';
+        const q = await chrome.debugger.sendCommand(dbg, 'DOM.querySelector', { nodeId: root.nodeId, selector: sel }).catch(() => null);
+        if (!q?.nodeId) throw new Error(`No encontré el menú ni el input de ${isMedia ? 'Fotos y videos' : 'Documento'} en WhatsApp Web.`);
+        await chrome.debugger.sendCommand(dbg, 'DOM.setFileInputFiles', { nodeId: q.nodeId, files: [filePath] });
       }
-      if (!q?.nodeId) throw new Error('No encontré el input de archivo en WhatsApp Web.');
-      await chrome.debugger.sendCommand(dbg, 'DOM.setFileInputFiles', { nodeId: q.nodeId, files: [filePath] });
     } finally {
+      if (onDbgEvent) chrome.debugger.onEvent.removeListener(onDbgEvent);
+      await chrome.debugger.sendCommand(dbg, 'Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});
       await chrome.debugger.detach(dbg).catch(() => {});
     }
 

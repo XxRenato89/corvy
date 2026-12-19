@@ -761,7 +761,7 @@ const LOGO = '/assets/corvy.jpg';
 const logoFailed = ref(false);
 const ICON_BTN = 'size-11 shrink-0 inline-flex items-center justify-center rounded-lg bg-transparent border-0 text-subtle hover:text-foreground hover:bg-surface-2 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-background';
 // "gemini-4-hydrogen-medium · code" -> modelo legible y tipo de trabajo en palabras.
-const TASK_NAMES = { chat: 'Charla', code: 'Código', media: 'Multimedia', pc: 'Tu PC', files: 'Archivos', research: 'Investigación', summary: 'Resumen', heavy: 'Trabajo pesado' };
+const TASK_NAMES = { chat: 'Charla', code: 'Código', media: 'Multimedia', web: 'Navegador', pc: 'Tu PC', files: 'Archivos', research: 'Investigación', summary: 'Resumen', heavy: 'Trabajo pesado' };
 function prettyModel(id) {
   const s = String(id || '').split('/').pop().replace(/^ollama:/, '').replace(/-(low|medium|high)$/, '');
   if (!s || s === 'Corvy') return '';

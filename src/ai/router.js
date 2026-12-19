@@ -4,25 +4,28 @@
  *   2. resolve(): tarea -> modelo según config.routing, con respaldo si el modelo no existe
  *      o si ya pasó su límite diario de tokens (config.dailyBudget).
  *   3. findFiles(): "pásame el documento X" se resuelve buscando en disco, sin IA.
- * Autotest: node src/router.js
+ * Autotest: node src/ai/router.js
  */
 const fs = require('fs');
 const LOCALE = require('../locale');
 const path = require('path');
 const os = require('os');
 
-const CHEAP = 'gemini-4-hydrogen-medium';
+const CHEAP = 'gemini-helium-low';
 
 const TASKS = {
-  chat: { label: 'Charla y preguntas rápidas', model: 'gemini-4-hydrogen-medium' },
-  files: { label: 'Buscar y entregar archivos', model: 'gemini-4-hydrogen-medium' },
-  pc: { label: 'Ajustes y comandos del PC', model: 'gemini-4-hydrogen-medium' },
-  summary: { label: 'Leer y resumir documentos', model: 'gemini-4-hydrogen-medium' },
-  media: { label: 'Audio, imágenes y adjuntos', model: 'gemini-4-hydrogen-medium' },
-  research: { label: 'Investigar en internet', model: 'gemini-4-hydrogen-medium' },
-  code: { label: 'Código y proyectos', model: 'gemini-4-hydrogen-medium' },
-  heavy: { label: 'Análisis largo y planificación', model: 'gemini-pro-orchestrator-neon' },
-  routine: { label: 'Rutinas automáticas', model: 'gemini-4-hydrogen-medium' }
+  chat: { label: 'Charla y preguntas rápidas', model: 'gemini-helium-low' },
+  files: { label: 'Buscar y entregar archivos', model: 'gemini-helium-low' },
+  pc: { label: 'Ajustes y comandos del PC', model: 'gemini-helium-low' },
+  summary: { label: 'Leer y resumir documentos', model: 'gemini-helium-low' },
+  media: { label: 'Audio, imágenes y adjuntos', model: 'gemini-helium-medium' },
+  // Manejar el navegador (abrir, clic, escribir, formularios): muchos pasos cortos, donde pesa más la rapidez de
+  // cada vuelta que razonar a fondo. En los registros, hydrogen-low tarda ~22 s por tarea y medium ~59 s.
+  web: { label: 'Manejar el navegador', model: 'gemini-helium-low' },
+  research: { label: 'Investigar en internet', model: 'gemini-helium-low' },
+  code: { label: 'Código y proyectos', model: 'gemini-helium-medium' },
+  heavy: { label: 'Análisis largo y planificación', model: 'gemini-helium-high' },
+  routine: { label: 'Rutinas automáticas', model: 'gemini-helium-low' }
 };
 
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -30,7 +33,13 @@ const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0
 // Orden = prioridad cuando empatan. Cada regla suma puntos; gana la tarea con más.
 const RULES = [
   ['heavy', /\b(analiza(lo)? a fondo|planifica|plan de|estrategia|compara (en detalle|a fondo)|informe completo|investigacion profunda|arquitectura|paso a paso detallado|evalua (todo|el proyecto))\b/, 3],
-  ['media', /\b(imagen(es)?|foto(s)?|video(s)?|youtube|instagram|reel(s)?|tiktok|shorts|captura|mira (la|esta|el)|aprende de|whatsapp|navegador|pestana|firebase|chrome|brave|edge|sitio|pagina web)\b/, 3],
+  ['media', /\b(imagen(es)?|foto(s)?|video(s)?|youtube|instagram|reel(s)?|tiktok|shorts|captura|mira (la|esta|el)|aprende de)\b/, 3],
+  // Navegador: va después de media, así que en un empate gana media ("mira esta foto en whatsapp").
+  ['web', /\b(whatsapp|navegador|pestanas?|firebase|chrome|brave|edge|sitio( web)?|pagina( web)?|gmail|google drive|consola de|panel de|dashboard|formulario|inicia(r)? sesion|registra(te|rme|r)?|llena(lo|la)?|rellena|haz clic|clic|click|entra (a|en)|link)\b/, 3],
+  // Manejar un sitio de video o red social ("abre youtube", "pon el video", "entra a instagram") es navegar, no analizar.
+  ['web', /\b(abre|abrir|entra|ve a|anda a|pon(me)?|reproduce|busca(me)?|haz clic|selecciona|marca|escribe|llena|rellena|completa|inicia sesion)\b.{0,40}\b(youtube|instagram|tiktok|whatsapp|pagina|sitio|pestana|navegador|link|formulario|gmail|drive|consola|cuenta)\b/, 4],
+  // Analizar el contenido sí necesita el modelo de medios.
+  ['media', /\b(analiza|transcribe|resume|que (dice|sale|aparece)|describe)\b.{0,30}\b(video|audio|imagen|foto|reel|captura)\b/, 4],
   ['code', /\b(codigo|programa(r|me)?|script|funcion|bug|error de|arregla|depura|refactor|commit|repo(sitorio)?|npm|node|python|react|expo|vercel|deploy|compila|api|endpoint|html|css|javascript|typescript)\b/, 2],
   ['code', /\b(continua\s+(haciendo|con|trabajando)|sigue\s+(haciendo|con|mejorando|trabajando)|mejora\s+(todo|la\s+web|el\s+panel|el\s+proyecto)|resultado\s+profesional|haz\s+mas\s+cosas)\b/, 3],
   // Entregas (skill local): documento largo + PPT + revisión contra rúbrica.
@@ -38,6 +47,8 @@ const RULES = [
   // Forja (diseño de interfaces) necesita criterio visual y varios archivos: mismo modelo que código y sin el tope
   // de 10 min de media, aunque el pedido también nombre WhatsApp o un audio ("revisa el audio y rediseña en forja").
   ['code', /\bforja\b|\b(re)?disen(a|ar|ame|amos|emos|o)\b.{0,40}\b(interfaz|pantalla|landing|web|pagina|app|dashboard|logo)\b/, 5],
+  // Mejorar o rediseñar una presentación existente: criterio visual + render + revisión por lámina (no es una charla).
+  ['heavy', /\b(mejora(me|r|lo|la)?|redisen(a|ar|ame|alo|ala)|arregla(me)?|embellece|hazme mas bonit[oa]|ponle mas diseno)\b.{0,50}\b(ppt|pptx|powerpoint|presentacion|diapositivas?|laminas?|slides?)\b/, 6],
   ['research', /\b(busca en (internet|google|la web)|investiga|noticias|que se sabe de|precio de|cotiza|ultima version de|en la web)\b/, 3],
   ['summary', /\b(resume(lo|me)?|resumen|sintetiza|lee (el|la|este|esta)|de que trata|puntos clave|explicame (el|este) (documento|pdf|archivo))\b/, 5],
   ['files', /\b(pasame|mandame|enviame|entregame|necesito|dame|busca(me)?|encuentra|donde (esta|quedo)|abre)\b.{0,40}\b(archivo|documento|pdf|word|docx|excel|xlsx|ppt|pptx|presentacion|informe|foto|imagen|carpeta|zip|apk)\b/, 3],
@@ -221,19 +232,30 @@ if (require.main === module) {
   assert.strictEqual(classify('Oye Corvy mira mandaron un audio al WhatsApp Necesito que lo descargues y mandaron un link cuando los descargues el audio lo transcribas y veas lo que quieren Necesito que hagamos eso para la página de arrienda tu departamento ya es una previsualización Ojalá en forja así puedo verlo en el teléfono'), 'code');
   assert.strictEqual(classify('rediseña la landing de la clínica'), 'code');
   assert.strictEqual(classify('Continua haciendo mas cosas, mejora todo, dame un resultado profesional y optimo'), 'code');
-  assert.strictEqual(classify('revisa el whatsapp de ana'), 'media');
+  assert.strictEqual(classify('revisa el whatsapp de ana'), 'web');
+  assert.strictEqual(classify('abre youtube y pon un video de lofi'), 'web');
+  assert.strictEqual(classify('entra a la consola de google cloud y crea la vm'), 'web');
+  assert.strictEqual(classify('Llena el formulario de registro con mis datos'), 'web');
+  assert.strictEqual(classify('analiza este video de youtube'), 'media');
+  assert.strictEqual(classify('mira esta foto que me mandaron por whatsapp'), 'media', 'en empate gana media');
+  assert.strictEqual(classify('', { attachments: ['C:/a/foto.png'] }), 'media');
+  assert.strictEqual(resolve({ text: 'entra a gmail y busca el correo de la u', available: [TASKS.media.model, TASKS.web.model] }).model, TASKS.web.model, 'el navegador usa el modelo de web, no el de media');
+  assert.strictEqual(classify('mejórame esta presentación del ramo'), 'heavy');
+  assert.strictEqual(classify('rediseña el ppt de la defensa, se ve feo'), 'heavy');
+  assert.strictEqual(classify('pásame la presentación de redes'), 'files');
 
-  const avail = ['gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-pro-orchestrator-neon', 'gemini-4-neon-medium'];
+  // Sin nombres fijos de los modelos por defecto: cambian cuando sale una familia nueva.
+  const avail = [...new Set([CHEAP, TASKS.chat.model, TASKS.heavy.model, TASKS.summary.model, 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-neon-medium'])];
   assert.strictEqual(explicitModel('hazlo con hidrógeno alto', avail), 'gemini-4-hydrogen-high');
   assert.strictEqual(explicitModel('usa hydrogen', avail), 'gemini-4-hydrogen-medium');
   assert.strictEqual(explicitModel('usa neon', avail), 'gemini-4-neon-medium');
   assert.strictEqual(explicitModel('usa carbon', avail), null, 'modelo no publicado no se fuerza');
-  assert.strictEqual(resolve({ text: 'hola', available: avail }).model, 'gemini-4-hydrogen-medium');
-  assert.strictEqual(resolve({ text: 'planifica mi semana a fondo', available: avail }).model, 'gemini-pro-orchestrator-neon');
+  assert.strictEqual(resolve({ text: 'hola', available: avail }).model, TASKS.chat.model);
+  assert.strictEqual(resolve({ text: 'planifica mi semana a fondo', available: avail }).model, TASKS.heavy.model);
   assert.strictEqual(resolve({ text: 'arregla el bug', available: avail, routing: { code: 'gemini-4-hydrogen-high' } }).model, 'gemini-4-hydrogen-high');
   const capped = resolve({ text: 'arregla el bug', available: avail, routing: { code: 'gemini-4-hydrogen-high' }, spent: { 'gemini-4-hydrogen-high': 500 }, budget: { 'gemini-4-hydrogen-high': 400 } });
-  assert.deepStrictEqual([capped.model, /límite/.test(capped.reason)], ['gemini-4-hydrogen-medium', true]);
-  assert.strictEqual(resolve({ text: 'resume esto', available: avail, routing: { summary: 'gemini-4-carbon-medium' } }).model, 'gemini-4-hydrogen-medium', 'carbon no disponible: vuelve al modelo base de la tarea');
+  assert.deepStrictEqual([capped.model, /límite/.test(capped.reason)], [CHEAP, true]);
+  assert.strictEqual(resolve({ text: 'resume esto', available: avail, routing: { summary: 'gemini-4-carbon-medium' } }).model, TASKS.summary.model, 'carbon no disponible: vuelve al modelo base de la tarea');
 
   assert.deepStrictEqual(fileQuery('Pásame el PDF de Redes II'), { terms: ['redes', 'ii'], exts: ['.pdf'] });
   assert.ok(isPlainFileRequest('necesito el documento de la tesis'));

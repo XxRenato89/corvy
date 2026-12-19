@@ -19,4 +19,10 @@ Todo pasa por `node "$env:CORVY_DIR\src\server\actions.js" <acción> '<json>'` o
 - Aprender la arquitectura de un proyecto antes de crear o mover archivos:
   `node "$env:CORVY_DIR\src\ai\learn.js" repo "<ruta_proyecto>"` (guarda estructura, stack y convenciones en la skill `proyecto-<nombre>`).
 
+- "Estudia esto esta noche" / "agrega este video a lo que tienes que estudiar": súmalo a la cola del estudio nocturno
+  `node "$env:CORVY_DIR\src\ai\study.js" add "<url>" --tema diseño|backend|seguridad|frontend|datos|devops|general`.
+  Corre sola 1 a 3 h antes del reinicio de la cuota semanal con la cuota que sobra; las reglas quedan candidatas y solo
+  pasan a las skills si se validan (prueba de código o comparación visual). Revisar: `study.js status`, `study.js rules candidata`,
+  `study.js approve <id|all>`, `study.js discard <id|all> <motivo>`, `study.js revert <lote>`, `study.js report`.
+
 Datos personales (RUT, teléfonos, correos, direcciones, cuentas) nunca se guardan en skills ni reglas.

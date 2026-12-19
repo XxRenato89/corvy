@@ -1,0 +1,177 @@
+{
+  "_nota": "Frases de referencia compartidas por router, fast-path y planner. fastPath: intent esperado (null = va al modelo). router: tarea esperada. Agrega aquí cada frase que Corvy entendió mal.",
+  "frases": [
+    {
+      "frase": "cierra discord",
+      "fastPath": "close_app",
+      "target": "discord"
+    },
+    {
+      "frase": "ciérrame el discord",
+      "fastPath": "close_app",
+      "target": "discord"
+    },
+    {
+      "frase": "cierra esto",
+      "fastPath": "close_app",
+      "target": "@active"
+    },
+    {
+      "frase": "mueve esto al otro monitor",
+      "fastPath": "move_window",
+      "target": "@active"
+    },
+    {
+      "frase": "pásalo al otro monitor",
+      "fastPath": "move_window",
+      "target": "@active"
+    },
+    {
+      "frase": "minimiza chrome",
+      "fastPath": "move_window",
+      "target": "chrome"
+    },
+    {
+      "frase": "abre el bloc de notas",
+      "fastPath": "open_app"
+    },
+    {
+      "frase": "sube el volumen",
+      "fastPath": "media"
+    },
+    {
+      "frase": "pon el brillo al 50",
+      "fastPath": "brightness"
+    },
+    {
+      "frase": "qué ventanas tengo abiertas",
+      "fastPath": "list_windows"
+    },
+    {
+      "frase": "reabre lo que cerré",
+      "fastPath": "reopen_closed"
+    },
+    {
+      "frase": "cierra todo",
+      "fastPath": "close_all"
+    },
+    {
+      "frase": "cierra discord y después minimiza chrome",
+      "fastPath": "sequence"
+    },
+    {
+      "frase": "sube el volumen y luego cierra discord",
+      "fastPath": "sequence"
+    },
+    {
+      "frase": "¿cómo cierro discord?",
+      "fastPath": null
+    },
+    {
+      "frase": "cierra discord antes de abrir steam",
+      "fastPath": null
+    },
+    {
+      "frase": "explícame por qué se cierra discord",
+      "fastPath": null
+    },
+    {
+      "frase": "hola, cómo estás",
+      "fastPath": null,
+      "router": "chat"
+    },
+    {
+      "frase": "cierra discord y spotify",
+      "fastPath": "sequence"
+    },
+    {
+      "frase": "cierra discord y explícame react",
+      "fastPath": null
+    },
+    {
+      "frase": "muévela donde está el mouse",
+      "fastPath": "move_window",
+      "target": "@active"
+    },
+    {
+      "frase": "vuelve a ponerla donde estaba",
+      "fastPath": "restore_window"
+    },
+    {
+      "frase": "aprende que modo estudio significa cierra discord y spotify",
+      "fastPath": "learn_alias"
+    },
+    {
+      "frase": "pásame el pdf de redes",
+      "router": "files"
+    },
+    {
+      "frase": "resúmeme este documento",
+      "router": "summary"
+    },
+    {
+      "frase": "arregla el bug del script de node",
+      "router": "code"
+    },
+    {
+      "frase": "investiga las noticias de hoy sobre IA",
+      "router": "research"
+    },
+    {
+      "frase": "planifica mi semana de estudio a fondo",
+      "router": "heavy"
+    },
+    {
+      "frase": "mejórame esta presentación del ramo",
+      "router": "heavy"
+    },
+    {
+      "frase": "rediseña el ppt de la defensa, se ve feo",
+      "router": "heavy"
+    },
+    {
+      "frase": "rediseña la landing de la clínica",
+      "router": "code"
+    },
+    {
+      "frase": "continúa",
+      "planner": "continue"
+    },
+    {
+      "frase": "sigue con lo que estabas haciendo",
+      "planner": "continue"
+    },
+    {
+      "frase": "y ahora agrégale un login",
+      "planner": "continue_plus"
+    },
+    {
+      "frase": "continúa explicándome cómo funciona",
+      "planner": null
+    },
+    {
+      "frase": "Mueve yt al otro monitor",
+      "fastPath": "move_window",
+      "target": "yt"
+    },
+    {
+      "frase": "Cierra el brave de la pantalla principal",
+      "fastPath": "close_app",
+      "target": "brave"
+    },
+    {
+      "frase": "Cierra el YouTube de la pantalla principal",
+      "fastPath": "close_app",
+      "target": "YouTube"
+    },
+    {
+      "frase": "Cierra el break de la pantalla principal",
+      "fastPath": "close_app",
+      "target": "break"
+    },
+    {
+      "frase": "Cierra todo lo del monitor principal",
+      "fastPath": "close_all"
+    }
+  ]
+}

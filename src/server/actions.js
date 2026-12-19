@@ -16,6 +16,7 @@ const { spawn } = require('child_process');
 const notify = require('../notifications/notify');
 const uiPrefs = require('../ui-prefs');
 const mini = require('./mini');
+const lolQueue = require('../pc/lol-queue');
 
 const CATALOG = [
   'calendar.list', 'calendar.add', 'agenda.summary',
@@ -30,6 +31,7 @@ const CATALOG = [
   'phone.ring', 'phone.open_url', 'phone.clipboard',
   'mini.list', 'mini.exec', 'mini.profile', 'mini.screenshot',
   'notify.push',
+  'lol.watch.start', 'lol.watch.stop', 'lol.watch.status', 'lol.search', 'lol.ban', 'lol.pick', 'lol.runes',
   'ui.get', 'ui.set'
 ];
 
@@ -234,6 +236,20 @@ async function runAction(name, params = {}, deps = {}) {
       const item = notify.add(params.kind || 'system', params.title || 'Corvy', params.body || '');
       return { ok: true, message: 'Aviso enviado.', item };
     }
+    case 'lol.watch.start':
+      return lolQueue.start({ ban: params.ban, pick: params.pick });
+    case 'lol.watch.stop':
+      return lolQueue.stop();
+    case 'lol.watch.status':
+      return { ok: true, ...lolQueue.getStatus() };
+    case 'lol.search':
+      return lolQueue.findMatch({ mode: params.mode, ban: params.ban, pick: params.pick });
+    case 'lol.ban':
+      return lolQueue.setBan(params.champion || params.name || '');
+    case 'lol.pick':
+      return lolQueue.setPick(params.champion || params.name || '');
+    case 'lol.runes':
+      return lolQueue.setRunes(params.choice || params.rune || params.name || params.index || '');
     default:
       return { ok: false, message: `Acción desconocida: ${name}` };
   }
@@ -250,6 +266,25 @@ function matchQuickAction(rawText) {
   if (/\b(haz\s+sonar|busca(r)?|suena)\b.*\b(telefono|celular|celu|movil)\b/.test(low)) {
     return { action: 'phone.ring', params: {} };
   }
+  if (/\b(vigila(me)?|cuida(me)?|acepta(me)?)\b.*\b(cola|partida)\b.*\b(lol|league)\b|\b(vigila(me)?|cuida(me)?)\b.*\b(lol|league)\b/.test(low)) {
+    return { action: 'lol.watch.start', params: {} };
+  }
+  const searchMatch = low.match(/\b(?:busca(?:me|r)?|pon(?:me)?)\s+(?:una\s+)?(?:partida|partido|cola)(?:\s+(?:de\s+)?(aram\s*caos|aram\s*normal|aram|caos|mayhem|ranked|solo\s*duo|solo|flex|normal|draft|rapida|swiftplay))?/);
+  if (searchMatch) {
+    return { action: 'lol.search', params: { mode: searchMatch[1] ? searchMatch[1].replace(/\s+/g, '') : '' } };
+  }
+  if (/\b(deja\s+de\s+vigilar|para|deten|apaga)\b.*\b(cola|lol|league)\b/.test(low)) {
+    return { action: 'lol.watch.stop', params: {} };
+  }
+  if (/\b(estado|como\s+va)\b.*\b(cola|lol|league)\b/.test(low)) {
+    return { action: 'lol.watch.status', params: {} };
+  }
+  const banMatch = t.match(/^(?:ban(?:ea|ear)?|banea\s+a)\s+([a-zA-ZÀ-ÿ'\s]{2,24})$/i);
+  if (banMatch) return { action: 'lol.ban', params: { champion: banMatch[1].trim() } };
+  const pickMatch = t.match(/^(?:pick(?:ea|ear)?|elige|selecciona|cambia\s+a|swap)\s+([a-zA-ZÀ-ÿ'\s]{2,24})$/i);
+  if (pickMatch) return { action: 'lol.pick', params: { champion: pickMatch[1].trim() } };
+  const runesMatch = t.match(/^(?:runas?|elige\s+runas?|pon\s+runas?)\s+([a-zA-Z0-9À-ÿ'\s]{1,30})$/i);
+  if (runesMatch) return { action: 'lol.runes', params: { choice: runesMatch[1].trim() } };
   if (/^(pausa|pause|reanuda|reproduce|play|pon\s+pausa)(\s+(la\s+)?(musica|reproduccion|cancion))?[.!]?$/.test(low)) {
     return { action: 'pc.media', params: { key: 'play_pause' } };
   }
@@ -352,13 +387,72 @@ if (require.main === module) {
   }
   const params = posArgs[1] ? JSON.parse(posArgs[1]) : {};
   const DAEMON_MAP = { 'rgb.off': 'rgb_off', 'rgb.on': 'rgb_on', 'pc.stealth': 'stealth_on', 'pc.wake': 'stealth_off' };
+  const LOL_ACTIONS = new Set(['lol.watch.start', 'lol.watch.stop', 'lol.watch.status', 'lol.search', 'lol.ban', 'lol.pick', 'lol.runes']);
+
+  async function runLolViaServerOrDaemon(action, actionParams) {
+    try {
+      const r = await fetch('http://127.0.0.1:4322/api/actions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action, params: actionParams }),
+        signal: AbortSignal.timeout(5000)
+      });
+      return await r.json();
+    } catch {}
+
+    const daemonBase = `http://127.0.0.1:${lolQueue.DAEMON_PORT}`;
+    const postDaemon = async () => {
+      const r = await fetch(`${daemonBase}/action`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action, params: actionParams }),
+        signal: AbortSignal.timeout(5000)
+      });
+      return await r.json();
+    };
+
+    try {
+      return await postDaemon();
+    } catch {}
+
+    if (action === 'lol.watch.status') {
+      return { ok: true, watching: false, phase: 'idle', message: 'El vigilante no está activo.' };
+    }
+    if (action === 'lol.watch.stop') {
+      return { ok: true, watching: false, message: 'El vigilante no estaba activo.' };
+    }
+    if (action !== 'lol.search' && action !== 'lol.watch.start') {
+      return { ok: false, error: 'El servidor de Corvy y el vigilante de LoL no están activos. Inicia con lol.watch.start o lol.search.' };
+    }
+
+    const path = require('path');
+    const child = spawn(process.execPath, [path.join(__dirname, '..', 'pc', 'lol-queue.js'), '--daemon'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true
+    });
+    child.unref();
+
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline) {
+      try {
+        const ping = await fetch(`${daemonBase}/status`, { signal: AbortSignal.timeout(300) });
+        if (ping.ok) break;
+      } catch {}
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    return postDaemon();
+  }
+
   const exec = DAEMON_MAP[arg]
     ? fetch('http://127.0.0.1:4322/api/hardware', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: DAEMON_MAP[arg], ...params })
       }).then((res) => res.json())
-    : runAction(arg, params);
+    : LOL_ACTIONS.has(arg)
+      ? runLolViaServerOrDaemon(arg, params)
+      : runAction(arg, params);
   exec.then((r) => {
     if (asJson) console.log(JSON.stringify({ ok: r.ok !== false, data: r, error: r.ok === false ? (r.error || r.message || 'error') : null }));
     else console.log(JSON.stringify(r, null, 2));

@@ -28,8 +28,9 @@ function onAdd(fn) {
 
 // kind: routine | alert | mail | idea | system
 // actions (opcional): { "Listo": { type: 'task.done', id }, … }: botones del aviso en el celular.
-function add(kind, title, body = '', { actions } = {}) {
-  const n = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, t: new Date().toISOString(), kind, title: String(title).slice(0, 200), body: String(body).slice(0, 4000), read: false, ...(actions ? { actions } : {}) };
+// meta (opcional): datos estructurados para avisos interactivos (ej. LoL champ select).
+function add(kind, title, body = '', { actions, meta } = {}) {
+  const n = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, t: new Date().toISOString(), kind, title: String(title).slice(0, 200), body: String(body).slice(0, 4000), read: false, ...(actions ? { actions } : {}), ...(meta && typeof meta === 'object' ? { meta } : {}) };
   fs.appendFileSync(FILE, JSON.stringify(n) + '\n', 'utf8');
   for (const fn of listeners) { try { fn(n); } catch {} }
   return n;

@@ -1,9 +1,9 @@
 /**
  * Corvy — Forge Studio (antes Forja Studio): arranca o cierra el visor de diseños de la skill forja (workspace/.agents/skills/forja).
- *   node src/forja.js start ["<carpeta .designs>"] [--tunnel]   imprime LOCAL_URL y TAILSCALE_URL
- *   node src/forja.js stop
+ *   node src/projects/forja.js start ["<carpeta .designs>"] [--tunnel]   imprime LOCAL_URL y TAILSCALE_URL
+ *   node src/projects/forja.js stop
  * En el chat: "abre forja" / "cierra forja" (0 tokens, ver matchIntent).
- * Autotest: node src/forja.js test
+ * Autotest: node src/projects/forja.js test
  */
 const fs = require('fs');
 const os = require('os');

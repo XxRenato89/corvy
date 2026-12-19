@@ -144,6 +144,7 @@ function startResident({ port = DAEMON_PORT } = {}) {
 
       proc.on('exit', (code) => {
         if (child === proc) child = null;
+        startingPromise = null;
         try { rl?.close(); } catch {}
         rl = null;
         rejectAllPending(new Error(`Daemon PC finalizó (código ${code})`));
@@ -152,12 +153,13 @@ function startResident({ port = DAEMON_PORT } = {}) {
       resolve(proc);
     } catch (e) {
       reject(e);
-    } finally {
-      startingPromise = null;
     }
   });
-
-  return startingPromise;
+  // El executor corre sincrónico: un finally adentro limpiaba antes de asignar y startingPromise
+  // quedaba apuntando para siempre al primer proceso, así que si el daemon moría nunca se relanzaba.
+  const starting = startingPromise;
+  starting.finally(() => { if (startingPromise === starting) startingPromise = null; }).catch(() => {});
+  return starting;
 }
 
 function callResident(cmd, args = {}, { timeoutMs = 10000 } = {}) {
@@ -273,6 +275,7 @@ module.exports = {
   volume: (args = {}) => call('volume', args),
   brightness: (args = {}) => call('brightness', args),
   snapshotUi: (args = {}) => call('snapshot_ui', args, { timeoutMs: 12000 }),
+  uiaAct: (args = {}) => call('uia_act', args, { timeoutMs: 15000 }),
   screenshot: (args = {}) => call('screenshot', args, { timeoutMs: 12000 }),
   launch: (target, args = '') => call('launch', { target, args }),
   ocrScreen: (args = {}) => call('ocr_screen', args, { timeoutMs: 15000 }),

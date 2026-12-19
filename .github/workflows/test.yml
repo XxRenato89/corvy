@@ -20,8 +20,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: web/package-lock.json
-      # La raíz no tiene dependencias: solo el panel web.
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      # Dependencias de la raíz (@google/genai, baileys, qrcode) y del panel web.
+      - run: npm ci
       - run: npm ci --prefix web
       - run: npm run web:build
       - run: npm test

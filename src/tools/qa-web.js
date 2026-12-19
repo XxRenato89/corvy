@@ -3,7 +3,7 @@
  * Corvy — QA de una web antes de publicarla, sin dependencias.
  *
  *   node qa-web.js links <url> [--depth 1] [--max 60]   links e imágenes rotos, imágenes pesadas (>400 KB)
- *   node qa-web.js shots <url> [<url> ...] [--out carpeta]   capturas celular (390 px) y PC (1440 px) con Chrome headless
+ *   node qa-web.js shots <url> [<url> ...] [--out carpeta] [--widths 390,768,1280]   capturas celular (390 px) y PC (1440 px) con Chrome headless
  *   node qa-web.js selftest
  *
  * Lo que no hace (usa el navegador real con browser-ctl): clics reales, consola de errores, gestos.
@@ -68,14 +68,20 @@ const chromePath = () => require('../paths').browserExe(['chrome', 'brave', 'edg
 
 // Ventanas altas para ver casi toda la página en una sola imagen.
 const SIZES = [['celular', 390, 2400], ['pc', 1440, 2400]];
+const sizeLabel = (w) => (w < 600 ? 'celular' : w < 1024 ? 'tablet' : 'pc');
+/** "390,768,1280" -> [['celular-390',390,2400], ...]; vacío = tamaños por defecto. */
+function parseWidths(str) {
+  const ws = String(str || '').split(',').map((x) => parseInt(x, 10)).filter((n) => n >= 280 && n <= 3840);
+  return ws.length ? ws.map((w) => [`${sizeLabel(w)}-${w}`, w, 2400]) : SIZES;
+}
 
-async function shots(urls, outDir) {
+async function shots(urls, outDir, sizes = SIZES) {
   const bin = chromePath();
   if (!bin) throw new Error('No encontré Chrome, Brave ni Edge');
   fs.mkdirSync(outDir, { recursive: true });
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'corvy-qa-'));
   for (const [i, url] of urls.entries()) {
-    for (const [label, w, h] of SIZES) {
+    for (const [label, w, h] of sizes) {
       const file = path.join(outDir, `qa-${i + 1}-${label}.png`);
       // Chrome headless no baja de ~500 px de ancho: el celular se simula con un iframe de 390 px dentro de la página.
       let target = url;
@@ -97,6 +103,8 @@ function selftest() {
   const a = assets('<a href="/x">x</a><a href="https://otro.com/y">y</a><img alt="" src="/i.jpg"><img src="https://cdn.com/j.png">', 'https://s.cl/p');
   assert.deepStrictEqual(a.pages, ['https://s.cl/x']);
   assert.deepStrictEqual(a.imgs, ['https://s.cl/i.jpg', 'https://cdn.com/j.png']);
+  assert.deepStrictEqual(parseWidths('390,768,1280').map((x) => x[0]), ['celular-390', 'tablet-768', 'pc-1280']);
+  assert.strictEqual(parseWidths('').length, 2);
   console.log('selftest OK');
 }
 
@@ -109,10 +117,11 @@ if (require.main === module) {
     if (cmd === 'links') return links(args[0], Number(opt('--depth', 1)), Number(opt('--max', 60)));
     if (cmd === 'shots') {
       const out = opt('--out', path.join(os.homedir(), 'Downloads', 'Corvy', 'qa')); // primero: saca --out de args
-      return shots(args, out);
+      const widths = opt('--widths', '');
+      return shots(args, out, parseWidths(widths));
     }
-    console.log('Uso: qa-web.js links <url> [--depth 1] [--max 60] | shots <url...> [--out carpeta] | selftest');
+    console.log('Uso: qa-web.js links <url> [--depth 1] [--max 60] | shots <url...> [--out carpeta] [--widths 390,768,1280] | selftest');
   };
   run().catch((e) => { console.error('ERROR:', e.message); process.exit(1); });
 }
-module.exports = { assets, links, shots };
+module.exports = { assets, links, shots, parseWidths };

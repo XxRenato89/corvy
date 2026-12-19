@@ -34,8 +34,26 @@
         <span class="font-semibold">En pausa:</span> {{ m.pauseReason }}
       </div>
 
+      <!-- Informe de entrega: Hecho / Cómo probarlo / Falta / Siguiente paso (o Bloqueo / Qué necesito de ti) -->
+      <div v-if="m.summary && m.status !== 'running'" class="mx-3 mt-2.5 px-2.5 py-2 rounded-lg border border-border/70 bg-surface-2/40 text-xs text-foreground leading-relaxed whitespace-pre-wrap break-words" data-testid="mission-report">
+        <template v-for="(line, i) in reportLines" :key="i">
+          <div><b v-if="line.label">{{ line.label }}</b>{{ line.text }}</div>
+        </template>
+      </div>
+      <div v-if="metricsText" class="mx-3 mt-1.5 text-[10px] text-muted-foreground font-mono tabular-nums">{{ metricsText }}</div>
+
+      <button
+        type="button"
+        class="mx-3 mt-1.5 self-start p-0 bg-transparent border-0 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer flex items-center gap-1"
+        :aria-expanded="showSteps"
+        @click="stepsOpen = !stepsOpen"
+      >
+        <ChevronDown class="size-3 transition-transform duration-150" :class="showSteps ? '' : '-rotate-90'" aria-hidden="true" />
+        {{ showSteps ? 'Ocultar detalle por paso' : `Ver detalle por paso (${m.steps.length})` }}
+      </button>
+
       <!-- Lista plana de pasos (estilo checklist limpio) -->
-      <div class="divide-y divide-border/50 px-1.5 py-1">
+      <div v-show="showSteps" class="divide-y divide-border/50 px-1.5 py-1">
         <div v-for="(s, i) in m.steps" :key="s.id" class="px-2 py-2 rounded-lg transition-colors" :class="stepRowBg(s)">
           <div class="flex items-start gap-2.5">
             <span class="w-4 h-4 mt-0.5 shrink-0 grid place-items-center rounded-full text-[10px] font-mono font-semibold" :class="stepIconTone(s)">
@@ -55,6 +73,9 @@
                 <div class="shrink-0 flex items-center gap-1.5">
                   <span v-if="s.owner && s.owner !== 'corvy'" class="px-1.5 py-0.5 rounded bg-surface-2 border border-border/70 text-[10px] text-muted-foreground font-mono">
                     {{ ownerLabel(s.owner) }}
+                  </span>
+                  <span v-if="s.role && s.role !== 'code'" class="px-1.5 py-0.5 rounded bg-surface-2 border border-border/70 text-[10px] text-muted-foreground" :title="`Rol del paso: ${roleLabel(s.role)}`">
+                    {{ roleLabel(s.role) }}
                   </span>
                   <span v-if="s.attempts > 1" class="px-1.5 py-0.5 rounded bg-muted text-[10px] text-muted-foreground font-mono">
                     #{{ s.attempts }}
@@ -80,6 +101,27 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <!-- Calificación de la misión: 👍 guarda el plan como plantilla; 👎 queda en feedback para medir -->
+      <div v-if="m.status === 'done' || m.status === 'failed' || m.status === 'cancelled'" class="flex items-center justify-end gap-1.5 px-3 py-2 border-t border-border/60">
+        <span class="text-[11px] text-muted-foreground mr-auto">{{ m.rating ? (m.rating === 'up' ? 'Te sirvió: guardé el plan como plantilla.' : 'Anotado: no te sirvió.') : '¿Te sirvió?' }}</span>
+        <button
+          type="button"
+          :disabled="busy"
+          class="min-h-7 px-2 rounded-lg border text-xs cursor-pointer disabled:opacity-50"
+          :class="m.rating === 'up' ? 'border-primary bg-primary/15' : 'border-border bg-surface hover:border-border-strong'"
+          aria-label="Me sirvió"
+          @click="rate('up')"
+        >👍</button>
+        <button
+          type="button"
+          :disabled="busy"
+          class="min-h-7 px-2 rounded-lg border text-xs cursor-pointer disabled:opacity-50"
+          :class="m.rating === 'down' ? 'border-bad bg-bad/15' : 'border-border bg-surface hover:border-border-strong'"
+          aria-label="No me sirvió"
+          @click="rate('down')"
+        >👎</button>
       </div>
 
       <!-- Controles cuando corre, espera aprobación, está pausado o falló un paso -->
@@ -142,6 +184,7 @@ const props = defineProps({
 
 const localMission = ref(props.mission || null);
 const collapsed = ref(false);
+const stepsOpen = ref(null);
 const openSteps = ref({});
 const busy = ref(false);
 let timer = null;
@@ -154,6 +197,25 @@ const doneCount = computed(() => (m.value?.steps || []).filter((s) => s.status =
 const progressPct = computed(() => {
   const tot = m.value?.steps?.length || 1;
   return Math.round((doneCount.value / tot) * 100);
+});
+
+// Con informe, el detalle por paso queda plegado; mientras corre (o sin informe) se ve la lista.
+const showSteps = computed(() => (stepsOpen.value === null ? !(m.value?.summary && m.value?.status !== 'running') : stepsOpen.value));
+
+const reportLines = computed(() => String(m.value?.summary || '').split(/\r?\n/).filter((l) => l.trim()).map((l) => {
+  const mm = l.match(/^\s*\*\*([^*]+)\*\*\s*(.*)$/);
+  return mm ? { label: `${mm[1].trim()} `, text: mm[2] } : { label: '', text: l };
+}));
+
+const metricsText = computed(() => {
+  const mt = m.value?.metrics;
+  if (!mt || !m.value || m.value.status === 'running') return '';
+  const parts = [];
+  if (mt.tokens) parts.push(`${mt.tokensEstimated ? '~' : ''}${Number(mt.tokens).toLocaleString('es-CL')} tokens`);
+  if (mt.calls) parts.push(`${mt.calls} llamadas`);
+  if (m.value.rounds) parts.push(`${m.value.rounds} ${m.value.rounds === 1 ? 'ronda' : 'rondas'} de revisión`);
+  if (mt.ms) parts.push(formatMs(mt.ms));
+  return parts.join(' · ');
 });
 
 const statusText = computed(() => ({
@@ -197,6 +259,10 @@ function ownerLabel(o) {
     hunter: 'Hunter', office: 'Office', pixel: 'Pixel',
     watch: 'Watch', ask: 'Rápido', corvy: 'Corvy'
   })[o] || o;
+}
+
+function roleLabel(r) {
+  return ({ plan: 'Planificar', architecture: 'Arquitectura', review: 'Revisión', docs: 'Documentos', code: 'Código' })[r] || r;
 }
 
 function formatMs(ms) {
@@ -254,6 +320,20 @@ async function act(action) {
     const r = await api('/api/missions', 'POST', { action, id });
     if (r?.mission) localMission.value = r.mission;
     if (action === 'approve' || action === 'resume' || action === 'retry' || action === 'skip') startPolling();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function rate(rating) {
+  const id = localMission.value?.id || props.missionId;
+  if (!id) return;
+  busy.value = true;
+  try {
+    const r = await api('/api/missions', 'POST', { action: 'rate', id, rating: localMission.value?.rating === rating ? null : rating });
+    if (r?.mission) localMission.value = r.mission;
   } catch (e) {
     toast(e.message);
   } finally {

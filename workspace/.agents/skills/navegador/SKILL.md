@@ -21,10 +21,15 @@ description: Controlar el navegador del usuario (pestañas, leer WhatsApp Web / 
   - "Uno al azar" o "elige tú": marca el elegido como `[OPCION*]`, muéstralo junto a los demás y NO lo reproduzcas hasta que el usuario confirme o lo toque.
   - Para reproducir uno ya elegido: `open <url del video>` (reutiliza la pestaña) y, si lo pidió, `fullscreen`.
 - Sacar datos en lote (anuncios, catálogos, reseñas, fotos): usa la skill `scraping` (`scrape.js` sin navegador y `query "<selector>"` en la pestaña). No uses `eval`: Chrome lo bloquea casi siempre.
+- Menos vueltas = más rápido (cada comando que pides cuesta 5-30 s de espera para el usuario; el comando en sí, 0,2 s):
+  - `click`, `type`, `select`, `scroll`, `key`, `back`, `forward` y `reload` YA imprimen el estado nuevo de la página (URL, título y elementos `[cN]`) bajo `--- ESTADO ACTUAL ---`. NUNCA pidas `compact` ni `snapshot` justo después de una acción: usa ese estado.
+  - Varias acciones seguidas sobre la misma página van en UNA llamada: `do "type c1 \"Ana Pérez\"" "type c2 correo@x.cl" "click c7" [--tab N]`. Se detiene en el primer paso que falle y muestra el estado.
+  - Formularios: `fill "Nombre=Ana" "Correo=x@y.cl" "Región=Biobío" [--tab N]` llena los campos por su etiqueta (inputs, textarea, select) en una llamada e informa `SIN_CAMPO` si alguno no aparece. Nunca envía: el clic en Enviar/Continuar va aparte (y con confirmación si corresponde).
+  - Para mirar la página usa `compact [tabId]` (elementos + URL). `snapshot` solo si necesitas el texto largo de la página; `screenshot` solo si lo que importa es visual (diseño, imágenes, captcha). No hagas `tabs` antes de `compact`: sin tabId usa la pestaña activa.
 - Flujo completo cuando sí hay que analizar o interactuar:
-  1. `tabs` -> lista pestañas abiertas (`[id] título — url`). Si ya está abierta (ej. WhatsApp Web, Gmail, Firebase), usa su `tabId` con `focus <tabId>` o `snapshot <tabId>`.
-  2. `snapshot [tabId]` -> lee texto visible, URL y elementos `[c0]`, `[c1]`, ...
-  3. Actúa con referencias `[cN]`:
+  1. Si no sabes en qué pestaña está, `tabs` -> lista pestañas abiertas (`[id] título — url`). Si ya está abierta (ej. WhatsApp Web, Gmail, Firebase), usa su `tabId`.
+  2. `compact [tabId]` (o `snapshot [tabId]` si hay que leer texto largo) -> URL y elementos `[c0]`, `[c1]`, ...
+  3. Actúa con referencias `[cN]` (cada acción devuelve el estado nuevo):
      - `click c12 [tabId]` (o `click "Texto del botón" [tabId]`)
      - `type c5 "texto a escribir" --enter` (soporta inputs y `contenteditable` como WhatsApp Web)
      - `scroll down 600 [tabId]` / `scroll up 600 [tabId]`

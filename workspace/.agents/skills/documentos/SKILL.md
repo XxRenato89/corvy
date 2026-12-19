@@ -24,6 +24,7 @@ Usa `node "$env:CORVY_DIR\src\documents\office.js"` (detecta LibreOffice automá
   - `node "$env:CORVY_DIR\src\documents\office.js" create-pptx --spec "<spec.json>" --out "<salida.pptx>"`
   - Campos del JSON: `{ title, subtitle, author, date, theme: { bg, surface, accent, text, muted, font }, slides: [{ layout, title, subtitle, bullets, paragraphs, columns: [{ title, bullets }], table: { headers, rows }, notes }] }`
   - Usa `Segoe UI` por defecto para que tildes y `ñ` se vean bien en Windows, LibreOffice y PowerPoint.
+  - Layouts extra (`section`, `quote`, `stat`, `timeline`, `comparison`, `image`) y el flujo de mejora/rediseño: skill `presentaciones`.
 - **Excel (`.xlsx`, `.ods` o `.pdf`)**:
   - `node "$env:CORVY_DIR\src\documents\office.js" create-xlsx --spec "<spec.json>" --out "<salida.xlsx>"`
   - Campos del JSON: `{ accent, sheets: [{ name, headers, rows, widths }] }` (acepta números, texto y fórmulas reales como `"=SUM(B2:B10)"`).

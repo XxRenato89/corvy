@@ -7,6 +7,9 @@
  *   select <ref> <valor> | scroll <down|up|top|bottom> [px] [tabId] | key <Enter|Escape|...> [ref]
  *   download <refOrUrl> [tabId] | screenshot [tabId] | back | forward | reload
  *   open <url> [--new] (reutiliza la pestaña del sitio) | fullscreen [tabId] [--exit] | yt-videos [n] [--query texto]
+ *   do "click c3" "type c5 texto" "key Enter" [--tab N] (varias acciones, un solo estado al final)
+ *   fill "Etiqueta=valor" ... [--tab N] (llena un formulario por etiquetas; no lo envía)
+ *   click/type/select/scroll/key/back/forward/reload imprimen el estado nuevo de la página (--no-state para omitirlo)
  *   wa-unread [n] | wa-chat <nombre> | wa-send <chat> <texto> (abre, verifica y envía en un paso) | wa-audios <n> [tabId] (baja las últimas n notas de voz del chat abierto)
  */
 const fs = require('fs');
@@ -16,8 +19,10 @@ const RAW_ARGS = process.argv.slice(2);
 let CLI_REMOTE_URL = '';
 let CLI_REMOTE_TOKEN = '';
 let FORCE_MINI = !!process.env.MINI_CORVY_URL;
+let NO_STATE = false;
 const CLI_ARGS = [];
 for (const a of RAW_ARGS) {
+  if (a === '--no-state') { NO_STATE = true; continue; }
   if (a === '--mini' || a === '--remote') { FORCE_MINI = true; continue; }
   if (a.startsWith('--remote=')) { FORCE_MINI = true; CLI_REMOTE_URL = a.slice(9).trim(); continue; }
   if (a.startsWith('--mini=')) { FORCE_MINI = true; CLI_REMOTE_URL = a.slice(7).trim(); continue; }
@@ -99,6 +104,90 @@ function waPreviewTag(preview) {
   return tags.length ? ` [${tags.join(', ')}]` : '';
 }
 
+// Acciones que cambian la página: tras ellas se imprime el estado nuevo (URL + elementos), así el modelo no gasta
+// otra vuelta (5-30 s) en pedir `compact`. --no-state lo omite.
+const ACTION_CMDS = new Set(['click', 'type', 'select', 'scroll', 'key']);
+const STATE_CMDS = new Set([...ACTION_CMDS, 'back', 'forward', 'reload']);
+
+function actionParams(cmd, args) {
+  if (cmd === 'click') {
+    const target = args[1] || '';
+    const tabId = parseTabArg(args[2]);
+    const params = /^[cw]\d+$/.test(target) ? { ref: target, tabId } : { text: target, tabId };
+    if (args.includes('--confirm')) params.confirmed = true;
+    return params;
+  }
+  if (cmd === 'type') {
+    const flags = new Set(args.slice(1).filter((x) => x.startsWith('--')));
+    const nonFlags = args.slice(1).filter((x) => !x.startsWith('--'));
+    let tabId;
+    // Los modelos suelen poner el tabId primero (type <tabId> <ref> <texto>), como en snapshot: se acepta igual.
+    if (nonFlags.length > 2 && parseTabArg(nonFlags[0]) && /^[cw]\d+$/.test(nonFlags[1])) tabId = parseTabArg(nonFlags.shift());
+    const ref = nonFlags.shift() || '';
+    if (!tabId && nonFlags.length > 1 && parseTabArg(nonFlags[nonFlags.length - 1])) tabId = parseTabArg(nonFlags.pop());
+    return { ref, text: nonFlags.join(' '), tabId, pressEnter: flags.has('--enter'), clear: !flags.has('--keep'), confirmed: flags.has('--confirm') };
+  }
+  if (cmd === 'select') return { ref: args[1], value: args[2], tabId: parseTabArg(args[3]) };
+  if (cmd === 'scroll') return { direction: args[1] || 'down', amount: Number(args[2]) || 600, tabId: parseTabArg(args[3]) };
+  if (cmd === 'key') return { key: args[1] || 'Enter', ref: args[2] && /^c\d+$/.test(args[2]) ? args[2] : undefined, tabId: parseTabArg(args[2]) || parseTabArg(args[3]) };
+  throw new Error(`Acción no válida: ${cmd}`);
+}
+
+const compactItems = (d, max = 35) => (d.interactive || []).slice(0, max).map((el) => ({
+  ref: el.ref,
+  tag: el.tag,
+  type: el.type || undefined,
+  role: el.role || undefined,
+  label: String(el.label || '').slice(0, 80)
+}));
+function printCompact(d, max = 35) {
+  console.log(`URL: ${d.url}\nTITULO: ${d.title}`);
+  if (d.sensitive) console.log(`AVISO: Sitio sensible (${d.sensitive}).`);
+  for (const el of compactItems(d, max)) console.log(`[${el.ref}] <${el.tag}${el.type ? ` type=${el.type}` : ''}> ${el.label}`);
+}
+async function readState(tabId, maxText = 600) {
+  const r = await call('/api/ext/exec', 'POST', { action: 'snapshot', params: { tabId, maxText } });
+  return r.data || {};
+}
+// Estado tras actuar. Si falla la lectura (la pestaña se cerró o navegó a una página interna), no rompe la acción.
+async function printStateAfter(tabId) {
+  if (NO_STATE) return;
+  try {
+    const d = await readState(tabId);
+    console.log('--- ESTADO ACTUAL (no hace falta compact) ---');
+    printCompact(d);
+  } catch (e) {
+    console.log(`(No pude leer el estado nuevo: ${e.message})`);
+  }
+}
+function actionSummary(cmd, params, data) {
+  const what = params.ref || (params.text && cmd === 'click' ? `"${params.text}"` : '') || params.key || params.direction || '';
+  const extra = [];
+  if (data?.settledMs !== undefined) extra.push(`esperó ${data.settledMs} ms`);
+  if (data?.sentVia) extra.push(`enviado por ${data.sentVia}`);
+  return `OK ${cmd}${what ? ` ${what}` : ''}${extra.length ? ` (${extra.join(', ')})` : ''}`;
+}
+
+// "type c5 \"Ana Pérez\" --enter" -> ['type', 'c5', 'Ana Pérez', '--enter']
+function splitStep(step) {
+  const out = [];
+  const re = /"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g;
+  let m;
+  while ((m = re.exec(String(step)))) out.push(m[1] !== undefined ? m[1].replace(/\\"/g, '"') : m[2] !== undefined ? m[2] : m[3]);
+  return out;
+}
+
+const normLabel = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[*:]+/g, ' ').replace(/\s+/g, ' ').trim();
+// Campo de formulario por su etiqueta: exacta primero, luego que la contenga. Solo campos editables.
+function findField(items, label) {
+  const want = normLabel(label);
+  const fields = items.filter((el) => ['input', 'textarea', 'select'].includes(el.tag) || el.type === 'contenteditable' || ['combobox', 'textbox', 'spinbutton'].includes(el.role));
+  return fields.find((el) => normLabel(el.label) === want)
+    || fields.find((el) => normLabel(el.label).startsWith(want))
+    || fields.find((el) => normLabel(el.label).includes(want))
+    || null;
+}
+
 // Pantallas de inicio de sesión, 2FA o verificación (por la URL): ahí Corvy no puede seguir solo.
 const LOGIN_URL_RE = /\/(login|signin|sign-in|sign_in|auth|oauth|sso|2fa|mfa|two-factor|challenge|checkpoint|verify|verification)\b|accounts\.google\.com\/(v3\/)?signin|[?&](next|redirect_to|return_to|continue)=/i;
 const isLoginUrl = (url) => LOGIN_URL_RE.test(String(url || ''));
@@ -120,6 +209,22 @@ async function main() {
     assert.ok(isLoginUrl('https://accounts.google.com/v3/signin/identifier'));
     assert.ok(!isLoginUrl('https://discord.com/channels/@me/123'));
     assert.ok(!isLoginUrl('https://www.mercadopago.cl/developers/panel/app'));
+    assert.deepStrictEqual(splitStep('type c5 "Ana Pérez" --enter'), ['type', 'c5', 'Ana Pérez', '--enter']);
+    assert.deepStrictEqual(splitStep("click 'Crear cuenta'"), ['click', 'Crear cuenta']);
+    assert.deepStrictEqual(actionParams('click', ['click', 'c3', '12']), { ref: 'c3', tabId: 12 });
+    assert.deepStrictEqual(actionParams('click', ['click', 'Siguiente']), { text: 'Siguiente', tabId: undefined });
+    assert.strictEqual(actionParams('type', ['type', '12', 'c5', 'hola', 'mundo', '--enter']).tabId, 12);
+    const items = [
+      { ref: 'c0', tag: 'a', label: 'Correo de ayuda' },
+      { ref: 'c1', tag: 'input', type: 'text', label: 'Nombre' },
+      { ref: 'c2', tag: 'input', type: 'email', label: 'Correo electrónico*' },
+      { ref: 'c3', tag: 'select', label: 'Región' },
+      { ref: 'c4', tag: 'input', type: 'text', label: 'Nombre de usuario' }
+    ];
+    assert.strictEqual(findField(items, 'nombre').ref, 'c1', 'exacta antes que parecida');
+    assert.strictEqual(findField(items, 'correo').ref, 'c2', 'solo campos, no el enlace');
+    assert.strictEqual(findField(items, 'region').ref, 'c3');
+    assert.strictEqual(findField(items, 'teléfono'), null);
     console.log('OK browser-ctl.js');
     return;
   }
@@ -185,26 +290,71 @@ async function main() {
     return;
   } else if (cmd === 'focus' || cmd === 'close' || cmd === 'back' || cmd === 'forward' || cmd === 'reload') {
     params = { tabId: parseTabArg(args[1]) };
+  } else if (cmd === 'reload-ext') {
+    await call('/api/ext/exec', 'POST', { action: 'reload_ext', params: {} });
+    console.log('EXT_RELOADING');
+    return;
   } else if (cmd === 'compact') {
     params = { tabId: parseTabArg(args[1]), maxText: 600 };
     const r = await call('/api/ext/exec', 'POST', { action: 'snapshot', params });
     const d = r.data || {};
-    const items = (d.interactive || []).slice(0, 35).map((el) => ({
-      ref: el.ref,
-      tag: el.tag,
-      type: el.type || undefined,
-      role: el.role || undefined,
-      label: String(el.label || '').slice(0, 80)
-    }));
     if (args.includes('--json')) {
-      console.log(JSON.stringify({ ok: true, data: { url: d.url, title: d.title, sensitive: d.sensitive || null, items }, error: null }));
+      console.log(JSON.stringify({ ok: true, data: { url: d.url, title: d.title, sensitive: d.sensitive || null, items: compactItems(d) }, error: null }));
       return;
     }
-    console.log(`URL: ${d.url}\nTITULO: ${d.title}`);
-    if (d.sensitive) console.log(`AVISO: Sitio sensible (${d.sensitive}).`);
-    for (const el of items) {
-      console.log(`[${el.ref}] <${el.tag}${el.type ? ` type=${el.type}` : ''}> ${el.label}`);
+    printCompact(d);
+    return;
+  } else if (cmd === 'do') {
+    // do "click c3" "type c5 Ana" "key Enter" [--tab N]: varias acciones en una sola llamada, con un solo estado al final.
+    const tabIdx = args.indexOf('--tab');
+    const tabId = tabIdx > 0 ? parseTabArg(args.splice(tabIdx, 2)[1]) : undefined;
+    const steps = args.slice(1);
+    if (!steps.length) throw new Error('Uso: do "click c3" "type c5 texto" "key Enter" [--tab N]');
+    let lastTab = tabId;
+    for (let i = 0; i < steps.length; i++) {
+      const sa = splitStep(steps[i]);
+      const sc = String(sa[0] || '').toLowerCase();
+      if (!ACTION_CMDS.has(sc)) throw new Error(`Paso ${i + 1} ("${steps[i]}"): en do solo van click, type, select, scroll y key. No ejecuté del paso ${i + 1} en adelante.`);
+      const sp = actionParams(sc, sa);
+      if (!sp.tabId && lastTab) sp.tabId = lastTab;
+      try {
+        const r = await call('/api/ext/exec', 'POST', { action: sc, params: sp });
+        lastTab = r.data?.tabId || lastTab;
+        console.log(`${i + 1}. ${actionSummary(sc, sp, r.data)}`);
+      } catch (e) {
+        console.log(`${i + 1}. FALLO ${steps[i]}: ${e.message}\nMe detuve aquí; los pasos siguientes no se ejecutaron.`);
+        await printStateAfter(lastTab);
+        process.exitCode = 1;
+        return;
+      }
     }
+    await printStateAfter(lastTab);
+    return;
+  } else if (cmd === 'fill') {
+    // fill "Nombre=Ana" "Correo=x@y.cl" [--tab N]: llena campos por su etiqueta en una llamada. No envía el formulario.
+    const tabIdx = args.indexOf('--tab');
+    const tabArg = tabIdx > 0 ? parseTabArg(args.splice(tabIdx, 2)[1]) : undefined;
+    const pairs = args.slice(1).map((a) => { const k = a.indexOf('='); return k > 0 ? [a.slice(0, k).trim(), a.slice(k + 1)] : null; });
+    if (!pairs.length || pairs.some((x) => !x)) throw new Error('Uso: fill "Etiqueta=valor" "Otra etiqueta=valor" [--tab N]');
+    const d = await readState(tabArg, 200);
+    const tabId = d.tabId || tabArg;
+    const missing = [];
+    for (const [label, value] of pairs) {
+      const el = findField(d.interactive || [], label);
+      if (!el) { missing.push(label); continue; }
+      const action = el.tag === 'select' ? 'select' : 'type';
+      const params = action === 'select' ? { ref: el.ref, value, tabId } : { ref: el.ref, text: value, tabId, pressEnter: false, clear: true };
+      try {
+        await call('/api/ext/exec', 'POST', { action, params });
+        console.log(`OK ${label} -> [${el.ref}] ${el.label.slice(0, 40)}`);
+      } catch (e) {
+        console.log(`FALLO ${label} -> [${el.ref}]: ${e.message}`);
+        missing.push(label);
+      }
+    }
+    if (missing.length) console.log(`SIN_CAMPO: ${missing.join(', ')}. Llénalos con type <ref> usando el estado de abajo.`);
+    console.log('No envié el formulario: revisa y haz clic en el botón de enviar si corresponde.');
+    await printStateAfter(tabId);
     return;
   } else if (cmd === 'snapshot') {
     params = { tabId: parseTabArg(args[1]) };
@@ -236,28 +386,8 @@ async function main() {
     const rows = [...new Set(r.data || [])];
     console.log(`FILAS ${rows.length}\n${rows.join('\n')}`);
     return;
-  } else if (cmd === 'click') {
-    const target = args[1] || '';
-    const tabId = parseTabArg(args[2]);
-    params = /^c\d+$/.test(target) ? { ref: target, tabId } : { text: target, tabId };
-    if (args.includes('--confirm')) params.confirmed = true;
-  } else if (cmd === 'type') {
-    const flags = new Set(args.slice(1).filter((x) => x.startsWith('--')));
-    let nonFlags = args.slice(1).filter((x) => !x.startsWith('--'));
-    let tabId = undefined;
-    // Los modelos suelen poner el tabId primero (type <tabId> <ref> <texto>), como en snapshot: se acepta igual.
-    if (nonFlags.length > 2 && parseTabArg(nonFlags[0]) && /^[cw]\d+$/.test(nonFlags[1])) tabId = parseTabArg(nonFlags.shift());
-    const ref = nonFlags.shift() || '';
-    if (!tabId && nonFlags.length > 1 && parseTabArg(nonFlags[nonFlags.length - 1])) {
-      tabId = parseTabArg(nonFlags.pop());
-    }
-    params = { ref, text: nonFlags.join(' '), tabId, pressEnter: flags.has('--enter'), clear: !flags.has('--keep'), confirmed: flags.has('--confirm') };
-  } else if (cmd === 'select') {
-    params = { ref: args[1], value: args[2], tabId: parseTabArg(args[3]) };
-  } else if (cmd === 'scroll') {
-    params = { direction: args[1] || 'down', amount: Number(args[2]) || 600, tabId: parseTabArg(args[3]) };
-  } else if (cmd === 'key') {
-    params = { key: args[1] || 'Enter', ref: args[2] && /^c\d+$/.test(args[2]) ? args[2] : undefined, tabId: parseTabArg(args[2]) || parseTabArg(args[3]) };
+  } else if (ACTION_CMDS.has(cmd)) {
+    params = actionParams(cmd, args);
   } else if (cmd === 'download') {
     const target = args[1] || '';
     params = /^https?:/i.test(target) ? { url: target } : { ref: target, tabId: parseTabArg(args[2]) };
@@ -564,6 +694,11 @@ async function main() {
   }
 
   const r = await call('/api/ext/exec', 'POST', { action: cmd, params });
+  if (STATE_CMDS.has(cmd)) {
+    console.log(ACTION_CMDS.has(cmd) ? actionSummary(cmd, params, r.data) : `OK ${cmd}`);
+    await printStateAfter(r.data?.tabId || r.data?.id || params.tabId);
+    return;
+  }
   console.log(JSON.stringify(r.data, null, 2));
 }
 

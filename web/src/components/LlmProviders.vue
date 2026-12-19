@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <section class="flex flex-col gap-4" aria-labelledby="llm-title">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div class="min-w-0">

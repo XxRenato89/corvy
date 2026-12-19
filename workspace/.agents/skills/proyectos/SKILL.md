@@ -28,9 +28,15 @@ description: Crear una app, web, API o script nuevo de principio a fin por fases
 - Nada de datos inventados que parezcan reales (precios, direcciones o teléfonos del negocio): usa [PRECIO], [DIRECCIÓN] y pregunta al final.
 - Si el trabajo es grande, delega partes con la skill delegar (tarea `code`) dando todo el contexto.
 
-## Fase 4. Probar
-- Instala dependencias y compila (`npm run build` o equivalente). Si falla, arréglalo antes de seguir.
-- Si es web, levántala (`npm run dev -- --host`) y entrega la URL local; dilo si no pudiste levantarla.
+## Fase 4. Probar (no se entrega sin esto)
+1. Instala dependencias, typecheck y tests si existen (`npx tsc --noEmit -p .`, `npm test`), y compila (`npm run build` o equivalente). Si algo falla, arréglalo antes de seguir.
+2. Si es web, levántala (`npm run dev -- --host`) y entrega la URL local; dilo si no pudiste levantarla.
+3. Revisión real con las herramientas de Corvy (nunca Playwright: el guardián lo bloquea):
+   - `node "$env:CORVY_DIR\src\tools\qa-web.js" links <url> --depth 1` (links e imágenes rotas o pesadas).
+   - `node "$env:CORVY_DIR\src\tools\qa-web.js" shots <url> --widths 390,768,1280` y mira cada captura: texto cortado, scroll horizontal, fotos rotas, botones tapados.
+   - Prueba de humo: clic real en el flujo principal con `browser-ctl.js` (`open <url> --bg`, `click "<texto>"`, `tabs`) y cierra la pestaña al final.
+4. Pide al agente Inspector su veredicto. **Solo entregas con `VEREDICTO: PASA`**; si dice NO PASA, corrige y vuelve a pedirlo (máximo 2 vueltas, luego avisa qué falta).
+5. Si el plan de misión tiene campo `verify`, deja que el planner lo corra: no marques el paso como hecho a mano.
 
 ## Fase 5. Entregar y siguientes pasos
 - Resume en 3 a 5 líneas qué quedó y cómo abrirlo.

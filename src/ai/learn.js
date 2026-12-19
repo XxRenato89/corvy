@@ -18,7 +18,11 @@ const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..', '..');
 const SKILLS_DIR = path.join(ROOT, 'workspace', '.agents', 'skills');
 const SKILL_HISTORY_DIR = path.join(ROOT, 'data', 'skill-history');
-const FORJA_LEARNED_PATH = path.join(SKILLS_DIR, 'forja', 'references', 'learned-rules.md');
+// Forja (diseño) no se publica: en un clon nuevo no existe. Si no está instalada, las reglas de diseño viven en
+// data/learned-design.md (privado) en vez de crear una carpeta "forja" a medias sin SKILL.md.
+const FORJA_LEARNED_PATH = fs.existsSync(path.join(SKILLS_DIR, 'forja', 'SKILL.md'))
+  ? path.join(SKILLS_DIR, 'forja', 'references', 'learned-rules.md')
+  : path.join(ROOT, 'data', 'learned-design.md');
 const CORVY_LEARNED_PATH = path.join(ROOT, 'data', 'learned-patterns.md');
 const BLUEPRINTS_PATH = path.join(ROOT, 'data', 'project-blueprints.json');
 

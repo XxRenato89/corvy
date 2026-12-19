@@ -37,6 +37,7 @@ const notify = require('../notifications/notify');
 const fcm = require('../notifications/fcm');
 const gaming = require('../pc/gaming');
 const gameToast = require('../pc/game-toast');
+const lolQueue = require('../pc/lol-queue');
 const downloadsWatcher = require('../pc/downloads-watcher');
 const docIndex = require('../documents/doc-index');
 const meeting = require('../meetings/meeting');
@@ -298,7 +299,7 @@ async function pickEngine(engine, prompt, hooks = {}) {
 }
 
 // Tope de tiempo en agy para trabajos que normalmente son cortos (p90 < 6 min). Código y pesados no tienen tope.
-const CAPPED_TASKS = new Set(['chat', 'media', 'pc', 'files', 'summary']);
+const CAPPED_TASKS = new Set(['chat', 'media', 'web', 'pc', 'files', 'summary']);
 const TASK_CAP_MS = 10 * 60 * 1000;
 const CAP_NOTE = 'Lo detuve a los 10 minutos: se estaba alargando mucho más de lo normal para este tipo de tarea. Si quieres que siga, escribe "continúa".';
 
@@ -327,7 +328,17 @@ async function executeWithEngine(engine, prompt, workDir = PROYECTOS_DIR, hooks 
       : null;
     const reply = await runAgy(prompt, pick.model, workDir, hooks);
     clearTimeout(cap);
-    if (capped) return CAP_NOTE;
+    if (capped) {
+      // Primer corte por el tope: si hubo avance, se retoma solo una vez desde donde quedó; "continúa" solo si se repite.
+      if (!hooks.capResumed && String(reply || '').trim()) {
+        hooks.onStep?.('Se alargó más de 10 min: retomando automáticamente una vez…');
+        const next = typeof prompt === 'string' ? { message: prompt } : { ...prompt };
+        next.message = `${next.message}\n\n[Este trabajo se cortó a los 10 minutos. Lo último que alcanzaste a informar: «${String(reply).slice(-600)}». Continúa exactamente donde quedaste, sin repetir lo ya hecho, y termina.]`;
+        const more = await executeWithEngine(engine, next, workDir, { ...hooks, capResumed: true });
+        return `_(Se alargó más de 10 min; lo retomé automáticamente una vez.)_\n\n${more}`;
+      }
+      return CAP_NOTE;
+    }
     // Si la familia se quedó sin cuota a mitad de camino, se marca y la siguiente retoma (una vez), sabiendo lo avanzado.
     if (hooks.quotaHit && !hooks.laddered) {
       ladder.markExhausted(pick.tier);
@@ -432,7 +443,7 @@ function setDefaultModel(id) {
   return true;
 }
 
-agy.setSessionMaxTurns(config.sessionMaxTurns || 8);
+agy.setSessionMaxTurns(config.sessionMaxTurns || 5);
 
 function readCpu() {
   let i = 0, t = 0;
@@ -698,7 +709,7 @@ function corvyPreamble() {
     `11. Tienes skills en "${path.join(SKILLS_DIRS[0], '<nombre>', 'SKILL.md')}". Lee solo las que aplican a la tarea actual, nunca todas, y no releas una que ya leíste. Antes de cambiar código lee metodo-de-trabajo y proyecto-<nombre> si existe. SIEMPRE lee la skill si el mensaje empieza con /nombre_de_skill. Disponibles:`,
     `    ${agy.discoverSkills(SKILLS_DIRS).map((s) => s.name).join(', ')}`,
     `12. Navegador: usa node "${BROWSER_CTL}" <acción> [--json] (nunca Start-Process salvo extensión desconectada); comandos en skill navegador. Usa "compact" para leer URL, título y botones/inputs visibles en 1 turno con mínimos tokens. Si solo pidieron abrir URL o video, ejecuta open (y play) y termina. Con juego/pantalla completa usa open --bg. open/click/type/key ya esperan carga: nunca uses Start-Sleep. Para vigilar pestañas usa watch-tab (0 tokens).`,
-    `12b. Escritorio PC: node "${path.join(__dirname, '..', 'pc', 'pc-ctl.js')}" windows|focus|move|snapshot|click|drag|type|hotkey (para mover el navegador entre monitores incluso en fullscreen usa browser-ctl move-window monitor1|monitor2).`,
+    `12b. Apps de escritorio (Discord, Antigravity, Configuración, cualquier programa): node "${path.join(__dirname, '..', 'pc', 'pc-ctl.js')}" snapshot [ventana] [--find texto] | click "<texto del botón>"|uN [--in ventana] | type "<texto>" [--in campo] [--enter] | fill "Campo=valor" | key ctrl+s | wait "<texto>" | do "click X" "type Y" "key enter". Haz clic por el texto del botón, no por coordenadas de una captura. Cada acción ya imprime cómo quedó la ventana: no repitas snapshot ni uses Start-Sleep. Detalle en la skill escritorio. Para mover el navegador entre monitores usa browser-ctl move-window monitor1|monitor2.`,
     `13. Nunca afirmes que algo quedó hecho si la salida del comando no lo confirma. Enviar es una sola vez${on.whatsapp ? ': en WhatsApp usa wa-send "<chat>" "<texto>" para texto y wa-send-file "<chat>" "<ruta>" [texto] para adjuntar archivos locales (en segundo plano, sin robar foco); si dice ENVIADO o ARCHIVO_ENVIADO no lo repitas, si dice NO_ENVIADO avisa sin reintentar' : ''}.`,
     ...(!on.whatsapp ? [] : [`13b. WhatsApp sin chat nombrado ("mandaron un audio", "el link que mandaron"): corre wa-unread una vez y abre el chat marcado [nota de voz] o [link] más reciente. Si hay más de uno posible, pregunta cuál con [PREGUNTA] y esos nombres; nunca abras chats uno por uno para buscar.`]),
     `14. Imágenes: genéralas con tu herramienta de imágenes, guárdalas en "${path.join(config.downloadDir, 'Imagenes')}" y entrégalas con [ARCHIVO: ruta]. Si el usuario envía una foto, describe qué ves; si no reconoces con certeza qué es, búscalo en internet (búsqueda web, cualquier MCP disponible o Google Lens) antes de responder.`,
@@ -873,6 +884,12 @@ syncAgent();
 
 // Alerta de temperatura de GPU al buzón del panel (config.gpuAlertC, 0 = apagada; requiere LibreHardwareMonitor).
 gpu.watch(() => config.gpuAlertC || 0, (msg) => notify.add('alert', 'GPU caliente', msg));
+lolQueue.setNotifier((title, body, meta = {}) => {
+  notify.add('alert', title, body, { meta });
+  if (meta && meta.vibrate) {
+    fcm.sendPushToAll({ title, body, data: { action: 'ring', reason: 'lol', time: String(Date.now()) }, dataOnly: true }).catch(() => {});
+  }
+});
 // Aviso de cuota baja de Antigravity (config.quotaAlertPct, 15 por defecto, 0 = apagado). /usage no gasta tokens.
 // Lo ya avisado se guarda en disco: Corvy se reinicia seguido y no debe repetir el aviso. Solo familias encendidas en la escalera.
 const QUOTA_SEEN_FILE = path.join(__dirname, '..', '..', 'data', 'quota-alerts-seen.json');
@@ -1112,7 +1129,12 @@ refreshEngines().catch(() => {});
 pcDaemon.startResident().catch(() => {});
 pcCache.startLivePolling({ intervalMs: 1500 });
 pcCache.indexApps().catch(() => {});
-pcCache.setBrowserTabsProvider(() => browserBridge.tabs?.().catch(() => []) || []);
+// Solo con la extensión ya conectada: exec() abriría el navegador si no lo está.
+pcCache.setBrowserTabsProvider(() => (browserBridge.status().connected ? browserBridge.exec('tabs', {}, 3000).catch(() => []) : []));
+pcCache.setBrowserTabCloser((tabId) => {
+  if (!browserBridge.status().connected) throw new Error('Sin navegador conectado.');
+  return browserBridge.exec('close', { tabId }, 5000);
+});
 setInterval(() => { if (!isLight()) refreshEngines().catch(() => {}); }, 30 * 60 * 1000);
 // Modelos de respaldo que estaban fallando: se vuelven a probar cada 3 h (ver opencode.recheck).
 setInterval(() => { if (!isLight()) opencode.recheck().catch(() => {}); }, 3 * 60 * 60 * 1000);
@@ -1135,7 +1157,9 @@ const localVoiceServer = http.createServer((req, res) => {
     req.on('end', async () => {
       try {
         const { text } = JSON.parse(body);
-        const fp = await fastPath.tryFastPath(text, { useLocalFallback: true }).catch(() => null);
+        // Voz: "sí" / "no" a un "cierra todo" pendiente, y las nuevas confirmaciones quedan en el canal 'voz'.
+        const fp = await fastPath.resolvePendingConfirm('voz', text).catch(() => null)
+          || await fastPath.tryFastPath(text, { useLocalFallback: true, chatId: 'voz' }).catch(() => null);
         if (fp) {
           brain.logTurn(text, fp.message);
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1171,14 +1195,35 @@ localVoiceServer.on('upgrade', (req, socket) => {
   if (!browserBridge.handleUpgrade(req, socket, config.panelToken)) socket.destroy();
 });
 localVoiceServer.on('error', () => {});
-localVoiceServer.listen(4322, '0.0.0.0');
+// Interfaz de red: "bindHost" en la config (p. ej. la IP de Tailscale) o CORVY_BIND_HOST; por defecto todas (0.0.0.0).
+const BIND_HOST = String(config.bindHost || process.env.CORVY_BIND_HOST || '0.0.0.0');
+localVoiceServer.listen(4322, BIND_HOST);
+// Si se eligió una IP concreta, el PC sigue entrando por 127.0.0.1 (panel local, extensión y túnel).
+if (BIND_HOST !== '0.0.0.0' && BIND_HOST !== '127.0.0.1') {
+  const loopbackServer = http.createServer((req, res) => localVoiceServer.emit('request', req, res));
+  loopbackServer.on('upgrade', (req, socket, head) => localVoiceServer.emit('upgrade', req, socket, head));
+  loopbackServer.on('error', () => {});
+  loopbackServer.listen(4322, '127.0.0.1');
+}
 
-if (!process.env.CORVY_NO_TUNNEL) {
+// Ruta rápida: carga el modelo local de Ollama en memoria (si existe) para que el respaldo responda en < 800 ms.
+setTimeout(() => { fastPath.warmLocalModel().catch(() => {}); }, 20000).unref?.();
+
+// Túnel de Cloudflare (acceso desde internet): opcional. Se activa con "tunnel": true en la config o CORVY_TUNNEL=1.
+// Instalaciones que ya lo usaban (existe data/tunnel.json) lo mantienen hasta que se apague, con aviso visible.
+const tunnelLegacy = config.tunnel === undefined && fs.existsSync(TUNNEL_PATH);
+const tunnelEnabled = !process.env.CORVY_NO_TUNNEL && (config.tunnel === true || process.env.CORVY_TUNNEL === '1' || tunnelLegacy);
+if (tunnelEnabled) {
   tunnelState = startCloudflareTunnel(4322, (url) => {
-    const magicUrl = `${url}/?token=${config.panelToken}`;
-    try { fs.writeFileSync(TUNNEL_PATH, JSON.stringify({ url, magicUrl, updatedAt: new Date().toISOString() }, null, 2), 'utf8'); } catch {}
+    // El enlace mágico lleva un código de un solo uso (5 min), nunca el token fijo del panel.
+    const pair = require('./auth-guard').createPairCode({ label: 'Enlace del túnel' });
+    const magicUrl = `${url}/?pair=${pair.code}`;
+    try { fs.writeFileSync(TUNNEL_PATH, JSON.stringify({ url, updatedAt: new Date().toISOString() }, null, 2), 'utf8'); } catch {}
     fcm.sendPushToAll({ title: 'corvyOS', body: '', data: { action: 'endpoints', tunnelUrl: url }, dataOnly: true }).catch(() => {});
-    console.log(`CORVY_MOBILE_URL=${magicUrl}`);
+    console.log(`CORVY_MOBILE_URL=${magicUrl} (código válido 5 min)`);
+    try {
+      notify.add('alert', 'Acceso desde internet activo (túnel)', `Tu panel es accesible en ${url} para quien tenga una sesión o el token. ${tunnelLegacy ? 'Quedó encendido porque ya lo usabas; para apagarlo pon "tunnel": false en la configuración o usa Tailscale.' : 'Para apagarlo pon "tunnel": false en la configuración.'}`);
+    } catch {}
   });
   const stopTunnel = () => { try { tunnelState?.proc?.kill(); } catch {} };
   process.on('exit', stopTunnel);
@@ -1263,12 +1308,26 @@ async function buildMorningText(now) {
   }) || 'Todo tranquilo por ahora. Sin novedades urgentes.';
 }
 
+let studyRunning = false;
 async function schedulerTick() {
   const now = new Date();
   const today = brain.dayKey(now);
   const state = brain.loadState();
   const inGame = gamingTracker.snapshot().active;
   try { activity.tick(gamingTracker.snapshot(), now); } catch (e) { console.error('Actividad:', e.message); }
+
+  // Estudio nocturno (src/ai/study.js): cada 30 min mira si estamos 1-3 h antes del reinicio de cuota semanal
+  // con cuota sobrante y cola no vacía. Sale al instante si no toca; nunca corre jugando.
+  if (!inGame && now.getMinutes() % 30 === 0 && !studyRunning) {
+    const study = require('../ai/study');
+    if (study.loadQueue().some((x) => x.estado === 'pendiente')) {
+      studyRunning = true;
+      agy.fetchQuota().catch(() => null)
+        .then((quota) => study.runNight({ quota, inGame: () => gamingTracker.snapshot().active, notify: (title, body) => notify.add('routine', title, body) }))
+        .catch((e) => console.error('Estudio nocturno:', e.message))
+        .finally(() => { studyRunning = false; });
+    }
+  }
 
   // Recordatorios que vencieron (pasan aunque estés jugando: los avisos 'reminder' no se retienen).
   for (const t of tasks.takeDue(now)) notify.add('reminder', 'Recordatorio', t.text, { actions: { 'Listo': { type: 'task.done', id: t.id }, 'En 1 hora': { type: 'task.snooze', id: t.id, min: 60 } } });
@@ -1485,6 +1544,13 @@ try {
     }, 1500);
   });
 } catch {}
+
+// Actualización automática: un push a main en GitHub se baja solo y Corvy se reinicia al quedar libre.
+require('./auto-update').start({
+  enabled: config.autoUpdate !== false,
+  isBusy: () => isLight(),
+  scheduleRestart
+});
 
 // Re-sincroniza el agente de agy automáticamente si agregas, editas o quitas cualquier skill.
 let skillWatchTimer = null;

@@ -100,6 +100,7 @@ mini-corvy/archivos/*
 data/model-ladder.json
 data/llm-providers.json
 data/learned-patterns.md
+data/learned-design.md
 data/project-blueprints.json
 data/vocabulario.json
 data/skill-history/
@@ -144,8 +145,11 @@ workspace/.agents/skills/*
 !workspace/.agents/skills/base-datos/
 !workspace/.agents/skills/agentes/
 !workspace/.agents/skills/pc/
+!workspace/.agents/skills/escritorio/
 !workspace/.agents/skills/proyecto-corvy/
 !workspace/.agents/skills/proyectos/
+!workspace/.agents/skills/presentaciones/
+!workspace/.agents/skills/diseno-interfaces/
 !workspace/.agents/skills/react-typescript/
 !workspace/.agents/skills/supabase/
 
@@ -172,3 +176,20 @@ plan.json
 
 # Voz local: modelos, entorno Python y huella vocal
 data/voice/
+
+# Seguridad, atajos y aprendizaje (datos personales de cada PC)
+data/sessions.json
+data/auth-failures.jsonl
+data/shell-audit.jsonl
+data/fast-aliases.json
+data/fastpath-*.jsonl
+data/fastpath-local-warned.json
+data/window-undo.json
+data/mission-lessons.jsonl
+data/rule-candidates.jsonl
+data/mission-templates.json
+data/design-cycles/
+data/study/
+
+# Estado de la actualización automática
+data/update-state.json

@@ -101,6 +101,10 @@ fn dispatch(cmd: &str, args: &Value) -> Value {
             procs.truncate(limit);
             json!({ "ok": true, "processes": procs })
         }
+        "foreground" => match win32::last_user_window() {
+            Some(w) => json!({ "ok": true, "window": w }),
+            None => json!({ "ok": false, "notFound": true, "error": "No hay una ventana activa reciente que no sea de Corvy." }),
+        },
         "focus" => {
             let pid = int_arg(args, "pid", 0).max(0) as u32;
             let hwnd = int_arg(args, "hwnd", 0) as isize;
@@ -286,12 +290,42 @@ fn dispatch(cmd: &str, args: &Value) -> Value {
                     hwnd = w.hwnd;
                 }
             }
-            match uia::snapshot_ui(hwnd, force) {
+            let limit = int_arg(args, "limit", uia::DEFAULT_LIMIT as i64).max(1) as usize;
+            match uia::snapshot_ui(hwnd, force, limit) {
                 Ok(snap) => json!({
                     "ok": true,
                     "window": snap.window,
                     "items": snap.items,
                     "cached": snap.cached
+                }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            }
+        }
+        "uia_act" => {
+            let pid = int_arg(args, "pid", 0).max(0) as u32;
+            let mut hwnd = int_arg(args, "hwnd", 0) as isize;
+            let q = query_arg(args);
+            if hwnd == 0 && (pid > 0 || !q.is_empty()) {
+                if let Some(w) = win32::resolve_window(pid, 0, &q) {
+                    hwnd = w.hwnd;
+                }
+            }
+            let name = str_arg(args, "name");
+            let typ = str_arg(args, "type");
+            let action = {
+                let a = str_arg(args, "action");
+                if a.is_empty() { "invoke".to_string() } else { a }
+            };
+            let value = str_arg(args, "value");
+            let x = int_arg(args, "x", 0) as i32;
+            let y = int_arg(args, "y", 0) as i32;
+            if name.trim().is_empty() && typ != "Edit" && typ != "ComboBox" {
+                return json!({ "ok": false, "error": "Falta name del control" });
+            }
+            match uia::act(hwnd, &typ, &name, x, y, &action, &value) {
+                Ok(r) => json!({
+                    "ok": true, "method": r.method, "type": r.r#type, "name": r.name,
+                    "x": r.x, "y": r.y, "pending": r.pending
                 }),
                 Err(e) => json!({ "ok": false, "error": e }),
             }
@@ -492,6 +526,7 @@ fn main() {
     if !stdio && port == 0 {
         stdio = true;
     }
+    win32::start_foreground_tracker();
     if port > 0 {
         start_tcp(&host, port);
     }

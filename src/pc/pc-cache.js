@@ -58,8 +58,56 @@ const APP_ALIASES = {
   word: ['word', 'winword'],
   excel: ['excel'],
   powerpoint: ['powerpoint', 'powerpnt'],
-  ppt: ['powerpoint', 'powerpnt']
+  ppt: ['powerpoint', 'powerpnt'],
+  // Abreviaturas y nombres mal transcritos por voz ("break" = brave): se prueban después del texto literal.
+  yt: ['youtube'],
+  'you tube': ['youtube'],
+  ds: ['discord'],
+  disc: ['discord'],
+  spoty: ['spotify'],
+  break: ['brave'],
+  brei: ['brave'],
+  breiv: ['brave'],
+  braiv: ['brave'],
+  crome: ['google chrome', 'chrome'],
+  chrom: ['google chrome', 'chrome'],
+  wsp: ['whatsapp'],
+  wasap: ['whatsapp'],
+  guasap: ['whatsapp'],
+  ig: ['instagram'],
+  insta: ['instagram'],
+  tw: ['twitch'],
+  lol: ['leagueclientux', 'league of legends'],
+  league: ['leagueclientux', 'league of legends'],
+  valo: ['valorant'],
+  riot: ['riotclientux', 'riot client'],
+  vsc: ['visual studio code', 'code']
 };
+
+const BROWSER_PROC_RE = /^(?:chrome|brave|msedge|firefox|opera|vivaldi|arc)$/;
+const isBrowserProcess = (proc) => BROWSER_PROC_RE.test(norm(proc));
+
+// Distancia de edición con transposición (OSA): "discrod" -> "discord" = 1.
+function editDistance(a, b) {
+  const m = a.length, n = b.length;
+  if (Math.abs(m - n) > 2) return 99;
+  const d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[m][n];
+}
+// Términos cortos ("yt", "lol") solo como palabra completa: "yt" no debe calzar con "python".
+function containsTerm(text, term) {
+  const t = norm(text);
+  if (term.length >= 4) return t.includes(term);
+  return new RegExp(`(?:^|[^a-z0-9])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:[^a-z0-9]|$)`).test(t);
+}
 
 const BUILTIN_APPS = [
   { name: 'Calculadora', target: 'calc.exe', kind: 'builtin', aliases: ['calc', 'calculator', 'calculadora'] },
@@ -79,6 +127,7 @@ const state = {
   apps: [],
   appsAt: 0,
   browserTabsProvider: null,
+  browserTabCloser: null,
   pollTimer: null,
   indexingPromise: null
 };
@@ -95,6 +144,20 @@ function expandQueryTerms(query) {
 
 function setBrowserTabsProvider(fn) {
   state.browserTabsProvider = typeof fn === 'function' ? fn : null;
+}
+
+function setBrowserTabCloser(fn) {
+  state.browserTabCloser = typeof fn === 'function' ? fn : null;
+}
+
+async function closeBrowserTab(tabId) {
+  if (!state.browserTabCloser) return { ok: false, error: 'Sin navegador conectado.' };
+  try {
+    await state.browserTabCloser(tabId);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
 }
 
 async function getBrowserTabs() {
@@ -155,32 +218,51 @@ function stopLivePolling() {
   }
 }
 
-async function findWindow(query, { refresh = true } = {}) {
+/**
+ * Busca una ventana por nombre de proceso o título. Devuelve una copia con matchedBy:
+ * 'process' | 'title' | 'fuzzy' | 'id'. Con monitor (1 = principal) solo mira ese monitor.
+ */
+async function findWindow(query, { refresh = true, monitor = null } = {}) {
   const q = String(query || '').trim();
   if (!q) return null;
+  let wins = await getWindows({ maxAgeMs: refresh ? 1200 : 10000 });
   if (/^\d+$/.test(q)) {
     const n = Number(q);
-    const wins = await getWindows({ maxAgeMs: refresh ? 1200 : 10000 });
-    return wins.find((w) => w.pid === n || w.hwnd === n) || null;
+    const hit = wins.find((w) => w.pid === n || w.hwnd === n);
+    return hit ? { ...hit, matchedBy: 'id' } : null;
   }
+  if (monitor) wins = wins.filter((w) => Number(w.monitor) === Number(monitor));
   const terms = expandQueryTerms(q);
-  const wins = await getWindows({ maxAgeMs: refresh ? 1200 : 10000 });
+  const tag = (w, matchedBy, term) => (w ? { ...w, matchedBy, term } : null);
 
   for (const term of terms) {
     const exactProc = wins.find((w) => norm(w.process) === term);
-    if (exactProc) return exactProc;
+    if (exactProc) return tag(exactProc, 'process', term);
   }
   for (const term of terms) {
+    if (term.length < 3) continue;
     const startsProc = wins.find((w) => norm(w.process).startsWith(term));
-    if (startsProc) return startsProc;
+    if (startsProc) return tag(startsProc, 'process', term);
   }
   for (const term of terms) {
+    if (term.length < 4) continue;
     const inclProc = wins.find((w) => norm(w.process).includes(term));
-    if (inclProc) return inclProc;
+    if (inclProc) return tag(inclProc, 'process', term);
   }
   for (const term of terms) {
-    const inclTitle = wins.find((w) => norm(w.title).includes(term));
-    if (inclTitle) return inclTitle;
+    const inclTitle = wins.find((w) => containsTerm(w.title, term));
+    if (inclTitle) return tag(inclTitle, 'title', term);
+  }
+  // Último recurso: un error de tipeo o de dictado en el nombre del proceso ("spotfy", "discrod").
+  const base = norm(q);
+  if (base.length >= 5 && !/\s/.test(base)) {
+    const max = base.length >= 8 ? 2 : 1;
+    let best = null;
+    for (const w of wins) {
+      const dist = editDistance(base, norm(w.process));
+      if (dist <= max && (!best || dist < best.dist)) best = { w, dist };
+    }
+    if (best) return tag(best.w, 'fuzzy', base);
   }
   return null;
 }
@@ -354,6 +436,12 @@ module.exports = {
   expandQueryTerms,
   setBrowserTabsProvider,
   getBrowserTabs,
+  setBrowserTabCloser,
+  closeBrowserTab,
+  isBrowserProcess,
+  editDistance,
+  // Solo pruebas: fija la lista de ventanas sin consultar al daemon.
+  _setWindowsForTest(wins) { state.windows = wins; state.windowsAt = Date.now() + 1e12; },
   refreshWindows,
   getWindows,
   refreshProcesses,

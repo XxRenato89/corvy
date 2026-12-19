@@ -40,6 +40,21 @@ const SECRET_PATTERNS = [
   { re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/, why: 'token de Slack' }
 ];
 
+// Texto con doble codificación UTF-8 ("extensiÃ³n", "â€œ") y archivos con BOM: rompen tildes y algunos parsers. mojibake-ok
+// Los .ps1 sí llevan BOM: Windows PowerShell 5.1 lee como ANSI (tildes rotas) un script UTF-8 sin BOM.
+// Una línea puede marcarse con "mojibake-ok" si el patrón es intencional (por ejemplo, un detector).
+const MOJIBAKE_RE = /Ã[\u0080-\u00BF]|ÃƒÂ|â€[™œ\u009d“”¦]/; // mojibake-ok
+const TEXT_EXT_RE = /\.(m?js|cjs|ts|tsx|vue|json|md|html|css|ya?ml|txt|rs|py|ps1|toml)$/i;
+function encodingProblems(file, buf) {
+  if (!TEXT_EXT_RE.test(file)) return [];
+  const out = [];
+  if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf && !/\.ps1$/i.test(file)) out.push(`${file}:1: empieza con BOM (guárdalo como UTF-8 sin BOM)`);
+  buf.toString('utf8').split(/\r?\n/).forEach((line, i) => {
+    if (MOJIBAKE_RE.test(line) && !/mojibake-ok/.test(line)) out.push(`${file}:${i + 1}: caracteres rotos (doble codificación UTF-8)`);
+  });
+  return out;
+}
+
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Reglas propias de este PC: tokens reales, carpeta personal, IP de Tailscale y lista local de palabras. */
@@ -96,11 +111,12 @@ function check({ all = false, dir = ROOT } = {}) {
     try { buf = all ? fs.readFileSync(path.join(dir, file)) : execFileSync('git', ['show', `:${file}`], { cwd: dir, maxBuffer: 64 * 1024 * 1024, windowsHide: true }); } catch { continue; }
     if (buf.includes(0)) continue; // binario
     for (const f of scanText(buf.toString('utf8'), rules)) problems.push(`${file}:${f.line}: ${f.why}`);
+    problems.push(...encodingProblems(file, buf));
   }
   return { files: files.length, problems };
 }
 
-module.exports = { scanText, check, FORBIDDEN_PATHS, SECRET_PATTERNS };
+module.exports = { scanText, check, encodingProblems, FORBIDDEN_PATHS, SECRET_PATTERNS };
 
 if (require.main === module) {
   if (process.argv[2] === 'test') {
@@ -117,6 +133,11 @@ if (require.main === module) {
     const otherRepo = forbiddenFor(path.join(ROOT, '..', 'OtroProyecto'));
     assert.ok(!otherRepo.some((p) => p.re.test('data/seed.json')) && otherRepo.some((p) => p.re.test('.env')));
     assert.strictEqual(forbiddenFor(ROOT).length, FORBIDDEN_PATHS.length);
+    assert.strictEqual(encodingProblems('a.js', Buffer.from([0xef, 0xbb, 0xbf, 0x2f, 0x2f])).length, 1, 'detecta BOM');
+    assert.strictEqual(encodingProblems('package.json', Buffer.from('"extensi\u00c3\u00b3n"', 'utf8')).length, 1, 'detecta mojibake');
+    assert.strictEqual(encodingProblems('a.md', Buffer.from('extensión, niño', 'utf8')).length, 0, 'tildes normales OK');
+    assert.strictEqual(encodingProblems('a.png', Buffer.from([0xef, 0xbb, 0xbf])).length, 0, 'solo archivos de texto');
+    assert.strictEqual(encodingProblems('a.ps1', Buffer.from([0xef, 0xbb, 0xbf, 0x23])).length, 0, '.ps1 con BOM es correcto');
     console.log('OK check-publish.js');
   } else {
     const i = process.argv.indexOf('--dir');
