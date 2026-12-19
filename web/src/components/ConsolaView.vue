@@ -1,7 +1,7 @@
 <template>
-  <div class="flex flex-col gap-2 md:gap-4 flex-1 min-h-0 min-w-0">
+  <div class="flex flex-col gap-2 @xl/panel:gap-4 flex-1 min-h-0 min-w-0 [@media(max-height:440px)]:min-h-72">
     <!-- Subnavegación móvil (.m-subnav de v1.html) -->
-    <div class="md:hidden flex gap-1.5 overflow-x-auto pb-0.5 shrink-0">
+    <div class="lg:hidden flex flex-wrap gap-1.5 shrink-0">
       <button
         type="button"
         class="min-h-8 px-3 rounded-sm border border-border bg-surface text-subtle text-xs font-medium whitespace-nowrap cursor-pointer"
@@ -26,7 +26,7 @@
 
     <!-- Cabecera y selector de shell -->
     <div class="flex flex-wrap items-center justify-between gap-3 shrink-0">
-      <div>
+      <div class="min-w-0 max-w-full">
         <h2 class="m-0 font-display headline text-h2 md:text-[36px]">
           Consola <em>del PC</em>
         </h2>
@@ -50,7 +50,7 @@
     <div
       ref="outEl"
       role="log"
-      class="flex-1 min-h-0 p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg font-mono tabular-nums text-xs md:text-ui leading-[1.65] whitespace-pre-wrap overflow-y-auto"
+      class="flex-1 min-h-0 min-w-0 p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg font-mono tabular-nums text-sm leading-[1.65] whitespace-pre-wrap overflow-y-auto overscroll-contain [overflow-wrap:anywhere]"
     >{{ output }}</div>
 
     <!-- Atajos rápidos -->

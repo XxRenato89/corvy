@@ -76,7 +76,7 @@
       <h3 class="m-0 font-display text-lg md:text-xl font-medium tracking-[-0.02em]">Un modelo para cada momento</h3>
       <span class="text-xs text-muted-foreground">{{ quotaLoading ? 'Consultando cuotas…' : 'Cuotas por ventana' }}</span>
     </div>
-    <div v-if="quota?.groups?.length" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+    <div v-if="quota?.groups?.length" class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3">
       <div v-for="(g, gi) in quota.groups" :key="g.name" class="p-5 rounded-lg border border-border bg-surface-2 min-w-0">
         <div class="flex items-center gap-3">
           <span class="grid place-items-center w-9 h-9 shrink-0 rounded-md text-sm font-bold" :class="GROUP_TONES[gi % GROUP_TONES.length]">{{ groupLabel(g.name).charAt(0) }}</span>
@@ -103,31 +103,31 @@
     </div>
 
     <!-- Tu ritmo: pedidos a Corvy por día (data/usage.jsonl) -->
-    <div class="p-5 md:p-6 rounded-xl border border-border bg-surface-2">
-      <div class="flex items-start justify-between gap-3">
+    <div class="p-4 @lg/panel:p-6 rounded-xl border border-border bg-surface-2">
+      <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 class="m-0 font-display text-lg md:text-xl font-medium tracking-[-0.02em]">Tu ritmo de trabajo</h3>
           <p class="m-0 mt-1 text-xs text-muted-foreground">Cada pedido, un paso más. {{ weekTotal }} pedidos · {{ fmtTok(weekTokens) }} tokens.</p>
         </div>
-        <select v-model="period" aria-label="Periodo de actividad" class="min-h-9 px-3 rounded-md border border-border bg-field text-ui text-foreground">
+        <select v-model="period" aria-label="Periodo de actividad" class="min-h-11 max-w-full px-3 rounded-md border border-border bg-field text-sm text-foreground">
           <option value="thisWeek">Esta semana</option>
           <option value="lastWeek">Semana anterior</option>
         </select>
       </div>
-      <div class="mt-6 grid grid-cols-[auto_1fr] gap-3">
-        <div class="flex flex-col justify-between h-44 text-2xs text-muted-foreground tabular-nums text-right">
+      <div class="mt-6 grid grid-cols-[auto_minmax(0,1fr)] gap-2 @lg/panel:gap-3">
+        <div class="flex flex-col justify-between h-32 @lg/panel:h-44 text-xs text-muted-foreground tabular-nums text-right">
           <span v-for="t in chartTicks" :key="t">{{ t }}</span>
         </div>
-        <div class="grid grid-cols-7 gap-2 md:gap-4">
-          <div v-for="(d, i) in weekDays" :key="i" class="flex flex-col items-center gap-2">
-            <div class="relative w-full h-44 flex items-end justify-center border-b border-border">
+        <div class="grid grid-cols-7 gap-1 @lg/panel:gap-3">
+          <div v-for="(d, i) in weekDays" :key="i" class="min-w-0 flex flex-col items-center gap-2">
+            <div class="relative w-full h-32 @lg/panel:h-44 flex items-end justify-center border-b border-border">
               <div
                 class="w-full max-w-10 rounded-t-md bg-primary/80 hover:bg-primary transition-colors"
                 :style="{ height: `${chartMax ? Math.max(d.calls ? 3 : 0, (d.calls / chartMax) * 100) : 0}%` }"
                 :title="`${d.calls} pedidos · ${fmtTok(d.tokens)} tokens`"
               ></div>
             </div>
-            <span class="text-2xs text-muted-foreground">{{ DAY_NAMES[i] }}</span>
+            <span class="text-xs text-muted-foreground">{{ DAY_NAMES[i] }}</span>
           </div>
         </div>
       </div>
@@ -152,9 +152,9 @@
     </div>
 
     <!-- AJUSTES DESPLEGABLES COMPLETOS (Modelos, Orquestador, Rutinas, Memoria e Instrucciones) -->
-    <div v-if="showConfig" class="grid grid-cols-1 md:grid-cols-12 gap-3.5 md:gap-4">
+    <div v-if="showConfig" class="grid grid-cols-1 @min-[50rem]/panel:grid-cols-12 gap-3.5">
       <!-- Selector de Modelo de Corvy -->
-      <div class="md:col-span-12 p-3.5 md:p-5 bg-surface md:bg-surface-2 border border-border rounded-lg">
+      <div class="col-span-full min-w-0 p-3.5 md:p-5 bg-surface md:bg-surface-2 border border-border rounded-lg">
         <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
           <div>
             <div class="text-xs text-muted-foreground font-mono tabular-nums">agy models</div>
@@ -234,7 +234,7 @@
       </div>
 
       <!-- Orquestador por tipo de tarea -->
-      <div v-if="routerData" class="md:col-span-12 p-3.5 md:p-5 bg-surface md:bg-surface-2 border border-border rounded-lg">
+      <div v-if="routerData" class="col-span-full min-w-0 p-3.5 md:p-5 bg-surface md:bg-surface-2 border border-border rounded-lg">
         <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
           <div>
             <div class="text-xs text-muted-foreground">Clasificar no gasta tokens</div>
@@ -302,7 +302,7 @@
       </div>
 
       <!-- Rutinas automáticas -->
-      <div class="md:col-span-6 p-3.5 md:p-5 bg-surface md:bg-surface-2 border border-border rounded-lg flex flex-col gap-3">
+      <div class="@min-[50rem]/panel:col-span-6 min-w-0 p-3.5 md:p-5 bg-surface md:bg-surface-2 border border-border rounded-lg flex flex-col gap-3">
         <h3 class="m-0 text-base font-semibold">Rutinas</h3>
         <div class="flex flex-col">
           <div
@@ -342,7 +342,7 @@
       </div>
 
       <!-- Memoria e Instrucciones -->
-      <div class="md:col-span-6 p-3.5 md:p-5 bg-surface md:bg-surface-2 border border-border rounded-lg flex flex-col gap-2.5">
+      <div class="@min-[50rem]/panel:col-span-6 min-w-0 p-3.5 md:p-5 bg-surface md:bg-surface-2 border border-border rounded-lg flex flex-col gap-2.5">
         <div class="flex items-center justify-between">
           <h3 class="m-0 text-base font-semibold">Memoria e Instrucciones</h3>
           <button

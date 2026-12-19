@@ -1,10 +1,11 @@
 <template>
-  <div class="flex flex-col flex-1 min-h-0 min-w-0 gap-2">
+  <div class="flex flex-col flex-1 min-h-0 min-w-0 gap-2 [@media(max-height:440px)]:min-h-88">
     <div class="flex flex-wrap items-center justify-between gap-2 bg-surface border border-border rounded-xl px-2.5 sm:px-3 py-2 shrink-0 min-w-0">
-      <div class="flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
+      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
         <Monitor class="w-4 h-4 text-primary shrink-0" />
         <select
           v-model="selectedId"
+          aria-label="PC para la vista en vivo"
           class="bg-surface-2 border border-border rounded-lg px-2 py-1 text-xs text-foreground min-w-0 max-w-[130px] sm:max-w-[160px] truncate"
           :disabled="nodes.length === 0"
         >
@@ -15,6 +16,7 @@
         </select>
         <select
           v-model="preset"
+          aria-label="Calidad de la vista en vivo"
           class="bg-surface-2 border border-border rounded-lg px-2 py-1 text-xs text-foreground min-w-0"
         >
           <option value="fluido">Fluido (20 fps)</option>

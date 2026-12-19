@@ -1,13 +1,13 @@
 <template>
   <AuthGate v-if="store.authRequired" @authenticated="bootPanel" />
-  <div v-else class="h-dvh w-full flex flex-col md:flex-row overflow-hidden text-foreground">
+  <div v-else class="h-dvh w-full flex flex-col lg:flex-row overflow-hidden text-foreground pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
     <!-- Cabecera móvil (.phone-top) -->
     <TopBar />
 
     <!-- Sidebar escritorio (.sidebar de v1.html) -->
     <aside
-      class="hidden md:flex shrink-0 min-h-0 flex-col pt-8 overflow-y-auto overflow-x-hidden bg-sidebar border-r border-border transition-[width] duration-150"
-      :class="sidebarCollapsed ? 'w-18 px-2.5' : 'w-[272px] px-5'"
+      class="hidden lg:flex shrink-0 min-h-0 flex-col pt-5 xl:pt-8 overflow-y-auto overflow-x-hidden bg-sidebar border-r border-border motion-safe:transition-[width] duration-150"
+      :class="sidebarCollapsed ? 'w-18 px-2.5' : 'w-52 px-3 xl:w-[272px] xl:px-5'"
       aria-label="Navegación principal"
     >
       <!-- Marca: logo + "corvy." como en el diseño; la flecha contrae el menú -->
@@ -21,6 +21,7 @@
           class="w-8 h-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer transition-colors"
           :class="sidebarCollapsed ? '' : 'ml-auto'"
           @click="sidebarCollapsed = !sidebarCollapsed"
+          :aria-expanded="!sidebarCollapsed"
           aria-label="Contraer o expandir menú"
           :title="sidebarCollapsed ? 'Expandir menú' : 'Contraer menú'"
         >
@@ -56,6 +57,7 @@
               : 'text-subtle font-normal hover:bg-muted hover:text-foreground'
           ]"
           @click="store.tab = t.id"
+          :aria-label="t.label"
           :title="sidebarCollapsed ? t.label : undefined"
           :aria-current="store.tab === t.id ? 'page' : undefined"
         >
@@ -125,13 +127,13 @@
     <!-- Contenido principal (.web-main en escritorio, .phone-body en móvil) -->
     <div class="flex-1 min-w-0 min-h-0 flex flex-col">
       <!-- Barra superior del diseño: dónde estás, si todo está en línea y ayuda -->
-      <header class="hidden md:flex shrink-0 h-[76px] items-center justify-between gap-4 px-10 border-b border-border">
+      <header class="hidden lg:flex shrink-0 h-14 xl:h-[76px] items-center justify-between gap-4 px-5 xl:px-10 border-b border-border">
         <div class="flex items-center gap-3 min-w-0 text-[13px]">
           <span class="text-muted-foreground">Tu espacio</span>
           <span class="text-border-strong" aria-hidden="true">/</span>
           <span class="text-foreground truncate">{{ currentLabel }}</span>
         </div>
-        <div class="flex items-center gap-4">
+        <div class="flex min-w-0 items-center gap-3 xl:gap-4">
           <VoicePill />
           <span class="inline-flex items-center gap-2 text-xs text-muted-foreground">
             <span class="w-1.5 h-1.5 rounded-full" :class="extConnected === false ? 'bg-bad' : 'bg-ok'" :style="{ boxShadow: '0 0 0 3px var(--color-accent-soft)' }" aria-hidden="true"></span>
@@ -143,8 +145,8 @@
       </header>
       <ActivityBar />
       <main
-        class="flex-1 min-w-0 min-h-0 flex flex-col"
-        :class="fillsScreen ? 'overflow-hidden p-2 md:p-4' : 'overflow-y-auto overflow-x-hidden px-3 py-3 md:px-9 md:py-8 gap-3.5 md:gap-5'"
+        class="@container/panel flex-1 min-w-0 min-h-0 flex flex-col overflow-x-hidden [overflow-wrap:anywhere]"
+        :class="fillsScreen ? 'overflow-hidden px-2 py-2 sm:px-4 xl:px-5 [@media(max-height:440px)]:overflow-y-auto' : 'overflow-y-auto overscroll-contain px-3 py-4 sm:px-5 lg:px-6 xl:px-9 xl:py-8'"
       >
         <KeepAlive>
           <component :is="activeView" :key="store.tab" />
@@ -154,28 +156,52 @@
 
     <!-- Barra inferior móvil (.tab-bar de v1.html) -->
     <nav
-      class="md:hidden shrink-0 grid grid-cols-5 gap-1 bg-sidebar border-t border-border/70 px-2 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] z-30"
+      class="lg:hidden shrink-0 flex justify-center gap-1 bg-sidebar border-t border-border/70 px-1 pt-1 pb-[max(4px,env(safe-area-inset-bottom))] z-30"
       aria-label="Navegación móvil"
     >
       <button
         v-for="t in shownMobileTabs"
         :key="t.id"
         type="button"
-        class="min-h-12 flex flex-col items-center justify-center gap-1 rounded-sm border-0 text-2xs whitespace-nowrap cursor-pointer transition-colors"
+        class="min-w-0 min-h-12 max-w-32 flex-1 flex flex-col items-center justify-center gap-0.5 rounded-lg border-0 text-xs leading-tight px-0.5 cursor-pointer"
         :class="isMobileTabActive(t.id) ? 'bg-soft text-foreground font-semibold [&>svg]:text-primary' : 'bg-transparent text-muted-foreground font-medium'"
-        @click="store.tab = t.id"
+        @click="t.id === 'hub' ? mobileMenu?.showModal() : store.tab = t.id"
+        :aria-current="isMobileTabActive(t.id) ? 'page' : undefined"
+        :aria-haspopup="t.id === 'hub' ? 'dialog' : undefined"
       >
         <component :is="t.icon" class="w-4.5 h-4.5" aria-hidden="true" />
         <span>{{ t.label }}</span>
       </button>
     </nav>
 
+    <dialog
+      ref="mobileMenu"
+      aria-labelledby="mobile-menu-title"
+      class="fixed inset-x-0 bottom-0 top-auto m-0 mx-auto w-full max-w-lg max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-2xl border border-border bg-surface text-foreground px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl backdrop:bg-black/65"
+      @click.self="mobileMenu?.close()"
+    >
+      <div class="flex items-center justify-between gap-3 mb-2">
+        <h2 id="mobile-menu-title" class="m-0 text-lg font-semibold">Más secciones</h2>
+        <button type="button" autofocus class="size-11 rounded-xl border border-border bg-surface-2 text-foreground" aria-label="Cerrar menú" @click="mobileMenu?.close()"><X class="size-5 mx-auto" aria-hidden="true" /></button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button
+          v-for="t in mobileMenuTabs"
+          :key="t.id"
+          type="button"
+          class="flex min-h-12 items-center gap-2 min-w-0 rounded-xl border border-border px-2.5 py-2 text-left text-sm"
+          :class="store.tab === t.id ? 'bg-soft text-foreground' : 'bg-surface-2 text-subtle'"
+          :aria-current="store.tab === t.id ? 'page' : undefined"
+          @click="store.tab = t.id; mobileMenu?.close()"
+        ><component :is="t.icon" class="size-4 shrink-0 text-primary" aria-hidden="true" />{{ t.label }}</button>
+      </div>
+    </dialog>
     <SetupWizard v-if="setupNeeded" :owner-name="setupPreview ? '' : setupOwner" :preview="setupPreview" @done="onSetupDone" />
     <ModalsOverlay />
     <FileViewerModal />
 
     <div
-      class="fixed left-1/2 bottom-20 -translate-x-1/2 z-[90] px-4 py-2 rounded-sm text-xs font-semibold shadow-2xl transition-all duration-300 ease-out pointer-events-none flex items-center gap-2 border border-black/20 bg-primary text-primary-foreground"
+      class="fixed left-1/2 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] max-w-[calc(100%-2rem)] -translate-x-1/2 z-[90] px-4 py-2 rounded-sm text-sm font-semibold shadow-2xl motion-safe:transition-all duration-300 ease-out pointer-events-none border border-black/20 bg-primary text-primary-foreground [overflow-wrap:anywhere]"
       :class="store.toastVisible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-6 scale-95'"
     >
       {{ store.toastMsg }}
@@ -185,7 +211,7 @@
 
 <script setup>
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
-import { Activity, ArrowUpRight, Calendar, Folder, LayoutGrid, MessageSquare, MoreHorizontal, Plus, Search, Settings, Sparkles, Terminal, UserRound, Wrench } from 'lucide-vue-next';
+import { Activity, ArrowUpRight, Calendar, Folder, LayoutGrid, MessageSquare, MoreHorizontal, Plus, Search, Settings, Sparkles, Terminal, UserRound, Wrench, X } from 'lucide-vue-next';
 import { api, initRealtime, loadModels, loadStatus, store, toast } from '@/store';
 import AuthGate from '@/components/AuthGate.vue';
 import TopBar from '@/components/TopBar.vue';
@@ -252,6 +278,8 @@ const userUi = computed(() => store.status?.ui || {});
 const hidden = computed(() => new Set(userUi.value.hiddenTabs || []));
 const shownDesktopTabs = computed(() => desktopTabs.filter((t) => !hidden.value.has(t.id)));
 const shownMobileTabs = computed(() => mobileTabs.filter((t) => !hidden.value.has(t.id)));
+const mobileMenu = ref(null);
+const mobileMenuTabs = computed(() => shownDesktopTabs.value.filter((t) => t.id === 'hub' || !shownMobileTabs.value.some((mobile) => mobile.id === t.id)));
 watch(userUi, (ui) => {
   const root = document.documentElement;
   if (ui.accent) root.style.setProperty('--col-2', ui.accent); else root.style.removeProperty('--col-2');
