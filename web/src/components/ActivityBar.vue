@@ -2,7 +2,7 @@
   <section v-if="items.length" class="relative z-20 shrink-0 bg-surface-2 border-b border-border" aria-label="Actividad de Corvy">
     <button
       type="button"
-      class="w-full min-h-9 flex items-center gap-2 md:gap-3 px-3 md:px-6 py-1 bg-transparent border-0 text-left text-foreground cursor-pointer"
+      class="w-full min-h-11 flex items-center gap-2 md:gap-3 px-3 md:px-6 py-1 bg-transparent border-0 text-left text-foreground cursor-pointer"
       :aria-expanded="open"
       @click="open = !open"
     >
@@ -20,10 +20,10 @@
     <Bar :item="main" :label="`Avance de ${main.title}`" />
 
     <!-- Flota sobre el contenido para no empujar el chat al abrirse -->
-    <ul v-if="open" class="absolute inset-x-0 top-full m-0 list-none px-3 md:px-6 py-2 flex flex-col gap-2 max-h-[45dvh] overflow-y-auto bg-surface-2 border-b border-border shadow-2xl">
+    <ul v-if="open" class="absolute inset-x-0 top-full m-0 list-none px-3 md:px-6 py-2 flex flex-col gap-2 max-h-[45dvh] overflow-y-auto overscroll-contain bg-surface-2 border-b border-border shadow-2xl">
       <li v-for="it in items" :key="it.id" class="rounded-sm bg-surface border border-border overflow-hidden">
-        <div class="px-3 py-2 flex items-start gap-3">
-          <div class="min-w-0 flex-1">
+        <div class="px-3 py-2 flex flex-wrap items-start gap-2">
+          <div class="min-w-0 flex-1 basis-36">
             <p class="m-0 text-sm font-semibold truncate text-foreground">{{ it.title }}</p>
             <p v-if="it.status === 'running'" class="m-0 mt-0.5 text-xs truncate text-muted-foreground">
               {{ it.step }}<template v-if="it.detail">: {{ it.detail }}</template>

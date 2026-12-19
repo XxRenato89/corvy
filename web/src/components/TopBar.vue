@@ -1,6 +1,6 @@
 <template>
   <!-- Cabecera móvil Expo (literalmente .phone-top de v1.html, oculta en escritorio) -->
-  <header class="md:hidden shrink-0 flex items-center justify-between gap-2.5 px-3 py-2 bg-sidebar border-b border-border/70 z-30">
+  <header class="lg:hidden shrink-0 flex items-center justify-between gap-2 px-3 pt-[max(4px,env(safe-area-inset-top))] pb-1 bg-sidebar border-b border-border/70 z-30">
     <div class="flex items-center gap-2 min-w-0">
       <span
         class="w-2 h-2 rounded-full shrink-0"
@@ -9,7 +9,7 @@
       ></span>
       <div class="min-w-0">
         <PcSwitcher />
-        <div class="inline-flex items-center gap-2 text-xs text-subtle tabular-nums truncate">
+        <div class="block text-xs text-subtle tabular-nums truncate">
           {{ statusLine }}
         </div>
       </div>
@@ -18,7 +18,7 @@
     <div class="flex items-center gap-1.5 shrink-0">
       <button
         type="button"
-        class="w-9 h-9 rounded-sm border border-border bg-surface-2 text-foreground inline-flex items-center justify-center cursor-pointer"
+        class="size-11 rounded-lg border border-border bg-surface-2 text-foreground inline-flex items-center justify-center cursor-pointer"
         @click="onScanClick"
         aria-label="Escanear documento"
         title="Escáner"
@@ -29,7 +29,7 @@
       </button>
       <button
         type="button"
-        class="w-9 h-9 rounded-sm border border-primary bg-primary text-primary-foreground inline-flex items-center justify-center cursor-pointer"
+        class="size-11 rounded-lg border border-primary bg-primary text-primary-foreground inline-flex items-center justify-center cursor-pointer"
         @click="toggleVoiceNote()"
         aria-label="Grabar nota de voz con Whisper"
         title="Nota de voz"

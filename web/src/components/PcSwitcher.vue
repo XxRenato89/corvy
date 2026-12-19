@@ -43,7 +43,7 @@
       v-if="open"
       role="dialog"
       aria-label="Elegir PC"
-      :class="card ? 'left-0 right-0' : 'left-0 w-72'"
+      :class="card ? 'left-0 right-0' : 'left-0 w-[min(18rem,calc(100vw-2.5rem))]'"
       class="absolute top-full mt-2 z-50 p-2 rounded-xl border border-border bg-surface shadow-2xl flex flex-col gap-1.5"
     >
       <div class="px-2 pt-1 text-[10px] font-medium tracking-[0.14em] uppercase text-muted-foreground">PC con Corvy</div>

@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-col gap-3.5 md:gap-5">
     <!-- Subnavegación móvil (.m-subnav de v1.html) -->
-    <div class="md:hidden flex gap-1.5 overflow-x-auto pb-0.5">
+    <div class="lg:hidden flex flex-wrap gap-1.5">
       <button
         type="button"
         class="min-h-8 px-3 rounded-sm border border-primary bg-soft text-primary text-xs font-medium whitespace-nowrap cursor-pointer"
@@ -43,12 +43,12 @@
       </div>
       <span class="hidden md:grid place-items-center w-16 h-16 shrink-0 rounded-2xl bg-soft-cool text-cool -rotate-6"><Folder class="size-8" aria-hidden="true" /></span>
     </div>
-    <div class="flex gap-1.5 overflow-x-auto">
+    <div class="flex flex-wrap gap-1.5">
       <button
         v-for="s in SUBS"
         :key="s.id"
         type="button"
-        class="min-h-9 px-4 rounded-full border text-ui font-medium whitespace-nowrap cursor-pointer transition-colors"
+        class="min-h-11 px-3 rounded-full border text-sm font-medium cursor-pointer transition-colors"
         :class="sub === s.id ? 'border-primary bg-soft text-foreground font-semibold' : 'border-border bg-transparent text-subtle hover:text-foreground'"
         @click="setSub(s.id)"
       >{{ s.label }}</button>
@@ -87,9 +87,9 @@
     <!-- =========================================================== -->
     <div v-if="sub === 'archivos'" class="flex flex-col gap-3.5 md:gap-4">
       <div class="flex flex-wrap items-center gap-2.5">
-        <label class="flex-1 min-w-56 flex items-center gap-2.5 min-h-11 px-3.5 rounded-lg border border-border bg-field text-muted-foreground focus-within:border-border-strong">
+        <label class="flex-1 basis-48 min-w-0 flex items-center gap-2.5 min-h-11 px-3.5 rounded-lg border border-border bg-field text-muted-foreground focus-within:border-border-strong">
           <Search class="size-4.5 shrink-0" aria-hidden="true" />
-          <input v-model="fileSearch" type="text" placeholder="Buscar en tus archivos..." class="w-full bg-transparent border-0 outline-none text-sm text-foreground">
+          <input v-model="fileSearch" type="search" aria-label="Buscar en tus archivos" placeholder="Buscar en tus archivos..." class="w-full min-w-0 bg-transparent border-0 outline-none text-base text-foreground">
         </label>
         <button type="button" class="inline-flex items-center gap-2 min-h-11 px-4 rounded-lg bg-primary text-primary-foreground text-ui font-semibold cursor-pointer hover:brightness-110 disabled:opacity-60" :disabled="uploading" @click="fileInput?.click()">
           <Plus class="size-4.5" aria-hidden="true" /> {{ uploading ? 'Subiendo…' : 'Subir archivo' }}
@@ -107,7 +107,7 @@
             @click="loadFiles(d.id)"
           >{{ d.label }}</button>
         </div>
-        <div class="flex items-center gap-2 min-w-0">
+        <div class="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
           <span class="font-mono text-2xs text-muted-foreground truncate max-w-80" :title="filesDir">{{ filesDir }}</span>
           <button v-if="inApp" type="button" class="min-h-8 px-3 rounded-md border border-border bg-transparent text-xs font-medium cursor-pointer" @click="nativeSend({ type: 'scan' })">Escanear PDF</button>
           <button type="button" class="min-h-8 px-3 rounded-md border border-border bg-transparent text-xs font-medium cursor-pointer hover:border-border-strong" @click="openFolder">Abrir en el PC</button>
@@ -115,7 +115,7 @@
       </div>
 
       <div class="rounded-xl border border-border bg-surface-2 overflow-hidden">
-        <div class="hidden md:grid grid-cols-[1fr_96px_110px_20px] gap-5 px-5 py-3 border-b border-border text-[10px] font-semibold tracking-[0.14em] uppercase text-muted-foreground">
+        <div class="hidden @2xl/panel:grid grid-cols-[minmax(0,1fr)_5rem_6rem_1rem] gap-3 px-4 py-3 border-b border-border text-sm font-semibold text-muted-foreground">
           <span>Nombre del archivo</span><span>Tamaño</span><span>Añadido</span><span></span>
         </div>
         <component
@@ -125,10 +125,10 @@
           :type="e.isDir ? 'button' : undefined"
           :href="e.isDir ? undefined : downloadHref(e.path)"
           :download="e.isDir || isPreviewableFile(e.path) ? undefined : e.name"
-          class="group w-full grid grid-cols-[1fr_auto] md:grid-cols-[1fr_96px_110px_20px] items-center gap-5 px-5 py-3.5 border-0 border-b border-border last:border-b-0 bg-transparent text-left text-foreground no-underline cursor-pointer hover:bg-muted transition-colors"
+          class="group w-full grid grid-cols-[minmax(0,1fr)_auto] @2xl/panel:grid-cols-[minmax(0,1fr)_5rem_6rem_1rem] items-center gap-2 @2xl/panel:gap-3 px-3 @2xl/panel:px-4 py-3 border-0 border-b border-border last:border-b-0 bg-transparent text-left text-foreground no-underline cursor-pointer hover:bg-muted transition-colors"
           @click="onHubFileClick($event, e)"
         >
-          <span class="flex items-center gap-3.5 min-w-0">
+          <span class="flex items-center gap-2 @lg/panel:gap-3.5 min-w-0">
             <span class="grid place-items-center w-10 h-10 shrink-0 rounded-lg" :class="e.isDir ? 'bg-soft-cool text-cool' : FILE_TONES[i % FILE_TONES.length]">
               <component :is="e.isDir ? Folder : FileText" class="size-5" aria-hidden="true" />
             </span>
@@ -136,7 +136,7 @@
               <strong class="text-sm font-semibold truncate">{{ e.name }}</strong>
               <small class="text-xs text-muted-foreground truncate">{{ e.isDir ? 'Carpeta' : `${extOf(e.name) || 'Archivo'} · ${e.kind}` }}</small>
             </span>
-            <span v-if="e.formats?.length" class="hidden lg:flex gap-1.5 ml-auto pl-3">
+            <span v-if="e.formats?.length" class="hidden @min-[50rem]/panel:flex shrink-0 gap-1.5 ml-auto pl-3">
               <button
                 v-for="fmt in e.formats.slice(0, 2)"
                 :key="fmt.id"
@@ -147,9 +147,9 @@
               >{{ fmt.label }}</button>
             </span>
           </span>
-          <span class="hidden md:block text-ui text-muted-foreground tabular-nums">{{ e.isDir ? '—' : fmtSize(e.size) }}</span>
+          <span class="hidden @2xl/panel:block text-sm text-muted-foreground tabular-nums">{{ e.isDir ? '—' : fmtSize(e.size) }}</span>
           <span class="text-ui text-muted-foreground tabular-nums">{{ fmtWhen(e.mtime) }}</span>
-          <ChevronRight class="hidden md:block size-4 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+          <ChevronRight class="hidden @2xl/panel:block size-4 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
         </component>
         <div v-if="!filteredFiles.length" class="px-5 py-8 text-center text-ui text-muted-foreground">
           {{ fileSearch ? 'No hay archivos con ese nombre. Prueba otra búsqueda.' : 'Carpeta vacía.' }}
@@ -208,8 +208,8 @@
     <!-- =========================================================== -->
     <!-- SUB 3: SISTEMA (Proyectos Cloud + Procesos Top RAM)         -->
     <!-- =========================================================== -->
-    <div v-if="sub === 'cloud'" class="grid grid-cols-1 md:grid-cols-12 gap-3.5 md:gap-4">
-      <div class="md:col-span-6 p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
+    <div v-if="sub === 'cloud'" class="grid grid-cols-1 @2xl/panel:grid-cols-12 gap-3.5">
+      <div class="@2xl/panel:col-span-6 min-w-0 p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2">
           <div>
             <h3 class="m-0 text-base font-semibold">Proyectos</h3>
@@ -244,7 +244,7 @@
         </div>
       </div>
 
-      <div class="md:col-span-6 p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
+      <div class="@2xl/panel:col-span-6 min-w-0 p-3.5 md:p-5 bg-surface md:bg-surface-2 text-foreground border border-border rounded-lg flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2">
           <h3 class="m-0 text-base font-semibold">Procesos · top RAM</h3>
           <button

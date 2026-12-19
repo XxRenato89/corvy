@@ -1,6 +1,6 @@
 <template>
   <!-- Asistente de primera vez a pantalla completa: aparece hasta que el usuario lo termina (config.setupDone). -->
-  <div class="setup fixed inset-0 z-40 flex flex-col overflow-y-auto bg-background text-foreground" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+  <div class="setup fixed inset-0 z-40 flex flex-col overflow-y-auto overflow-x-hidden overscroll-contain bg-background text-foreground pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] [overflow-wrap:anywhere]" role="dialog" aria-modal="true" aria-labelledby="setup-title">
     <header class="shrink-0 flex items-center justify-between gap-4 px-6 md:px-12 pt-6 md:pt-8">
       <div class="flex items-center gap-3">
         <img :src="LOGO" alt="" class="w-9 h-9 rounded-sm" width="36" height="36">
@@ -9,7 +9,7 @@
       <span class="text-xs text-muted-foreground tabular-nums">Paso {{ step + 1 }} de {{ STEPS.length }}</span>
     </header>
 
-    <main class="flex-1 w-full max-w-3xl mx-auto flex flex-col justify-center px-6 md:px-12 py-10">
+    <main class="flex-1 w-full min-w-0 max-w-3xl mx-auto flex flex-col justify-center px-4 sm:px-6 md:px-12 py-6 md:py-10">
       <Transition :name="reduced ? '' : 'step'" mode="out-in">
         <!-- 1. Bienvenida y nombre -->
         <section v-if="step === 0" key="0">

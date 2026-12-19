@@ -1,7 +1,7 @@
 <template>
   <!-- VISTA 8: ACCESO (literalmente #screen-acceso y #m-screen-acceso de v1.html) -->
-  <main class="min-h-dvh w-screen flex items-center justify-center p-6 bg-background text-foreground">
-    <div class="w-full max-w-105 flex flex-col gap-5">
+  <main class="h-dvh w-full flex overflow-y-auto p-4 sm:p-6 bg-background text-foreground">
+    <div class="m-auto w-full min-w-0 max-w-105 flex flex-col gap-5">
       <div class="flex items-center justify-between gap-3">
         <h2 class="m-0 font-display text-h3 md:text-[30px] font-semibold tracking-heading leading-heading">
           Acceso a corvyOS
@@ -11,8 +11,8 @@
         <p class="mt-0 mb-3.5 text-ui text-muted-foreground">
           Ingresa tu clave de acceso para controlar el PC de forma remota.
         </p>
-        <form class="flex gap-2" @submit.prevent="submit">
-          <div class="relative flex-1 flex items-center">
+        <form class="flex flex-wrap gap-2" @submit.prevent="submit">
+          <div class="relative min-w-0 basis-44 flex-1 flex items-center">
             <input
               v-model="token"
               type="password"
