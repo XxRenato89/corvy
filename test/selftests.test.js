@@ -1,7 +1,7 @@
 /**
  * Corre cada autotest de "test:chain" (package.json) como un caso de node:test: un fallo ya no oculta los
- * siguientes y al final se listan todos juntos. Correr: npm test  (o node --test test/)
- * Para uno solo: node --test --test-name-pattern="planner" test/
+ * siguientes y al final se listan todos juntos. Correr: npm test  (o node --test "test/*.test.js")
+ * Para uno solo: node --test --test-name-pattern="planner" "test/*.test.js"
  */
 const test = require('node:test');
 const assert = require('node:assert');
