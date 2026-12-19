@@ -149,9 +149,14 @@
                 >Estado</button>
                 <button
                   type="button"
-                  class="px-2.5 py-1 rounded-md border border-border bg-surface text-xs text-foreground cursor-pointer hover:border-border-strong"
-                  @click="sendExec(n, 'status', {}, 'Consultando estado…')"
-                >Estado</button>
+                  class="px-2.5 py-1 rounded-md border border-primary/40 bg-soft text-xs text-primary font-medium cursor-pointer hover:border-primary disabled:opacity-50 disabled:cursor-default"
+                  :disabled="!n.online || !!installs[n.id]"
+                  title="Instala Corvy completo en ese PC (Git, Node y Corvy) y lo vincula a este: después le pides cosas desde aquí"
+                  @click="installCorvy(n)"
+                >Instalar Corvy completo</button>
+              </div>
+              <div v-if="installs[n.id]" class="text-2xs" :class="installs[n.id].stage === 'error' ? 'text-bad' : 'text-muted-foreground'">
+                {{ installLabel(installs[n.id]) }}
               </div>
 
               <!-- Enviar archivos o carpeta/proyecto -->
@@ -290,6 +295,7 @@ const props = defineProps({ open: { type: Boolean, default: false } });
 defineEmits(['close']);
 
 const nodes = ref([]);
+const installs = ref({});
 const loading = ref(false);
 const busyInvite = ref(false);
 const invite = ref(null);
@@ -310,6 +316,7 @@ async function loadNodes() {
   try {
     const r = await api('/api/mini');
     nodes.value = r.nodes || [];
+    installs.value = r.installs || {};
   } catch (e) {
     toast(e.message);
   } finally {
@@ -356,6 +363,23 @@ async function copyText(txt, okMsg) {
     toast(okMsg);
   } catch {
     toast('No pude copiarlo');
+  }
+}
+
+function installLabel(st) {
+  if (st.stage === 'error') return `No se pudo instalar: ${st.error || 'revisa corvy-instalacion.log en ese PC'}`;
+  if (st.stage === 'instalando') return 'Instalando Corvy en ese PC… tarda unos minutos; te aviso cuando quede listo.';
+  return 'Instalación enviada; esperando que ese PC empiece…';
+}
+
+async function installCorvy(node) {
+  try {
+    const r = await api('/api/mini', 'POST', { action: 'install_corvy', nodeId: node.id });
+    if (r.nodes) nodes.value = r.nodes;
+    if (r.installs) installs.value = r.installs;
+    toast(r.message || 'Instalación enviada');
+  } catch (e) {
+    toast(e.message);
   }
 }
 

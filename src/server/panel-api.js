@@ -60,6 +60,8 @@ const setup = require('./setup');
 const profile = require('../ai/profile');
 const pcs = require('./pcs');
 const mini = require('./mini');
+const corvyInstall = require('./corvy-install');
+const notifyCenter = require('../notifications/notify');
 const exportMini = require('../../scripts/export-mini');
 const actions = require('./actions');
 const waAuto = require('../browser/wa-auto');
@@ -889,6 +891,22 @@ self.addEventListener('notificationclick', (e) => {
           return sendJson(res, 500, { ok: false, message: e.message });
         }
       }
+      if (req.method === 'POST' && pathname === '/api/mini/agent/corvy-installed') {
+        // Aviso del script de instalación remota (src/server/corvy-install.js): al quedar listo, vincula el PC.
+        try {
+          const body = JSON.parse(await readBody(req) || '{}');
+          const st = corvyInstall.report(body, {
+            onLinked: ({ name, link }) => {
+              pcs.add({ name, link });
+              notifyCenter.add('system', `Corvy quedó instalado en ${name}`, 'Ya puedes pedirle cosas: «en ' + name + ', …». Falta iniciar sesión en los modelos desde su panel.');
+            }
+          });
+          if (st.stage === 'error') notifyCenter.add('system', `No se pudo instalar Corvy en ${st.nodeName || 'el otro PC'}`, st.error || 'Revisa corvy-instalacion.log en ese PC.');
+          return sendJson(res, 200, { ok: true, stage: st.stage });
+        } catch (e) {
+          return sendJson(res, 400, { ok: false, message: e.message });
+        }
+      }
       if (req.method === 'POST' && pathname === '/api/mini/agent/heartbeat') {
         try {
           const body = JSON.parse(await readBody(req) || '{}');
@@ -1096,7 +1114,7 @@ self.addEventListener('notificationclick', (e) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/mini') {
-      return sendJson(res, 200, { ok: true, nodes: mini.list() });
+      return sendJson(res, 200, { ok: true, nodes: mini.list(), installs: corvyInstall.statusByNode() });
     }
     if (req.method === 'GET' && pathname.startsWith('/api/mini/stream/')) {
       const nodeId = decodeURIComponent(pathname.slice('/api/mini/stream/'.length));
@@ -1211,6 +1229,23 @@ self.addEventListener('notificationclick', (e) => {
           const cmd = mini.enqueue(body.nodeId, { type: body.type, payload: body.payload });
           const result = body.wait ? await mini.waitForResult(body.nodeId, cmd.id, body.timeoutMs || 15000) : null;
           return sendJson(res, 200, { ok: true, command: cmd, result, nodes: mini.list() });
+        }
+        if (body.action === 'install_corvy') {
+          const node = mini.list().find((n) => n.id === body.nodeId);
+          if (!node) throw new Error('Ese Mini-Corvy ya no está en la lista.');
+          if (!node.online) throw new Error(`${node.name || node.id} no está conectado ahora.`);
+          const ip = await tailscale.ip();
+          let repoUrl = '';
+          try { repoUrl = require('child_process').execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: path.join(__dirname, '..', '..'), encoding: 'utf8', windowsHide: true }).trim(); } catch {}
+          const { command } = corvyInstall.start({
+            nodeId: node.id,
+            nodeName: node.name || node.hostname || node.id,
+            mainUrl: ip ? `http://${ip}:4322` : '',
+            repoUrl,
+            agentToken: mini.getOrCreateAgentToken(path.join(__dirname, '..', '..', 'data'))
+          });
+          mini.enqueue(node.id, { type: 'shell', payload: { command } });
+          return sendJson(res, 200, { ok: true, message: `Instalando Corvy en ${node.name || node.id}. Tarda unos minutos; te aviso cuando quede listo.`, nodes: mini.list(), installs: corvyInstall.statusByNode() });
         }
         if (body.action === 'remove') {
           mini.remove(body.nodeId);

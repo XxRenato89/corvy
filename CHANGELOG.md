@@ -2,6 +2,7 @@
 
 ## Sin publicar
 
+- **Corvy completo en otros PC:** en el panel de Mini-Corvy, «Instalar Corvy completo» instala Git, Node y Corvy en ese PC, lo vincula a este y queda actualizándose solo. Después basta decir «en el PC del trabajo, …»: este Corvy le pasa el pedido a ese y te trae la respuesta.
 - **«Oye Corvy» en el PC:** palabra de activación, transcripción y voz sin internet ni GPU, con voz elegible, filtro opcional de tu voz y un orbe en el escritorio con el estado.
 - **«Oye Corvy» en Android:** la app escucha en segundo plano con un servicio propio y responde con la voz que elijas (del teléfono o del PC).
 - **Notas de voz locales:** con la voz instalada, las notas y el dictado dejan de enviarse a Google.

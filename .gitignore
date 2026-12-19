@@ -9,6 +9,7 @@ data/inbox.json
 # Memoria, historial y rutinas personales
 data/memory.md
 data/pcs.json
+data/otro-pc-chats.json
 data/history.jsonl
 data/chats/
 data/routines.json

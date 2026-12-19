@@ -36,3 +36,10 @@ Comando: `node "$env:CORVY_DIR\src\pc\pc-ctl.js" <acción> [args]`
 ## Si no aparece nada
 - `0 controles: la ventana está tapada`: Discord, Brave y VS Code no muestran sus controles si no se ven. `click` y `fill` con `--in` la traen al frente solos; para solo leerla, usa `focus` primero.
 - Juegos y apps dibujadas a mano no tienen controles: usa `ocr "texto" --click --target=<ventana>` o `screenshot`.
+
+## Otro PC
+Cada PC vinculado tiene su propio Corvy completo. Para hacer algo **en ese PC** (abrir una app, mutear, revisar un archivo) no uses `pc-ctl` aquí: pásale el pedido.
+- `node "$env:CORVY_DIR\src\pc\otro-pc.js" list` — PC vinculados y si responden.
+- `node "$env:CORVY_DIR\src\pc\otro-pc.js" "trabajo" "mutéame en discord"` — espera su respuesta (hasta 10 min, `--timeout 1200` para más).
+- El pedido va en palabras del usuario; ese Corvy decide cómo hacerlo con sus propias herramientas. Lo que cree queda en ese PC.
+- Si un PC solo tiene Mini-Corvy, en el panel (Mini-Corvy) está el botón **Instalar Corvy completo**: lo instala y lo vincula solo.
