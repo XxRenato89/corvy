@@ -5,13 +5,24 @@
         <h2 class="m-0 font-display text-base font-semibold tracking-tight text-foreground">Conversaciones</h2>
         <p class="m-0 text-sm text-muted-foreground">{{ threads.length }} {{ threads.length === 1 ? 'chat' : 'chats' }}</p>
       </div>
-      <button
-        type="button"
-        class="size-11 shrink-0 grid place-items-center rounded-xl border-0 bg-primary text-primary-foreground cursor-pointer hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        aria-label="Nueva conversación"
-        title="Nueva conversación"
-        @click="$emit('create')"
-      ><Plus class="size-4" aria-hidden="true" /></button>
+      <div class="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          class="size-11 shrink-0 grid place-items-center rounded-xl border-0 bg-primary text-primary-foreground cursor-pointer hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          aria-label="Nueva conversación"
+          title="Nueva conversación"
+          @click="$emit('create')"
+        ><Plus class="size-4" aria-hidden="true" /></button>
+        <button
+          v-if="closable"
+          type="button"
+          autofocus
+          class="size-11 shrink-0 grid place-items-center rounded-xl border-0 bg-transparent text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          aria-label="Cerrar conversaciones"
+          title="Cerrar"
+          @click="$emit('close')"
+        ><X class="size-5" aria-hidden="true" /></button>
+      </div>
     </div>
     <div class="px-3 pb-2">
       <label class="flex items-center gap-2 min-h-11 px-3 rounded-xl border border-border bg-field text-muted-foreground focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
@@ -85,9 +96,11 @@ import { Plus, Search, Trash2, X } from 'lucide-vue-next';
 const props = defineProps({
   threads: { type: Array, default: () => [] },
   activeId: { type: String, default: '' },
-  counts: { type: Function, required: true }
+  counts: { type: Function, required: true },
+  // En el cajón del celular: la X va junto al botón de nuevo chat, no en una fila aparte.
+  closable: { type: Boolean, default: false }
 });
-const emit = defineEmits(['create', 'select', 'delete']);
+const emit = defineEmits(['create', 'select', 'delete', 'close']);
 
 const query = ref('');
 const confirming = ref('');

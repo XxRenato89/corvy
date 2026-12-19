@@ -25,9 +25,8 @@
       @close="sideOpen = false"
       @click.self="sideOpen = false"
     >
-      <div class="flex h-full min-h-0 flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
-        <button type="button" autofocus :class="[ICON_BTN, 'self-end m-1']" aria-label="Cerrar conversaciones" @click="sideOpen = false"><X class="size-5" aria-hidden="true" /></button>
-        <ConversationList :threads="threads" :active-id="activeId" :counts="threadCounts" @create="newThread()" @select="selectThread" @delete="deleteThread" />
+      <div class="flex h-full min-h-0 flex-col pt-[var(--safe-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
+        <ConversationList closable :threads="threads" :active-id="activeId" :counts="threadCounts" @create="newThread()" @select="selectThread" @delete="deleteThread" @close="sideOpen = false" />
       </div>
     </dialog>
 
@@ -39,7 +38,7 @@
       @close="inspectorOpen = false"
       @click.self="inspectorOpen = false"
     >
-      <div class="flex min-h-full flex-col gap-3 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div class="flex min-h-full flex-col gap-3 px-4 pt-[max(1rem,var(--safe-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
       <div class="flex items-center justify-between">
         <h2 id="chat-context-title" class="m-0 text-base font-semibold">Contexto del hilo</h2>
         <Button variant="ghost" size="iconSm" class="size-11 shrink-0" type="button" autofocus aria-label="Cerrar contexto" title="Cerrar" @click="inspectorOpen = false">

@@ -190,3 +190,7 @@ input[type="range"].fader::-webkit-slider-thumb {
   .shimmer-text { animation: none; color: var(--color-foreground); background: none; }
   .caret::after, .caret-md > :last-child::after { animation: none; }
 }
+
+/* Espacio de la barra de estado/muesca. En la app Android ya lo deja la app (mobile/App.js): no se suma dos veces. */
+:root { --safe-top: env(safe-area-inset-top, 0px); }
+:root.in-app { --safe-top: 0px; }

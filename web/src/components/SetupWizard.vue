@@ -1,6 +1,6 @@
 <template>
   <!-- Asistente de primera vez a pantalla completa: aparece hasta que el usuario lo termina (config.setupDone). -->
-  <div class="setup fixed inset-0 z-40 flex flex-col overflow-y-auto overflow-x-hidden overscroll-contain bg-background text-foreground pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] [overflow-wrap:anywhere]" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+  <div class="setup fixed inset-0 z-40 flex flex-col overflow-y-auto overflow-x-hidden overscroll-contain bg-background text-foreground pt-[var(--safe-top)] pb-[env(safe-area-inset-bottom)] [overflow-wrap:anywhere]" role="dialog" aria-modal="true" aria-labelledby="setup-title">
     <header class="shrink-0 flex items-center justify-between gap-4 px-6 md:px-12 pt-6 md:pt-8">
       <div class="flex items-center gap-3">
         <img :src="LOGO" alt="" class="w-9 h-9 rounded-sm" width="36" height="36">

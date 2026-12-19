@@ -1,6 +1,6 @@
 <template>
   <!-- Cabecera móvil Expo (literalmente .phone-top de v1.html, oculta en escritorio) -->
-  <header class="lg:hidden shrink-0 flex items-center justify-between gap-2 px-3 pt-[max(4px,env(safe-area-inset-top))] pb-1 bg-sidebar border-b border-border/70 z-30">
+  <header class="lg:hidden shrink-0 flex items-center justify-between gap-2 px-3 pt-[max(4px,var(--safe-top))] pb-1 bg-sidebar border-b border-border/70 z-30">
     <div class="flex items-center gap-2 min-w-0">
       <span
         class="w-2 h-2 rounded-full shrink-0"
