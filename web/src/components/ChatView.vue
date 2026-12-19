@@ -80,7 +80,7 @@
 
     <section class="flex flex-col gap-2 md:gap-3 flex-1 min-h-0 min-w-0" :class="isEmpty ? 'overflow-y-auto' : ''">
     <!-- Cabecera compacta: una sola fila; el motor pasa a Contexto en pantallas chicas -->
-    <header class="flex items-center gap-0.5 shrink-0 min-w-0" :class="isEmpty ? 'md:hidden' : ''">
+    <header class="flex items-center gap-1 shrink-0 min-w-0 rounded-xl border border-border bg-surface px-1.5 py-1 sm:px-3" :class="isEmpty ? 'md:hidden' : ''">
       <Button variant="ghost" size="iconSm" class="lg:hidden" type="button" :aria-label="`Conversaciones (${threads.length})`" title="Conversaciones" @click="sideOpen = true">
         <Menu class="size-4.5" aria-hidden="true" />
       </Button>
@@ -98,7 +98,7 @@
       <button
         v-else
         type="button"
-        class="flex-1 min-w-0 text-left px-1.5 py-1 rounded-sm hover:bg-surface bg-transparent border-0 text-foreground cursor-pointer"
+        class="flex-1 min-w-0 min-h-11 text-left px-2 py-1 rounded-lg hover:bg-surface-2 bg-transparent border-0 text-foreground cursor-pointer focus-visible:outline-2 focus-visible:outline-ring"
         @click="renameThread"
         title="Toca para renombrar"
       >
@@ -134,7 +134,7 @@
       class="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-2.5 md:p-5 text-foreground"
       @scroll.passive="onLogScroll"
     >
-    <div class="w-full max-w-4xl min-h-full mx-auto flex flex-col gap-3.5 md:gap-5">
+    <div class="w-full max-w-4xl min-h-full mx-auto flex flex-col gap-5 md:gap-7">
       <!-- Bienvenida del diseño: emblema, titular con itálica serif y tarjetas para empezar -->
       <div v-if="isEmpty" class="m-auto md:mt-0 max-w-2xl w-full text-center pt-4 md:pt-8 flex flex-col items-center gap-4">
         <div class="relative w-36 h-28 hidden sm:block" aria-hidden="true">
@@ -158,31 +158,42 @@
         </p>
       </div>
 
-      <div
+      <article
         v-for="(m, idx) in displayedMessages"
         :key="msgKey(m, idx)"
-        class="group shrink-0 min-w-0 text-sm leading-relaxed [overflow-wrap:anywhere]"
-        :class="m.role === 'user' ? 'self-end flex flex-col items-end max-w-[90%] md:max-w-[72%]' : 'self-start w-full flex gap-2 sm:gap-3'"
+        class="shrink-0 min-w-0 text-sm leading-relaxed [overflow-wrap:anywhere]"
+        :aria-label="m.role === 'user' ? 'Tu mensaje' : 'Respuesta de Corvy'"
+        :class="m.role === 'user' ? 'self-end max-w-[92%] md:max-w-[72%]' : 'self-start w-full'"
       >
-        <img v-if="m.role === 'bot'" :src="LOGO" alt="" class="size-7 sm:size-8 shrink-0 rounded-full object-cover ring-1 ring-border mt-0.5" :class="m.streaming && 'ring-2 ring-primary/60'">
-        <div class="min-w-0" :class="m.role === 'bot' ? 'flex-1' : 'flex flex-col items-end'">
+        <div v-if="m.role === 'user'" class="mb-1.5 flex flex-wrap items-baseline justify-end gap-x-2 px-1 text-sm">
+          <span v-if="m.meta" class="text-muted-foreground tabular-nums">{{ m.meta }}</span>
+          <span class="font-semibold text-foreground">Tú</span>
+        </div>
+        <div
+          class="min-w-0"
+          :class="m.role === 'bot' ? 'rounded-2xl rounded-tl-md border border-border bg-surface p-3 sm:p-5' : 'flex flex-col items-end rounded-2xl rounded-tr-md border border-primary/30 bg-soft px-3.5 py-2.5 sm:px-4'"
+        >
         <!-- Cabecera de Corvy: nombre del agente activo en tiempo real, modelo y tipo de trabajo -->
-        <div v-if="m.role === 'bot'" class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1.5 text-xs">
+        <div v-if="m.role === 'bot'" class="mb-3 flex flex-wrap items-center gap-2 border-b border-border pb-3 text-sm">
+          <span class="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg bg-soft text-primary" aria-hidden="true">
+            <Sparkles class="size-4" />
+            <img v-if="!logoFailed" :src="LOGO" alt="" class="absolute inset-0 size-full object-cover" @error="logoFailed = true">
+          </span>
           <span class="font-semibold text-foreground">{{ m.streaming && m.activeAgent?.title ? m.activeAgent.title : 'Corvy' }}</span>
           <span
             v-if="m.streaming && m.activeAgent?.slug && m.activeAgent.slug !== 'corvy'"
-            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-soft text-primary text-2xs font-semibold"
+            class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-soft text-primary text-xs font-semibold"
           >
-            <span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" aria-hidden="true"></span>
+            <span class="w-1.5 h-1.5 rounded-full bg-primary motion-safe:animate-pulse" aria-hidden="true"></span>
             Agente activo
           </span>
-          <span v-if="metaModel(m)" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary text-2xs font-medium">
+          <span v-if="metaModel(m)" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-soft text-primary text-xs font-medium">
             <Sparkles class="size-3" aria-hidden="true" />{{ metaModel(m) }}
           </span>
-          <span v-if="metaTask(m)" class="text-2xs text-muted-foreground">{{ metaTask(m) }}</span>
+          <span v-if="metaTask(m)" class="rounded-full border border-border px-2 py-0.5 text-xs text-subtle">{{ metaTask(m) }}</span>
         </div>
 
-        <div v-if="m.role === 'user' && (m.displayText || imagesOf(m).length || chipFiles(m).length)" class="rounded-2xl rounded-br-md px-4 py-3 bg-primary/15 border border-primary/25 text-foreground">
+        <div v-if="m.role === 'user' && m.displayText" class="max-w-full self-start text-foreground">
           <template v-if="m.displayText">
             <div
               class="whitespace-pre-wrap"
@@ -191,7 +202,7 @@
             <button
               v-if="isLong(m)"
               type="button"
-              class="mt-1 min-h-7 px-0 bg-transparent border-0 text-xs font-semibold text-primary cursor-pointer"
+              class="min-h-11 rounded-sm px-1 bg-transparent border-0 text-sm font-semibold text-serif cursor-pointer focus-visible:outline-2 focus-visible:outline-ring"
               :aria-expanded="expanded.has(msgKey(m, idx))"
               @click="toggleExpanded(msgKey(m, idx))"
             >{{ expanded.has(msgKey(m, idx)) ? 'Ver menos' : 'Ver más' }}</button>
@@ -441,9 +452,8 @@
           </ul>
         </details>
 
-        <div class="mt-1.5 text-2xs text-muted-foreground flex items-center gap-2" :class="m.role === 'user' ? 'flex-row-reverse' : 'justify-between'">
-          <span v-if="m.role === 'user'" class="tabular-nums px-1">{{ m.meta }}</span>
-          <span v-if="!m.streaming" class="shrink-0 inline-flex items-center gap-0.5 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+        <div v-if="!m.streaming" class="mt-2 flex flex-wrap items-center gap-1" :class="m.role === 'user' ? 'justify-end' : 'border-t border-border pt-2'">
+          <span class="inline-flex max-w-full flex-wrap items-center">
             <button
               v-if="m.role === 'user' && m.displayText"
               type="button"
@@ -468,6 +478,7 @@
               type="button"
               :class="[ICON_BTN, playingMsgId === m.id && '!text-primary']"
               aria-label="Escuchar respuesta"
+              :aria-pressed="playingMsgId === m.id"
               title="Escuchar respuesta"
               @click="speakBotMessage(m)"
             >
@@ -504,7 +515,7 @@
           </button>
         </form>
         </div>
-      </div>
+      </article>
     </div>
     </div>
     <button
@@ -539,7 +550,7 @@
     <!-- Compositor: clip, micrófono, texto multilínea y enviar -->
     <div class="w-full mx-auto shrink-0 flex flex-col gap-1.5" :class="isEmpty ? 'max-w-3xl md:mt-6' : 'max-w-4xl'">
     <!-- Caja de mensaje del diseño: texto arriba, herramientas abajo y enviar en verde lima -->
-    <form class="flex flex-col gap-1 min-w-0 px-3.5 pt-3 pb-2.5 rounded-xl border border-input bg-surface shadow-[0_8px_24px_-12px_rgba(41,54,46,0.18)] focus-within:border-border-strong transition-colors" @submit.prevent="send">
+    <form class="flex flex-col gap-2 min-w-0 px-3 pt-3 pb-2 rounded-2xl border border-input bg-surface focus-within:border-primary focus-within:ring-1 focus-within:ring-primary transition-colors" @submit.prevent="send">
       <textarea
         ref="inputEl"
         v-model="draft"
@@ -550,7 +561,7 @@
         @input="autoGrow"
         @keydown.enter="onEnterKey"
       ></textarea>
-      <div class="flex flex-wrap items-center gap-1 min-w-0">
+      <div class="flex flex-wrap items-center gap-1 min-w-0 border-t border-border pt-2">
         <!-- Modelo: Automático deja que Corvy elija (su orquestador); los demás fuerzan uno para el próximo mensaje -->
         <div class="relative min-w-0">
           <button
@@ -680,7 +691,7 @@
         </Button>
         <button
           type="submit"
-          class="ml-auto shrink-0 grid place-items-center w-9 h-9 rounded-md border-0 bg-tertiary text-tertiary-foreground cursor-pointer transition hover:brightness-95 disabled:opacity-60 disabled:cursor-default"
+          class="ml-auto shrink-0 grid place-items-center size-11 rounded-xl border-0 bg-primary text-primary-foreground cursor-pointer transition hover:brightness-110 disabled:bg-surface-2 disabled:text-muted-foreground disabled:cursor-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           :disabled="uploading || (!draft.trim() && !pendingFiles.length)"
           :aria-label="activeThreadJobs.length ? 'Agregar a la cola' : 'Enviar'"
           :title="activeThreadJobs.length ? 'Agregar a la cola' : 'Enviar'"
@@ -742,7 +753,8 @@ const liveJobs = reactive(new Map()); // jobId -> { id, chatId, chatTitle, text,
 const nowTick = ref(Date.now());
 // Lo sirve el servidor de Corvy (carpeta assets/), no Vite.
 const LOGO = '/assets/corvy.jpg';
-const ICON_BTN = 'size-8 inline-flex items-center justify-center rounded-full bg-transparent border-0 text-muted-foreground hover:text-foreground hover:bg-surface-2 cursor-pointer transition-colors';
+const logoFailed = ref(false);
+const ICON_BTN = 'size-11 shrink-0 inline-flex items-center justify-center rounded-lg bg-transparent border-0 text-subtle hover:text-foreground hover:bg-surface-2 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-background';
 // "gemini-4-hydrogen-medium · code" -> modelo legible y tipo de trabajo en palabras.
 const TASK_NAMES = { chat: 'Charla', code: 'Código', media: 'Multimedia', pc: 'Tu PC', files: 'Archivos', research: 'Investigación', summary: 'Resumen', heavy: 'Trabajo pesado' };
 function prettyModel(id) {
