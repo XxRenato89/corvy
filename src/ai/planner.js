@@ -143,7 +143,7 @@ function normalizeVerify(raw) {
       const t = v.trim();
       if (/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\b/i.test(t)) out.push({ type: 'url', url: t });
       else if (VERIFY_CMD_RE.test(t)) out.push({ type: 'cmd', cmd: t });
-      else if (/^(?:[a-z]:)?[\w./\\ -]+\.[a-z0-9]{1,6}$/i.test(t)) out.push({ type: 'file', path: t });
+      else if (/^(?:[a-z]:)?[\w./\\ ~-]+\.[a-z0-9]{1,6}$/i.test(t)) out.push({ type: 'file', path: t });
       continue;
     }
     if (!v || typeof v !== 'object') continue;
