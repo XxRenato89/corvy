@@ -2,6 +2,7 @@
 
 ## Sin publicar
 
+- **Ver una página en celular y escritorio sin molestar:** `browser-ctl vista <url>` la abre en una pestaña de fondo, la captura a 390 y 1280 px y avisa de desbordes, imágenes rotas y errores de consola, en unos 5 segundos y sin cambiar la pestaña que estás viendo.
 - **Distingue conversar de ordenar:** «era un caso hipotético», «solo para conversar» o «¿qué opinas de…?» ya no arman planes ni ejecutan cosas; Corvy responde y opina. `/plan` sigue siendo siempre una orden.
 - **Planes que se traban menos:** los pasos de navegador, git y publicación van directo a Corvy en vez del modelo rápido, tienen más tiempo antes de cortarse, un «no se pudo» deja de contar como hecho y, si una verificación falla igual dos veces, se detiene y muestra el error.
 - **Clics más seguros en el navegador:** gana el botón con el texto exacto, primero dentro del diálogo abierto; si hay varios parecidos, no adivina. Las referencias viejas ya no apuntan a otro botón y se ven los botones que solo aparecen al pasar el mouse.

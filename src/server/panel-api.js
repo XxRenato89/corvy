@@ -3202,11 +3202,25 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
           });
         }
         await quietIfBusy(action, params);
-        const data = await browserBridge.exec(action, params, action === 'wa_get_audios' ? 60000 : action === 'yt_videos' ? 25000 : action === 'fullscreen' ? 15000 : 20000);
+        const data = await browserBridge.exec(action, params, action === 'wa_get_audios' ? 60000 : action === 'yt_videos' ? 25000 : action === 'fullscreen' ? 15000 : action === 'views' ? 60000 : 20000);
         if (action === 'wa_get_audios' && Array.isArray(data?.audios)) {
           const audios = visionTools.saveWaAudios(data.audios, path.join(config.downloadDir, 'WhatsApp'));
           for (const a of audios) if (a.path) brain.recordRecentFile?.(a.path, 'descargado');
           return sendJson(res, 200, { ok: true, data: { tabId: data.tabId, audios } });
+        }
+        if (action === 'views' && Array.isArray(data?.views)) {
+          const capDir = path.join(config.downloadDir, 'Capturas');
+          fs.mkdirSync(capDir, { recursive: true });
+          const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+          for (const v of data.views) {
+            v.files = v.parts.map((b64, i) => {
+              const file = path.join(capDir, `vista-${stamp}-${v.width}-${i + 1}.png`);
+              fs.writeFileSync(file, Buffer.from(b64, 'base64'));
+              return file;
+            });
+            delete v.parts;
+          }
+          return sendJson(res, 200, { ok: true, data });
         }
         if (action === 'screenshot' && data?.dataUrl) {
           const m = String(data.dataUrl).match(/^data:image\/png;base64,(.+)$/);

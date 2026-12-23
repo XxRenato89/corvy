@@ -420,6 +420,64 @@ async function execInTab(tabId, func, args = []) {
   return result;
 }
 
+// Mira una página en varios anchos (celular, escritorio) en una pestaña de fondo propia, sin cambiar la que ves.
+async function captureViews(url, widths, maxParts) {
+  if (!/^https?:/i.test(String(url || ''))) throw new Error('Solo páginas http o https');
+  const win = await getNormalWindow();
+  const tab = await chrome.tabs.create({ url, active: false, ...(win ? { windowId: win.id } : {}) });
+  const dbg = { tabId: tab.id };
+  const send = (method, params = {}) => Promise.race([
+    chrome.debugger.sendCommand(dbg, method, params),
+    sleep(12000).then(() => { throw new Error(`${method} no respondió`); })
+  ]);
+  const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.value;
+  const errors = [];
+  const onEvent = (src, method, p) => {
+    if (src.tabId !== tab.id) return;
+    if (method === 'Runtime.exceptionThrown') errors.push(String(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0].slice(0, 160));
+    if (method === 'Runtime.consoleAPICalled' && p.type === 'error') errors.push(p.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 160));
+  };
+  try {
+    await waitTabComplete(tab.id);
+    await chrome.debugger.attach(dbg, '1.3');
+    chrome.debugger.onEvent.addListener(onEvent);
+    await send('Runtime.enable');
+    await send('Page.enable');
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    const views = [];
+    for (const width of widths) {
+      const mobile = width < 700;
+      const height = mobile ? 844 : 800;
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+      await sleep(500);
+      // Recorre la página para que carguen las fotos y apariciones por scroll; mide lo que se rompe a este ancho.
+      const info = await evaluate(`(async () => {
+        const d = document.documentElement;
+        for (let y = 0; y < Math.min(d.scrollHeight, 15000); y += ${height}) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 90)); }
+        scrollTo(0, 0); await new Promise((r) => setTimeout(r, 350));
+        const wide = [...document.querySelectorAll('body *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.right > ${width} + 1; }).slice(0, 3)
+          .map((e) => e.tagName.toLowerCase() + (e.className && e.className.split ? '.' + e.className.split(' ')[0] : ''));
+        return { height: d.scrollHeight, overflow: Math.max(d.scrollWidth, document.body.scrollWidth) > ${width} + 1, wide,
+          broken: [...document.images].filter((i) => i.complete && !i.naturalWidth).map((i) => i.src.slice(-80)).slice(0, 5) };
+      })()`);
+      const partHeight = mobile ? 1700 : 1600;
+      const total = Math.ceil(info.height / partHeight);
+      const parts = [];
+      for (let i = 0; i < Math.min(total, maxParts); i++) {
+        const y = i * partHeight;
+        const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y, width, height: Math.min(partHeight, info.height - y), scale: 1 } });
+        parts.push(shot.data);
+      }
+      views.push({ width, ...info, parts, missing: total - parts.length });
+    }
+    return { url, title: (await chrome.tabs.get(tab.id)).title, views, errors: [...new Set(errors)].slice(0, 6) };
+  } finally {
+    chrome.debugger.onEvent.removeListener(onEvent);
+    await chrome.debugger.detach(dbg).catch(() => {});
+    await chrome.tabs.remove(tab.id).catch(() => {});
+  }
+}
+
 async function sendRealKey(tabId, keyName = 'Enter') {
   const map = {
     Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' },
@@ -473,7 +531,7 @@ async function verifyWhatsAppSend(tabId) {
 // ---- Pestañas de trabajo: Corvy junta lo que usa en el grupo "Corvy" y marca con un borde la página donde actúa ----
 const GROUP_TITLE = 'Corvy';
 // Acciones que no trabajan "en" una pestaña: no se agrupan ni se marcan.
-const NO_MARK = new Set(['tabs', 'close', 'reload_ext', 'download', 'capture_frame']);
+const NO_MARK = new Set(['tabs', 'close', 'reload_ext', 'download', 'capture_frame', 'views']);
 
 // Se inyecta en la página: borde índigo + etiqueta, en shadow DOM para no ensuciar snapshots (innerText) ni clics.
 function pageGlow(on, label) {
@@ -619,6 +677,10 @@ async function handleAction(action, params = {}) {
     await setGlow(tab.id, false);
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
     return { dataUrl, title: tab.title, url: tab.url };
+  }
+  if (action === 'views') {
+    const widths = (Array.isArray(params.widths) ? params.widths : [390, 1280]).map(Number).filter((w) => w >= 280 && w <= 2560).slice(0, 4);
+    return await captureViews(params.url, widths, Math.max(1, Math.min(6, Number(params.maxParts) || 3)));
   }
   if (action === 'capture_frame') {
     const tab = await getTargetTab(params.tabId);

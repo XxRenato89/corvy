@@ -5,7 +5,7 @@
  *   status | tabs | open <url> | focus <tabId> | close <tabId>
  *   snapshot [tabId] | click <refOrText> [tabId] | type <ref> <texto> [--enter] [--keep]
  *   select <ref> <valor> | scroll <down|up|top|bottom> [px] [tabId] | key <Enter|Escape|...> [ref]
- *   download <refOrUrl> [tabId] | screenshot [tabId] | back | forward | reload
+ *   download <refOrUrl> [tabId] | screenshot [tabId] | vista <url> [--anchos 390,1280] | back | forward | reload
  *   open <url> [--new] (reutiliza la pestaña del sitio) | fullscreen [tabId] [--exit] | yt-videos [n] [--query texto]
  *   do "click c3" "type c5 texto" "key Enter" [--tab N] (varias acciones, un solo estado al final)
  *   fill "Etiqueta=valor" ... [--tab N] (llena un formulario por etiquetas; no lo envía)
@@ -415,6 +415,22 @@ async function main() {
       for (const it of d.issues) console.log(`- ${it}`);
       console.log('Corrige estos fallos en el código y vuelve a ejecutar "after" hasta que ESTADO_COMPARACION sea OK.');
     }
+    return;
+  } else if (cmd === 'vista') {
+    // vista <url> [--anchos 390,1280] [--partes 3]: cómo se ve en celular y escritorio, sin cambiar tu pestaña.
+    const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : '');
+    if (!args[1]) throw new Error('Uso: vista <url> [--anchos 390,1280] [--partes 3]');
+    params = { url: args[1], widths: (opt('--anchos') || '390,1280').split(',').map(Number), maxParts: Number(opt('--partes')) || 3 };
+    const { data: d } = await call('/api/ext/exec', 'POST', { action: 'views', params });
+    let bad = 0;
+    for (const v of d.views) {
+      const issues = [v.overflow && `se sale a lo ancho (${v.wide.join(', ') || 'sin elemento claro'})`, v.broken.length && `imágenes rotas: ${v.broken.join(', ')}`].filter(Boolean);
+      bad += issues.length;
+      console.log(`${v.width}px: ${issues.length ? `FALLO ${issues.join('; ')}` : 'OK sin desborde ni imágenes rotas'} (alto ${v.height}px${v.missing ? `, faltan ${v.missing} partes: usa --partes` : ''})`);
+      for (const f of v.files) console.log(`  ${f}`);
+    }
+    console.log(d.errors.length ? `Consola: ${d.errors.join(' | ')}` : 'Consola: sin errores');
+    if (bad) process.exitCode = 1;
     return;
   } else if (cmd === 'screenshot') {
     params = { tabId: parseTabArg(args[1]) };
