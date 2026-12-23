@@ -2,6 +2,10 @@
 
 ## Sin publicar
 
+- **Distingue conversar de ordenar:** «era un caso hipotético», «solo para conversar» o «¿qué opinas de…?» ya no arman planes ni ejecutan cosas; Corvy responde y opina. `/plan` sigue siendo siempre una orden.
+- **Planes que se traban menos:** los pasos de navegador, git y publicación van directo a Corvy en vez del modelo rápido, tienen más tiempo antes de cortarse, un «no se pudo» deja de contar como hecho y, si una verificación falla igual dos veces, se detiene y muestra el error.
+- **Clics más seguros en el navegador:** gana el botón con el texto exacto, primero dentro del diálogo abierto; si hay varios parecidos, no adivina. Las referencias viejas ya no apuntan a otro botón y se ven los botones que solo aparecen al pasar el mouse.
+- **Radar de proyectos completo:** encuentra proyectos dentro de subcarpetas y muestra los commits sin subir. Corvy también sabe en cada turno si el navegador está conectado.
 - **Corvy completo en otros PC:** en el panel de Mini-Corvy, «Instalar Corvy completo» instala Git, Node y Corvy en ese PC, lo vincula a este y queda actualizándose solo. Después basta decir «en el PC del trabajo, …»: este Corvy le pasa el pedido a ese y te trae la respuesta.
 - **«Oye Corvy» en el PC:** palabra de activación, transcripción y voz sin internet ni GPU, con voz elegible, filtro opcional de tu voz y un orbe en el escritorio con el estado.
 - **«Oye Corvy» en Android:** la app escucha en segundo plano con un servicio propio y responde con la voz que elijas (del teléfono o del PC).

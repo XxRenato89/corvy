@@ -35,6 +35,12 @@ const SENSITIVE_STEP_RE = { test: (s) => SENSITIVE_BASE_RE.test(s) || USER_GATE_
 const BROWSER_PC_RE = /\b(navegador|chrome|brave|whatsapp|gmail|correo|pesta[nñ]a|captura|pantalla|volumen|pc-ctl|browser-ctl|localhost:\d+|https?:\/\/)\b/i;
 const TRANSIENT_ERR_RE = /\b(timeout|timed?\s*out|etimedout|econnreset|econnrefused|429|quota|rate.?limit|too many requests|sin respuesta|overloaded|503|502|504|temporar)/i;
 const NO_PROGRESS_RE = /^(sin respuesta\.?|error[:\s]|no pude\b|timeout\b|fall[oó]\b)/i;
+// Un informe que abre diciendo que no se hizo ("No se indicó ninguna URL…") no es un paso terminado, aunque sea largo.
+const NOT_DONE_RE = /^(?:no\s+(?:pude|logr[eé]|se\s+pudo|fue\s+posible|se\s+(?:indic[oó]|especific[oó]|entreg[oó])|tengo\s+(?:acceso|permiso)))(?=[\s,.:]|$)/i;
+// Lo que solo puede hacer Corvy (navegador, PC, cuentas, git, publicar): el modelo rápido responde texto y no lo ejecuta.
+const NEEDS_CORVY_RE = /\b(app\s*store|apple\s*connect|testflight|play\s*console|inicia\w*\s+sesi[oó]n|commit\w*|git|push|deploy\w*|despl[ie]+g\w*|vercel|render|eas|builds?|emulador|instala\w*|descarga\w*|discord)\b/i;
+// Pensar en voz alta no es una orden: "era un caso hipotético", "solo para conversar", "no hagas nada".
+const TALK_RE = /\b(caso\s+hipot[eé]tico|hipot[eé]ticamente|(?:solo|solamente|s[oó]lo)\s+(?:es\s+)?(?:para\s+)?convers(?:ar|emos|ando)|no\s+vamos\s+a\s+hacer\s+nada|no\s+ten[ií]as\s+que\s+hacerlo|no\s+lo\s+hagas\s+(?:todav[ií]a|a[uú]n)|(?:todav[ií]a|a[uú]n)\s+no\s+(?:lo\s+)?hagas|no\s+hagas\s+nada(?!\s+m[aá]s)|a\s+eso\s+me\s+refiero|qu[eé]\s+pasar[ií]a\s+si|supongamos\s+que|imagina\s+que)(?=[\s,.:;?!]|$)|^(?:¿\s*)?(?:crees\s+(?:t[uú]\s+)?que|qu[eé]\s+(?:opinas|te\s+parece|piensas))(?=[\s,?]|$)/i;
 const DEFERRED_ONLY_RE = /(?:^|\n)\s*(?:con\s+esto\s+verificado[^.\n]*,\s*)?(?:paso\s+a\b|voy\s+a\b|el\s+siguiente\s+paso\s+es\b|listo\s+para\s+(?:pasar|iniciar)\b|quedo\s+atento\s+a\s+tu\s+respuesta|¿seguimos\s+ahora|¿con\s+qu[eé]\s+misi[oó]n\s+partimos)/i;
 // Detecta cuando el cierre del mensaje dejó trabajo en curso ("apenas termine te muestro", "ahora estoy tomando la captura...") o solo anunció que va a empezar ("First, let me load...", "Voy a revisar...").
 const INCOMPLETE_TAIL_RE = /(apenas\s+termine\w*\s+te\s+(muestro|aviso|confirmo|paso)|en\s+cuanto\s+termine\w*\s+(te\s+|verifico|contin[uú]o|muestro)|sigo\s+esperando\s+que\s+termine|ahora\s+estoy\s+(tomando|verificando|revisando|probando|corriendo|levantando|compilando)|estoy\s+(verificando|tomando|probando|revisando|compilando)[^.\n]{0,90}(apenas|en\s+cuanto|te\s+muestro)|quedo\s+atento\s+a\s+tu\s+respuesta|listo\s+para\s+(pasar\s+a|iniciar)\s+la\s+misi[oó]n|¿seguimos\s+ahora\s+con|(?:first,\s*)?(?:let\s+me|i['’]?ll)\s+(?:load|inspect|check|read|start|review|look\s+at)\b|^(?:voy\s+a|primero\s+(?:voy\s+a|revisar[eé]|cargar[eé])|d[eé]jame\s+(?:revisar|ver|inspeccionar))\b)/i;
@@ -246,13 +252,31 @@ function isNoProgressOutput(text = '', prevOutputs = []) {
   const clean = String(text || '').trim();
   if (!clean || clean.length < 4) return true;
   if (clean.length < 140 && NO_PROGRESS_RE.test(clean)) return true;
+  // "No pude abrir una, pero revisé las otras 20" sí avanzó: repetirlo duplicaría lo hecho.
+  if (NOT_DONE_RE.test(clean) && !/\b(pero|aunque|sin embargo|en cambio)\b/i.test(clean.slice(0, 400))) return true;
   const norm = clean.toLowerCase().replace(/\s+/g, ' ');
   return prevOutputs.some((p) => String(p || '').trim().toLowerCase().replace(/\s+/g, ' ') === norm);
 }
 
+const needsCorvyFor = (text) => BROWSER_PC_RE.test(text) || NEEDS_CORVY_RE.test(text);
+
+/** El usuario conversa o plantea un caso, no pide que se haga. Con /plan siempre es una orden. */
+function isTalk(text = '') {
+  const t = String(text || '').trim();
+  return Boolean(t) && !/^\/plan\b/i.test(t) && TALK_RE.test(t);
+}
+
+/** El mismo fallo de verificación dos veces seguidas: repetir solo gasta tokens, hay que mostrar la causa. */
+function isLooping(step) {
+  const last = (step.history || []).slice(-2);
+  if (last.length < 2 || last.some((h) => h.ok || !/^Verificación falló/.test(h.error || ''))) return false;
+  const norm = (e) => String(e).replace(/\d+/g, '#').trim();
+  return norm(last[0].error) === norm(last[1].error);
+}
+
 function pickFallbackOwner(step, triedOwners = []) {
   const tried = new Set([step.owner, ...triedOwners]);
-  const needsCorvy = BROWSER_PC_RE.test(`${step.title || ''} ${step.prompt || ''}`);
+  const needsCorvy = needsCorvyFor(`${step.title || ''} ${step.prompt || ''}`);
   if (step.owner === 'ask') {
     if (!tried.has('corvy')) return 'corvy';
     return null;
@@ -279,7 +303,7 @@ function shouldPlan(rawText) {
   if (NO_PLAN_RE.test(t) || (t.match(/\?\s*(?:→|->)/g) || []).length >= 2) {
     return { plan: false, waitApproval: false, goal: t };
   }
-  if (t.length < 28 || SIMPLE_SKIP_RE.test(t)) {
+  if (t.length < 28 || SIMPLE_SKIP_RE.test(t) || isTalk(t)) {
     return { plan: false, waitApproval: false, goal: t };
   }
   if (MULTI_STEP_RE.test(t)) {
@@ -334,9 +358,10 @@ function parsePlanJson(raw, fallbackGoal) {
   const rawSteps = Array.isArray(parsed?.steps) ? parsed.steps : [];
   const validOwners = new Set(['secret', 'inspector', 'archi', 'hunter', 'office', 'pixel', 'watch', 'ask', 'corvy']);
   let steps = rawSteps.slice(0, MAX_TOTAL_STEPS).map((s, i) => {
-    const owner = validOwners.has(String(s?.owner || '').toLowerCase()) ? String(s.owner).toLowerCase() : 'corvy';
+    let owner = validOwners.has(String(s?.owner || '').toLowerCase()) ? String(s.owner).toLowerCase() : 'corvy';
     const title = cleanTitle(s?.title || `Paso ${i + 1}`, 84);
     const prompt = String(s?.prompt || title).trim().slice(0, 700);
+    if (owner === 'ask' && needsCorvyFor(`${title} ${prompt}`)) owner = 'corvy';
     const needsApproval = Boolean(s?.needsApproval) && SENSITIVE_STEP_RE.test(`${title} ${prompt}`);
     const idx = i + 1;
     const dependsOn = Array.isArray(s?.dependsOn)
@@ -1198,7 +1223,8 @@ async function runMission(missionId, {
         return agents.runAgent(step.owner, stepPrompt, stepDir || null);
       };
       // ask y los especialistas arrancan un agente en frío (opencode, mediana ~57 s): con 120 s morían 1 de cada 4.
-      const limitMs = stepTimeoutMs === DEFAULT_STEP_TIMEOUT_MS && step.owner !== 'corvy' ? COLD_AGENT_TIMEOUT_MS : stepTimeoutMs;
+      // Corvy también: 13 de 77 pasos se cortaban a los 120 s con el trabajo a medias y otro ejecutor lo repetía encima.
+      const limitMs = stepTimeoutMs === DEFAULT_STEP_TIMEOUT_MS ? Math.max(stepTimeoutMs, COLD_AGENT_TIMEOUT_MS) : stepTimeoutMs;
       let stepTimer;
       try {
         res = await Promise.race([
@@ -1291,6 +1317,10 @@ async function runMission(missionId, {
       // Presupuesto agotado: pausar en vez de quemar más tokens.
       if (budget.usedAttempts >= budget.maxTotalAttempts) {
         return { recovered: false, reason: `Límite de intentos del plan alcanzado (${budget.maxTotalAttempts}) para ahorrar tokens.` };
+      }
+
+      if (isLooping(step)) {
+        return { recovered: false, reason: `Falló igual dos veces seguidas, así que no lo repito. ${step.lastError}` };
       }
 
       // Nivel 1 (0 tokens): pausa breve + cambio de ejecutor de respaldo o reintento limpio si fue error transitorio.
@@ -1881,6 +1911,29 @@ async function selftest() {
     const r11 = await runMission(m11.id, { retryDelayMs: 0, runStepOverride: async (st) => ({ ok: true, text: `Actualicé el código, intento ${st.attempts}.` }), verifyOverride: { runCmd: async (cmd) => ({ type: 'cmd', cmd, ok: false, detail: 'src/a.ts(1,1): error TS2304: falta X\nnpm error A complete log of this run can be found in: C:\\x' }) }, diagnoseFn: async () => ({ action: 'pause_user', reason: 'No se encontró alternativa automática' }) });
     assert.ok(/TS2304/.test(r11.pauseReason) && /TS2304/.test(r11.summary));
 
+    // 20. Conversar no dispara planes; una orden sí
+    for (const t of ['No pero era un caso hipotético no tenías que hacerlo, revisa y luego corrige', 'Aún no no vamos a hacer nada esto solamente para conversar y además ver qué más te puede servir', 'Exacto a eso me refiero, que puedas entender por qué falla y buscar la solución y también arregla cosas', '¿Qué opinas de cambiar la base de datos y luego hacer deploy en Render?']) {
+      assert.strictEqual(isTalk(t), true, t);
+      assert.strictEqual(shouldPlan(t).plan, false, t);
+    }
+    for (const t of ['Revisa el código residual y luego haz push', 'Qué documentos faltan, y no hagas nada más', 'Agrega por ejemplo un botón y luego revisa la web']) assert.strictEqual(isTalk(t), false, t);
+    assert.strictEqual(shouldPlan('/plan qué pasaría si migramos la base').plan, true);
+
+    // 21. Navegador, git y publicación van a Corvy, no al modelo rápido; un "no se pudo" no cuenta como hecho
+    const own = parsePlanJson('{"title":"T","steps":[{"title":"Revisar builds en App Store Connect","owner":"ask","prompt":"mira"},{"title":"Resumir hallazgos","owner":"ask","prompt":"resume el texto"}]}', 'x').steps;
+    assert.deepStrictEqual(own.map((x) => x.owner), ['corvy', 'ask']);
+    assert.strictEqual(pickFallbackOwner({ owner: 'corvy', title: 'Hacer deploy en Vercel', prompt: '' }), null);
+    assert.strictEqual(isNoProgressOutput(`No se indicó ninguna URL en el pedido ${'x'.repeat(200)}`), true);
+    assert.strictEqual(isNoProgressOutput('No encontré errores: revisé 12 pantallas.'), false);
+    assert.strictEqual(isNoProgressOutput(`No pude abrir una pantalla, pero revisé las otras 20. ${'x'.repeat(150)}`), false);
+
+    // 22. Mismo fallo dos veces: se detiene sin gastar el diagnóstico
+    let diag12 = 0;
+    const m12 = createMission({ goal: 'g', plan: parsePlanJson('{"title":"L","steps":[{"title":"Escribir módulo","owner":"ask","prompt":"c","verify":["npm run build"]},{"title":"Fin","owner":"ask","prompt":"f"}]}', 'x') });
+    const r12 = await runMission(m12.id, { retryDelayMs: 0, runStepOverride: async (st) => ({ ok: true, text: `Actualicé el código, intento ${st.attempts}.` }), verifyOverride: { runCmd: async (cmd) => ({ type: 'cmd', cmd, ok: false, detail: 'error TS2304: falta X' }) }, diagnoseFn: async () => { diag12++; return { action: 'pause_user', reason: 'x' }; } });
+    assert.strictEqual(diag12, 0);
+    assert.ok(/dos veces/.test(r12.pauseReason) && /TS2304/.test(r12.pauseReason));
+
     // 19. "Continúa" con un plan corriendo no despierta uno viejo, y lo agregado en marcha no se pierde
     const two = '{"title":"T","steps":[{"title":"A","owner":"ask","prompt":"a"},{"title":"B","owner":"ask","prompt":"b"}]}';
     const old = createMission({ goal: 'viejo', chatId: 'c-dos', plan: parsePlanJson(two, 'g') });
@@ -1947,6 +2000,7 @@ module.exports = { titleFromGoal, generateTitle,
   saveTemplateFrom,
   findTemplate,
   normalizeVerify,
+  isTalk,
   listProjects,
   resolveProjectDir,
   projectHints,

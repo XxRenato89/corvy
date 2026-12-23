@@ -163,6 +163,7 @@ async function printStateAfter(tabId) {
 function actionSummary(cmd, params, data) {
   const what = params.ref || (params.text && cmd === 'click' ? `"${params.text}"` : '') || params.key || params.direction || '';
   const extra = [];
+  if (cmd === 'click' && data?.clicked) extra.push(`pulsé "${String(data.clicked).replace(/\s+/g, ' ').trim().slice(0, 60)}"`);
   if (data?.settledMs !== undefined) extra.push(`esperó ${data.settledMs} ms`);
   if (data?.sentVia) extra.push(`enviado por ${data.sentVia}`);
   return `OK ${cmd}${what ? ` ${what}` : ''}${extra.length ? ` (${extra.join(', ')})` : ''}`;

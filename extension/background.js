@@ -164,11 +164,21 @@ function domSnapshot(maxText = 12000, sensitive = '') {
   };
   const sel = 'a[href],button,input,textarea,select,[role="button"],[role="listitem"],[role="row"],[role="tab"],[role="switch"],[role="menuitem"],[role="option"],[contenteditable="true"],[tabindex]:not([tabindex="-1"])';
   const nodes = queryDeep(document, sel);
+  // Sin esto quedaban números de lecturas anteriores y "c21" podía ser otro botón.
+  for (const old of queryDeep(document, '[data-corvy-id]')) if (/^c\d+$/.test(old.dataset.corvyId)) delete old.dataset.corvyId;
+  // Botones de fila que solo aparecen al pasar el mouse (quitar, editar): existen y se pueden pulsar.
+  const hoverOnly = (el) => {
+    if (!(el.tagName === 'BUTTON' || el.getAttribute('role') === 'button')) return false;
+    if (!(el.getAttribute('aria-label') || el.getAttribute('title')) || !el.closest('tr,li,[role="row"],[role="listitem"]')) return false;
+    const r = el.getBoundingClientRect();
+    return r.width >= 2 && r.height >= 2 && getComputedStyle(el).display !== 'none';
+  };
   const interactive = [];
   let idx = 0;
   for (const el of nodes) {
     if (idx >= 140) break;
-    if (!isVis(el)) continue;
+    const onHover = !isVis(el);
+    if (onHover && !hoverOnly(el)) continue;
     const rawLabel = (
       el.getAttribute('aria-label') ||
       el.innerText ||
@@ -187,7 +197,7 @@ function domSnapshot(maxText = 12000, sensitive = '') {
       tag: el.tagName.toLowerCase(),
       type: el.getAttribute('type') || (el.isContentEditable ? 'contenteditable' : ''),
       role: el.getAttribute('role') || '',
-      label: rawLabel.slice(0, 140),
+      label: `${rawLabel.slice(0, 140)}${onHover ? ' (aparece al pasar el mouse)' : ''}`,
       href: el.tagName === 'A' ? (el.href || '') : ''
     });
   }
@@ -216,6 +226,7 @@ function domAct(action, params) {
     return out;
   };
 
+  let ambiguous = null;
   const findEl = () => {
     if (params.ref) {
       const byRef = queryDeep(document, `[data-corvy-id="${CSS.escape(params.ref)}"]`)[0];
@@ -226,12 +237,24 @@ function domAct(action, params) {
       if (bySel) return bySel;
     }
     if (params.text) {
-      const needle = params.text.toLowerCase();
-      const all = queryDeep(document, 'a,button,[role="button"],[role="listitem"],[role="tab"],[role="menuitem"],input,textarea,[contenteditable="true"]');
-      return all.find((el) => {
-        const txt = (el.getAttribute('aria-label') || el.innerText || el.getAttribute('placeholder') || el.value || '').toLowerCase();
-        return txt.includes(needle);
-      }) || null;
+      const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const needle = norm(params.text);
+      const labels = (el) => [el.getAttribute('aria-label'), el.innerText, el.getAttribute('placeholder'), el.type === 'password' ? '' : el.value].map(norm).filter(Boolean);
+      const shown = (el) => { const r = el.getBoundingClientRect(); return r.width >= 2 && r.height >= 2; };
+      const cand = 'a,button,[role="button"],[role="listitem"],[role="tab"],[role="menuitem"],input,textarea,[contenteditable="true"]';
+      // Con un diálogo abierto se busca primero ahí: "Cancelar" es el del aviso, no el "Cancelar envío" de la página.
+      const dialogs = queryDeep(document, '[role="dialog"],[role="alertdialog"],dialog[open]').filter(shown);
+      for (const root of [...dialogs.reverse(), document]) {
+        const all = queryDeep(root, cand).filter(shown);
+        const exact = all.find((el) => labels(el).includes(needle));
+        if (exact) return exact;
+        const part = all.filter((el) => labels(el).some((l) => l.includes(needle)));
+        const names = [...new Set(part.map((el) => labels(el).find((l) => l.includes(needle)).slice(0, 60)))];
+        // Varios parecidos y ninguno exacto: no se adivina en un clic.
+        if (names.length > 1 && action === 'click') { ambiguous = names.slice(0, 6); return null; }
+        if (part.length) return part[0];
+      }
+      return null;
     }
     return null;
   };
@@ -266,6 +289,7 @@ function domAct(action, params) {
     return { ok: true, key: params.key || 'Enter' };
   }
 
+  if (ambiguous) return { error: `"${params.text}" calza con varios: ${ambiguous.map((n) => `"${n}"`).join(', ')}. Usa el texto completo o la referencia (c#).` };
   if (!el) return { error: `No encontré el elemento (${params.ref || params.selector || params.text || ''}). Haz otro snapshot.` };
   el.scrollIntoView({ block: 'center', inline: 'nearest' });
   try {
@@ -312,11 +336,12 @@ function domAct(action, params) {
   } catch {}
 
   if (action === 'click') {
+    const name = (el.getAttribute('aria-label') || el.innerText || el.tagName).slice(0, 100); // antes del clic: después puede decir "Procesando"
     for (const ev of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
       el.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, view: window }));
     }
     el.click();
-    return { ok: true, clicked: (el.getAttribute('aria-label') || el.innerText || el.tagName).slice(0, 100) };
+    return { ok: true, clicked: name };
   }
 
   if (action === 'select') {

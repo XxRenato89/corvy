@@ -717,6 +717,7 @@ function corvyPreamble() {
     ...(!on.correo ? [] : [`15. Gmail: node "${path.join(__dirname, 'actions.js')}" gmail.unread | gmail.search '{"q":"..."}' | gmail.read '{"id":"..."}'.`]),
     ...(!HAS_HW_TOOLS ? [] : [`16. Hardware (GPU, luces RGB, monitores, modo apagado simulado): node "${path.join(__dirname, 'actions.js')}" <acción>; acciones en la skill pc.`]),
     `16b. Tu interfaz: si piden cambiar cómo se ve o qué muestra el panel (colores, ocultar pestañas, botones propios, tamaños), usa node "${path.join(__dirname, 'actions.js')}" ui.set '<json>' siguiendo la skill interfaz; no edites el código del panel para gustos personales.`,
+    `16c. Estado de los proyectos (rama, cambios, commits sin subir, servidores y producción) en una sola llamada: node "${path.join(__dirname, '..', 'projects', 'radar.js')}" ver. Úsalo antes de recorrer carpetas con git status.`,
     `17. Aprender: cuando el usuario te corrija o descubras algo repetible, guárdalo siguiendo la skill aprender (learn.feedback / learn.save). Lo de una sola conversación no se guarda.`,
     ``,
     `CÓMO RESPONDES`,
@@ -757,6 +758,10 @@ async function refreshLiveContext() {
   ]);
   const wins = (winRes?.windows || []).slice(0, 5).map((w) => `${w.process}: ${w.title}`);
   if (wins.length) lines.push(`Ventanas abiertas: ${wins.join(' | ')}`);
+  // Qué herramientas sirven ahora, para no intentar primero y descubrir el fallo después.
+  const tools = [`navegador ${browserBridge.status().connected ? 'conectado' : 'DESCONECTADO (abre Brave o Chrome con la extensión de Corvy)'}`];
+  if (profile.features(config).whatsapp && waDirect.hasSavedSession()) tools.push(`WhatsApp directo ${waDirect.status().state}`);
+  lines.push(`Herramientas: ${tools.join(' | ')}`);
   if (agRes?.nextUp) lines.push(`Próximo compromiso: ${agRes.nextUp.title} (${agRes.nextUp.start || ''})`);
   const recents = brain.recentFiles?.(3) || [];
   if (recents.length) lines.push(`Archivos recientes: ${recents.map((r) => path.basename(r.path || r)).join(', ')}`);
@@ -772,9 +777,13 @@ function buildChatPrompt(text, attachments = [], chatId = null) {
   if (Date.now() - liveContextCache.at >= 15000) refreshLiveContext().catch(() => {});
   const basePreamble = chatId ? brain.chatContext(chatId, { query: text }) : brain.context({ query: text });
   const liveBlock = liveContextCache.text ? `\n\n[Contexto vivo del momento]\n${liveContextCache.text}` : '';
+  // Pasos de un plan ("Objetivo general: …") son órdenes aunque el pedido original traiga frases de conversación.
+  const talkNote = chatId && !/^Objetivo general:/.test(text) && require('../ai/planner').isTalk(text)
+    ? '[Modo conversación] El usuario está pensando en voz alta o planteando un caso. Responde y opina; puedes leer para informarte, pero no cambies archivos, no abras ni cierres apps, no envíes mensajes ni publiques nada, salvo que en este mismo mensaje pida una acción concreta.'
+    : '';
   return {
     preamble: `${basePreamble}${liveBlock}`,
-    message: [attachBlock, vocabulary.hints(text), `Mensaje del usuario: ${text}`].filter(Boolean).join('\n\n')
+    message: [attachBlock, vocabulary.hints(text), talkNote, `Mensaje del usuario: ${text}`].filter(Boolean).join('\n\n')
   };
 }
 
