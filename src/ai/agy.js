@@ -150,9 +150,11 @@ function handleEvent(line, turn) {
   } else if (ev.event === 'step_update' && ev.step_update?.step_type === 'tool') {
     const su = ev.step_update;
     const params = su.tool_info?.parameters || {};
-    const detail = String(params.CommandLine || params.AbsolutePath || params.TargetFile || params.Query || params.Url || '').replace(/\s+/g, ' ').slice(0, 90);
+    const file = String(params.Path || params.AbsolutePath || params.TargetFile || '').replace(/^"+|"+$/g, '');
+    const detail = String(params.CommandLine || file || params.Query || params.query || params.Url || '').replace(/\s+/g, ' ').slice(0, 90);
     // El 4.º dato es el comando completo: con él se arman los atajos sin IA (src/ai/recipes.js).
-    turn.onTool?.(su.tool_name || 'tool', su.state, detail, String(params.CommandLine || ''));
+    // El 5.º, la ruta completa del archivo: con ella se sabe qué cambió (src/ai/self-review.js).
+    turn.onTool?.(su.tool_name || 'tool', su.state, detail, String(params.CommandLine || ''), file);
   } else if (ev.event === 'result') {
     turn.done({ ok: ev.result?.status === 'SUCCESS', text: ev.result?.response || turn.text, error: ev.result?.error || '', usage: ev.result?.usage || {}, conversationId: ev.result?.conversation_id });
   }
@@ -299,6 +301,17 @@ function getWarm(model, cwd, addDirs, chatId = null) {
 }
 
 // Modo liviano: cierra las sesiones tibias que no están trabajando (las ocupadas terminan su pedido).
+let keepWarm = () => true;
+const setKeepWarm = (fn) => { keepWarm = fn; };
+
+// Una sesión gastada se cambia apenas termina de responder, no cuando llega el mensaje siguiente (que esperaría el arranque).
+function renewIfSpent(model, session, cwd, addDirs) {
+  if (pool.get(model) !== session || session.busy || !(session.retire || session.turns >= sessionMaxTurns)) return;
+  session.kill();
+  pool.delete(model);
+  if (keepWarm()) prewarm(model, cwd, addDirs);
+}
+
 function dropIdle() {
   for (const [model, s] of pool) {
     if (!s.busy) { s.kill(); pool.delete(model); }
@@ -370,6 +383,7 @@ async function run(model, { preamble = '', message, chatId = null, getDelta = nu
     // Si la sesión murió sin responder nada, reintenta en frío una vez (salvo que la detuviera el usuario).
     if (!r.ok && !r.text && !session.alive && !session.stopped) r = await runCold(model, [fullPreamble, message].filter(Boolean).join('\n\n'), { cwd, addDirs, onDelta, onTool, chatId });
     else r.warm = true;
+    renewIfSpent(model, session, cwd, askedDirs);
   } else {
     r = await runCold(model, [fullPreamble, message].filter(Boolean).join('\n\n'), { cwd, addDirs, onDelta, onTool, chatId, agent });
   }
@@ -800,7 +814,7 @@ function discoverSkills(dirs = []) {
 module.exports = {
   lowQuotaAlerts, dropIdle, parseSkillFile, discoverSkills,
   AGY_BIN, MODELS_PATH, splitLabel, parseModelList, mergeCatalog, loadCatalog, refreshModels, catalogView,
-  run, prewarm, poolInfo, shutdown, markSessionSeq, dropChatSessions, stopChat, usageStats, usageByWeek, weekBuckets, fetchQuota, parseQuotaJson, corvySpentToday, setSessionMaxTurns, writeAgent, AGENT_PATH, agentPath
+  run, prewarm, setKeepWarm, poolInfo, shutdown, markSessionSeq, dropChatSessions, stopChat, usageStats, usageByWeek, weekBuckets, fetchQuota, parseQuotaJson, corvySpentToday, setSessionMaxTurns, writeAgent, AGENT_PATH, agentPath
 };
 
 if (require.main === module) {

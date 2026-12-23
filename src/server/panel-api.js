@@ -34,6 +34,7 @@ const watcher = require('../pc/watch');
 const forja = require('../projects/forja');
 const recipes = require('../ai/recipes');
 const fastPath = require('../ai/fast-path');
+const launcher = require('../pc/launcher');
 const uiPrefs = require('../ui-prefs');
 const tasks = require('../agenda/tasks');
 const devices = require('../pc/devices');
@@ -69,6 +70,7 @@ const waDirect = require('../browser/wa-direct');
 const emulators = require('../pc/emulators');
 const prodHealth = require('../tools/prod-health');
 const planner = require('../ai/planner');
+const selfReview = require('../ai/self-review');
 const pcCtl = require('../pc/pc-ctl');
 const activity = require('./activity');
 
@@ -561,6 +563,17 @@ function createPanelHandler(deps) {
     return params;
   }
 
+  // Los sitios se abren en el navegador conectado, sin robar el foco si estás jugando; sin extensión, en el predeterminado.
+  const launchUrl = launcher.openWithWindows;
+  launcher.configure({
+    projectsDir: () => PROYECTOS_DIR,
+    restartCorvy: restartBot,
+    openUrl: async (url) => {
+      if (!browserBridge?.status().connected) return launchUrl(url);
+      try { await browserBridge.exec('open', await quietIfBusy('open', { url })); return { ok: true }; } catch { return launchUrl(url); }
+    }
+  });
+
   const optionLine = (v, chosen = false) =>
     `[OPCION${chosen ? '*' : ''}] ${v.title.replace(/\|/g, '/')} | ${v.url} | ${v.thumb} | ${[v.channel, v.duration].filter(Boolean).join(' · ').replace(/\|/g, '/')}`;
 
@@ -606,6 +619,7 @@ function createPanelHandler(deps) {
     const queuePos = j.status === 'queued' && queue ? queue.positionOf(j.taskId) : 0;
     return {
       ...j,
+      ctl: undefined,
       queuePos,
       partial: j.status === 'done' || j.status === 'cancelled' ? '' : cleanPlainText(j.partial || '').replace(/^Listo\.$/, '')
     };
@@ -1556,7 +1570,7 @@ self.addEventListener('notificationclick', (e) => {
       }
       if (job.status !== 'running') return sendJson(res, 409, { ok: false, message: 'Esa tarea ya terminó.' });
       job.stopped = true;
-      const stopped = job.engine === 'Modo Reunión' ? meetingManager?.cancelProcessing?.() : agy.stopChat(job.chatId) || opencode.stop(job.chatId);
+      const stopped = job.engine === 'Modo Reunión' ? meetingManager?.cancelProcessing?.() : job.engine === 'Fast-Path' ? job.ctl?.stop?.() : agy.stopChat(job.chatId) || opencode.stop(job.chatId);
       if (!stopped) {
         job.stopped = false;
         return sendJson(res, 409, { ok: false, message: 'Todavía no se puede detener: intenta en unos segundos.' });
@@ -1604,6 +1618,15 @@ self.addEventListener('notificationclick', (e) => {
       const body = JSON.parse(await readBody(req) || '{}');
       if (body.action === 'alias') return sendJson(res, 200, fastPath.saveAlias(String(body.phrase || ''), String(body.order || '')));
       if (body.action === 'unalias') return sendJson(res, 200, fastPath.removeAlias(String(body.phrase || '')));
+      // Órdenes desde la terminal (launcher.js "abre X"). Lo que pide confirmación solo lo acepta el usuario en su chat.
+      if (body.action === 'run') {
+        const m = fastPath.matchFastPath(String(body.text || ''));
+        if (!m) return sendJson(res, 200, { ok: false, message: 'No es una orden rápida. Pide "qué órdenes rápidas tienes" para ver la lista.' });
+        if (m.intent === 'close_all' || ['power', 'restart_corvy'].includes(m.kind)) return sendJson(res, 200, { ok: false, message: `Eso lo tiene que pedir el usuario en el chat: «${String(body.text).trim()}».` });
+        let r = await fastPath.executeFastPath(m).catch((e) => ({ ok: false, message: e.message }));
+        if (r?.slow) r = await r.slow({}).catch((e) => ({ ok: false, message: e.message }));
+        return sendJson(res, 200, r ? { ok: !!r.ok, message: r.message } : { ok: false, message: 'No encontré esa app, carpeta o proyecto en este PC.' });
+      }
       if (body.action === 'warm') return sendJson(res, 200, { ok: await fastPath.warmLocalModel() });
       return sendJson(res, 400, { ok: false, message: 'Acción no válida.' });
     }
@@ -2445,15 +2468,17 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: updated.title, engine, task });
       };
       const plain = !attachments.length && !body.engine;
+      // Con otro equipo elegido, nada de esto se hace aquí: el pedido va al modelo, que lo pasa a ese equipo.
+      const here = plain && !targetNode;
 
       // "Sí" / "no" a una confirmación pendiente de este chat ("cierra todo"): va antes que "dale = continúa".
-      if (plain) {
+      if (here) {
         const conf = await fastPath.resolvePendingConfirm(chatId, text).catch(() => null);
         if (conf) return localReply(conf.message, 'Fast-Path', 'pc', conf.action);
       }
 
       // Atajo con receta: repite los comandos de la última vez, sin IA. Si algo falla, sigue al modelo como siempre.
-      if (plain && shortcut?.run?.length) {
+      if (here && shortcut?.run?.length) {
         const out = await recipes.run(shortcut.run).catch(() => null);
         if (out !== null) return localReply(out || 'Listo.', 'Atajo', 'chat', `atajo:${shortcut.trigger}`);
       }
@@ -2534,14 +2559,14 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       }
 
       // «Deshaz lo último»: devuelve los archivos que editó el último pedido (copias de src/ai/undo.js).
-      if (plain && undo.matchIntent(text)) return localReply(undo.undoLast(), 'Deshacer', 'files', 'undo:last');
+      if (here && undo.matchIntent(text)) return localReply(undo.undoLast(), 'Deshacer', 'files', 'undo:last');
 
       // Pendientes y recordatorios ("recuérdame en 20 min…", "anota pendiente…", "mis pendientes", "listo 2").
       const taskIntent = plain ? tasks.matchIntent(text) : null;
       if (taskIntent) return localReply(tasks.apply(taskIntent), 'Pendientes', 'chat', `tasks:${taskIntent.type}`);
 
       // "busca el documento que habla de X": índice automático de descargas/documentos (0 tokens).
-      const docIntent = plain ? docIndex.matchIntent(text) : null;
+      const docIntent = here ? docIndex.matchIntent(text) : null;
       if (docIntent) {
         const hits = docIndex.search(docIntent.query, { limit: 6 }).filter((h) => isAllowedPath(h.path, allowedRoots) && !BLOCKED_FILES.test(h.path));
         if (hits.length) {
@@ -2555,13 +2580,13 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       }
 
       // "radar de proyectos" / "qué servidores están corriendo" (0 tokens).
-      if (plain && radar.matchIntent(text)) {
+      if (here && radar.matchIntent(text)) {
         const snap = await radar.snapshot({ projectsDirs: [PROYECTOS_DIR, path.join(os.homedir(), 'Desktop')] });
         return localReply(radar.formatSummary(snap), 'Radar', 'pc', 'radar:snapshot');
       }
 
       // "busca el audio que habla del cesfam": índice de transcripciones locales.
-      const audioIntent = plain ? audioIndex.matchIntent(text) : null;
+      const audioIntent = here ? audioIndex.matchIntent(text) : null;
       if (audioIntent) {
         const reply = audioIndex.answer(audioIntent, undefined, AUDIO_DIRS());
         const { chat: updated } = brain.appendChatTurn(chatId, { q: promptText, a: reply, engine: 'Audios', task: 'files', actions: ['audio:search'] });
@@ -2579,7 +2604,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       }
 
       // Respaldo y GitHub (solo lectura; "ordena mi github" sí va a la IA).
-      const backupIntent = plain ? backup.matchIntent(text) : null;
+      const backupIntent = here ? backup.matchIntent(text) : null;
       if (backupIntent) {
         if (backupIntent.type === 'status') {
           const s = backup.loadState();
@@ -2593,7 +2618,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       if (ghIntent) return localReply(github.format(await github.report()), 'GitHub', 'code', 'github:report');
 
       // Forja Studio ("abre forja", "cierra forja").
-      const forjaIntent = plain ? forja.matchIntent(text) : null;
+      const forjaIntent = here ? forja.matchIntent(text) : null;
       if (forjaIntent) {
         let note;
         try { note = forjaIntent.type === 'start' ? forja.describe(await forja.start()) : (forja.stop() ? 'Forge Studio cerrado.' : 'Forge Studio no estaba abierto.'); } catch (e) { note = `No pude abrir Forge Studio: ${e.message}`; }
@@ -2601,7 +2626,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       }
 
       // "Avísame cuando termine la descarga / se cierre X": vigila y manda push al terminar.
-      const watchIntent = plain ? watcher.matchIntent(text) : null;
+      const watchIntent = here ? watcher.matchIntent(text) : null;
       if (watchIntent) {
         let note;
         try {
@@ -2615,7 +2640,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       }
 
       // Órdenes de energía ("modo ahorro", "me voy", "apaga la pantalla"): directo, sin IA.
-      const intent = !attachments.length && !body.engine ? power.matchIntent(text) : null;
+      const intent = here ? power.matchIntent(text) : null;
       if (intent) {
         let note;
         try { note = await doPowerAction(intent.type, intent.value); } catch (e) { note = `No pude hacerlo: ${e.message}`; }
@@ -2625,7 +2650,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       }
 
       // Modo Reunión ("iniciar reunión", "terminar reunión", "estado de la reunión"): captura WASAPI + Whisper + resumen.
-      const meetIntent = !attachments.length && !body.engine && meetingManager ? meeting.matchIntent(text) : null;
+      const meetIntent = here && meetingManager ? meeting.matchIntent(text) : null;
       if (meetIntent) {
         if (meetIntent.type === 'start' || meetIntent.type === 'status') {
           let note;
@@ -2697,7 +2722,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       }
 
       // Navegador: abrir sitios, pantalla completa y elegir videos, sin IA y verificado en la página.
-      const webIntent = !attachments.length && !body.engine ? matchWebIntent(text) : null;
+      const webIntent = here ? matchWebIntent(text) : null;
       if (webIntent) {
         const t0 = Date.now();
         let note;
@@ -2711,7 +2736,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
 
       let instant = null;
       let instantEngine = 'PC';
-      if (!attachments.length && !body.engine) {
+      if (here) {
         if (router.isGpuQuestion(text)) instant = gpu.describe(await gpu.once());
         else if (router.isQuotaQuestion(text)) {
           instantEngine = 'Cuota';
@@ -2744,8 +2769,31 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: updated.title, engine: instantEngine, task: 'pc' });
       }
 
-      if (!attachments.length && !body.engine) {
+      if (here) {
         const fp = await fastPath.tryFastPath(text, { useLocalFallback: true, chatId }).catch(() => null);
+        // Levantar un servidor o correr pruebas tarda: queda como tarea en curso, con su botón de detener.
+        if (fp?.slow) {
+          const job = { id: jobId, chatId, chatTitle: chat.title, status: 'queued', engine: 'Fast-Path', task: 'pc', reason: '0 tokens', text: promptText, message: '', actions: [fp.action], partial: '', step: fp.message, createdAt: Date.now() };
+          chatJobs.set(jobId, job);
+          job.taskId = enqueueTask({
+            title: fp.message, engine: 'Fast-Path', chatId,
+            onCancel: () => { job.status = 'cancelled'; job.step = ''; job.message = 'Cancelado de la cola.'; },
+            runFn: async () => {
+              job.status = 'running';
+              job.startedAt = Date.now();
+              job.ctl = {};
+              signal(job);
+              return fp.slow(job.ctl).catch((e) => ({ ok: false, message: `No pude hacerlo: ${e.message}` }));
+            },
+            onDone: (r) => {
+              if (!brain.getChat(chatId)) { job.status = 'cancelled'; job.step = ''; return; }
+              const { chat: updated } = brain.appendChatTurn(chatId, { q: promptText, a: r.message, engine: 'Fast-Path', task: 'pc', actions: [fp.action] });
+              Object.assign(job, { chatTitle: updated.title, message: r.message, ms: Date.now() - job.startedAt, step: '', status: 'done' });
+              if (!job.stopped) pushChatDone(chatId, updated.title, r.message, { fromPc: isLocalDesktop(req), ms: job.ms });
+            }
+          });
+          return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: chat.title, engine: 'Fast-Path', task: 'pc' });
+        }
         if (fp) {
           const { chat: updated } = brain.appendChatTurn(chatId, { q: promptText, a: fp.message, engine: 'Fast-Path', task: 'pc', actions: [fp.action] });
           chatJobs.set(jobId, { id: jobId, chatId, chatTitle: updated.title, status: 'done', engine: 'Fast-Path', task: 'pc', reason: '0 tokens (<1s)', text: promptText, message: fp.message, actions: [fp.action], partial: '', step: '', ms: fp.ms, createdAt: Date.now() });
@@ -2753,7 +2801,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         }
       }
 
-      const quickAct = !attachments.length && !body.engine ? actions.matchQuickAction(text) : null;
+      const quickAct = here ? actions.matchQuickAction(text) : null;
       if (quickAct) {
         const t0 = Date.now();
         let note;
@@ -2767,7 +2815,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       }
 
       // "Pásame el documento X": se resuelve buscando en disco, sin gastar tokens.
-      if (!attachments.length && !body.engine && router.isPlainFileRequest(text)) {
+      if (here && router.isPlainFileRequest(text)) {
         const hits = router.findFiles(text, FILE_ROOTS()).filter((h) => isAllowedPath(h.path, allowedRoots) && !BLOCKED_FILES.test(h.path));
         if (hits.length) {
           const best = hits.length === 1 || hits[0].score > hits[1].score ? [hits[0]] : hits.slice(0, 6);
@@ -2780,7 +2828,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       }
 
       // "Resúmeme el documento X" sin adjuntar: se ubica en disco y se adjunta solo (1 turno en vez de 5-6 pasos de búsqueda).
-      if (!attachments.length && router.classify(promptText) === 'summary') {
+      if (!attachments.length && !targetNode && router.classify(promptText) === 'summary') {
         const docHits = router.findFiles(promptText, FILE_ROOTS())
           .filter((h) => /[.](pdf|docx?|pptx?|xlsx?|csv|txt|md)$/i.test(h.path) && isAllowedPath(h.path, allowedRoots) && !BLOCKED_FILES.test(h.path));
         if (docHits.length === 1 || (docHits.length > 1 && docHits[0].score > docHits[1].score)) attachments.push(docHits[0].path);
@@ -2918,6 +2966,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
             turnActions.push(`read_docs: ${docs.map((d) => path.basename(d)).join(', ')}`);
             job.step = '';
           }
+          const tracker = selfReview.createTracker();
           const execHooks = {
             chatId,
             task: route.task,
@@ -2926,8 +2975,9 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
             onSwitch: (model, why) => { job.engine = model; job.reason = why; signal(job); },
             getDelta: (sinceSeq) => brain.deltaChatContext(chatId, sinceSeq),
             onDelta: (t) => { job.partial = t; job.step = ''; signal(job); },
-            onTool: (name, state, detail, fullCmd) => {
+            onTool: (name, state, detail, fullCmd, file) => {
               signal(job);
+              if (state === 'DONE') tracker.tool(name, file, fullCmd);
               if (state === 'DONE' && fullCmd) (job.commands ||= []).push(fullCmd);
               job.step = state === 'ACTIVE' ? name : '';
               job.stepDetail = state === 'ACTIVE' ? detail : '';
@@ -2964,6 +3014,20 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
             if (contReply && !/^Error:/i.test(contReply)) {
               firstReply = stalledNoTools ? contReply : `${firstReply}\n\n${contReply}`.trim();
             }
+          }
+          // Cambió archivos y no los comprobó: una vuelta de revisión antes de entregar. Si ya lo hizo, no se agrega nada.
+          const gap = job.stopped ? null : selfReview.missing(tracker, firstReply);
+          if (gap) {
+            job.step = 'Revisando mi trabajo…';
+            job.partial = '';
+            signal(job);
+            turnActions.push('revisión propia');
+            const prompt2 = buildChatPrompt(promptText, [], chatId);
+            prompt2.message = selfReview.reviewPrompt({ request: promptText, reply: firstReply, gap });
+            const reviewed = await executeWithEngine(job.engine || engine, prompt2, PROYECTOS_DIR, execHooks).catch(() => '');
+            // Si la revisión falla o se corta, vale la primera respuesta, avisando que quedó sin comprobar.
+            const usable = reviewed && !/^(?:Error\b|No pude completar|Listo\.$|Lo detuve a los)/i.test(reviewed.trim());
+            firstReply = usable ? reviewed : `${firstReply}\n\nNo alcancé a comprobar el resultado.`;
           }
           return firstReply;
         },

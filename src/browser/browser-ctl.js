@@ -5,7 +5,7 @@
  *   status | tabs | open <url> | focus <tabId> | close <tabId>
  *   snapshot [tabId] | click <refOrText> [tabId] | type <ref> <texto> [--enter] [--keep]
  *   select <ref> <valor> | scroll <down|up|top|bottom> [px] [tabId] | key <Enter|Escape|...> [ref]
- *   download <refOrUrl> [tabId] | screenshot [tabId] | vista <url> [--anchos 390,1280] | back | forward | reload
+ *   download <refOrUrl> [tabId] | screenshot [tabId] | vista <url|archivo.html> [--anchos 390,1280] | back | forward | reload
  *   open <url> [--new] (reutiliza la pestaña del sitio) | fullscreen [tabId] [--exit] | yt-videos [n] [--query texto]
  *   do "click c3" "type c5 texto" "key Enter" [--tab N] (varias acciones, un solo estado al final)
  *   fill "Etiqueta=valor" ... [--tab N] (llena un formulario por etiquetas; no lo envía)
@@ -14,6 +14,25 @@
  */
 const fs = require('fs');
 const path = require('path');
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2' };
+
+/** Para mirar un archivo local: lo sirve solo en este PC, en un puerto libre y mientras dura la captura. null si es una URL. */
+async function serveFile(target) {
+  if (/^https?:/i.test(target)) return null;
+  const file = path.resolve(/^file:/i.test(target) ? require('url').fileURLToPath(target) : target);
+  if (!/\.html?$/i.test(file) || !fs.existsSync(file)) throw new Error(`No encontré la página ${file}`);
+  const root = path.dirname(file);
+  const server = require('http').createServer((req, res) => {
+    let full = '';
+    try { full = path.join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname)); } catch {}
+    const type = MIME[path.extname(full).toLowerCase()];
+    if (!type || !full.startsWith(root + path.sep)) { res.writeHead(404); return res.end(); }
+    fs.readFile(full, (err, buf) => { res.writeHead(err ? 404 : 200, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(err ? '' : buf); });
+  });
+  await new Promise((ok, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok); });
+  return { url: `http://127.0.0.1:${server.address().port}/${encodeURIComponent(path.basename(file))}`, close: () => { server.close(); server.closeAllConnections(); } };
+}
 
 const RAW_ARGS = process.argv.slice(2);
 let CLI_REMOTE_URL = '';
@@ -419,9 +438,10 @@ async function main() {
   } else if (cmd === 'vista') {
     // vista <url> [--anchos 390,1280] [--partes 3]: cómo se ve en celular y escritorio, sin cambiar tu pestaña.
     const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : '');
-    if (!args[1]) throw new Error('Uso: vista <url> [--anchos 390,1280] [--partes 3]');
-    params = { url: args[1], widths: (opt('--anchos') || '390,1280').split(',').map(Number), maxParts: Number(opt('--partes')) || 3 };
-    const { data: d } = await call('/api/ext/exec', 'POST', { action: 'views', params });
+    if (!args[1]) throw new Error('Uso: vista <url o archivo.html> [--anchos 390,1280] [--partes 3]');
+    const local = await serveFile(args[1]);
+    params = { url: local?.url || args[1], widths: (opt('--anchos') || '390,1280').split(',').map(Number), maxParts: Number(opt('--partes')) || 3 };
+    const { data: d } = await call('/api/ext/exec', 'POST', { action: 'views', params }).finally(() => local?.close());
     let bad = 0;
     for (const v of d.views) {
       const issues = [v.overflow && `se sale a lo ancho (${v.wide.join(', ') || 'sin elemento claro'})`, v.broken.length && `imágenes rotas: ${v.broken.join(', ')}`].filter(Boolean);
@@ -430,6 +450,7 @@ async function main() {
       for (const f of v.files) console.log(`  ${f}`);
     }
     console.log(d.errors.length ? `Consola: ${d.errors.join(' | ')}` : 'Consola: sin errores');
+    console.log(`Medir no es mirar: abre las ${d.views.reduce((n, v) => n + v.files.length, 0)} imágenes en un solo turno antes de decir que quedó bien.`);
     if (bad) process.exitCode = 1;
     return;
   } else if (cmd === 'screenshot') {

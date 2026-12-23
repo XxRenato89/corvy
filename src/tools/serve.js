@@ -87,12 +87,26 @@ async function status(only) {
   for (const p of ports) console.log(`${(await responds(p)) ? 'ARRIBA' : 'CAÍDO '} http://localhost:${p}/ · ${reg[p]?.dir || '?'}`);
 }
 
+// Windows reutiliza los PID: el registrado solo se cierra si ese proceso partió cuando lo lanzamos.
+function stillOurs({ pid, startedAt }) {
+  try {
+    const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${Number(pid)} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`], { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return Math.abs(Date.parse(out.trim()) - Date.parse(startedAt)) < 60000;
+  } catch { return false; }
+}
+
+/** Puertos registrados de los servidores levantados desde una carpeta o sus subcarpetas. */
+function serversOf(dir, reg = load()) {
+  const root = path.resolve(dir).toLowerCase();
+  return Object.keys(reg).filter((p) => { const d = path.resolve(reg[p].dir || '').toLowerCase(); return d === root || d.startsWith(root + path.sep); });
+}
+
 function down(port) {
   // El PID que escucha en el puerto (el de cmd.exe registrado puede ya no ser el padre real).
   const out = execFileSync('netstat', ['-ano', '-p', 'TCP'], { encoding: 'utf8', windowsHide: true });
   const pids = new Set(out.split(/\r?\n/).filter((l) => new RegExp(`:${port}\\s.*LISTENING`).test(l)).map((l) => l.trim().split(/\s+/).pop()));
   const reg = load();
-  if (reg[port]?.pid) pids.add(String(reg[port].pid));
+  if (reg[port]?.pid && stillOurs(reg[port])) pids.add(String(reg[port].pid));
   for (const pid of pids) { try { execFileSync('taskkill', ['/PID', pid, '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch {} }
   delete reg[port];
   save(reg);
@@ -112,6 +126,9 @@ function selftest() {
   assert.deepStrictEqual(detect(tmp), { cmd: 'python -m http.server 4399 --bind 127.0.0.1', port: 4399 });
   assert.strictEqual(detect(tmp, 8080).port, 8080);
   fs.rmSync(tmp, { recursive: true, force: true });
+  const reg = { 3000: { dir: path.join(tmp, 'App', 'web') }, 3001: { dir: path.join(tmp, 'App2') } };
+  assert.deepStrictEqual(serversOf(path.join(tmp, 'app'), reg), ['3000'], 'App2 no es App');
+  assert.strictEqual(stillOurs({ pid: process.pid, startedAt: '2020-01-01T00:00:00Z' }), false, 'PID reutilizado');
   console.log('selftest OK');
 }
 
@@ -149,4 +166,4 @@ if (require.main === module) {
     process.exit(1);
   });
 }
-module.exports = { detect, responds };
+module.exports = { detect, responds, serversOf };

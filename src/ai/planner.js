@@ -24,7 +24,10 @@ const writeJson = (f, obj) => {
 };
 
 // Señales 0-tokens de tarea compuesta multi-paso.
-const MULTI_STEP_RE = /\b(y\s+(luego|despu[eé]s|tambi[eé]n|adem[aá]s|revisa|arregla|corrige|publica|sube|haz\s+push|deploy|verifica|testea|crea|env[ií]a|contin[uú]a|mu[eé]stra\w*)|paso\s+a\s+paso|paso\s+por\s+paso|misi[oó]n\s*1\b|prepara\s+(el\s+)?(release|deploy|lanzamiento|entregable)|audita\s+y\s+|crea\s+(una?\s+)?(app|web|landing|proyecto|sistema)\b)/i;
+// Un plan reparte pasos en frío entre especialistas y tarda minutos (mediana 141 s contra 25 s de un pedido directo).
+// Solo se arma si lo piden o si es un proyecto nuevo; «haz X y luego revisa Y» lo hace Corvy de corrido.
+const PLAN_REQUEST_RE = /\b(misi[oó]n\s*1\b|por\s+misiones|con\s+especialistas|(?:arma|haz|hazme|prepara|crea)\s+(?:un\s+)?plan\s+y\s+(?:luego\s+)?(?:s[ií]guelo|ejec[uú]talo|hazlo|c[uú]mplelo)|(?:crea|hazme|desarrolla|construye)\s+(?:una?\s+)?(?:app|aplicaci[oó]n|proyecto|sistema)\b)/i;
+const STEP_HEADING_RE = /^(?:misi[oó]n|paso|punto|fase|etapa)\s+\d/i;
 const SIMPLE_SKIP_RE = /^(hola|buenas|gracias|ok|listo|continua|qu[eé]\s+hora|sube|baja|silencia|pausa|abre\s+\S+$|pon\s+m[uú]sica)/i;
 // Solo acciones externas realmente irreversibles piden permiso; desarrollo local, ediciones de código, pruebas y diseño corren autónomos.
 const SENSITIVE_BASE_RE = /\b(git\s+push\b|env[ií]a\w*\s+(un\s+)?(correo|mail|whatsapp|mensaje)\s+a\b|transferir\s+dinero|realizar\s+pago)\b/i;
@@ -306,21 +309,10 @@ function shouldPlan(rawText) {
   if (t.length < 28 || SIMPLE_SKIP_RE.test(t) || isTalk(t)) {
     return { plan: false, waitApproval: false, goal: t };
   }
-  if (MULTI_STEP_RE.test(t)) {
-    return { plan: true, waitApproval: false, goal: t };
-  }
-  // También detecta si mezcla >= 2 dominios de especialistas en una sola petición.
-  const domains = [
-    /\b(seguridad|audita|rls|secretos|vulnerab)/i,
-    /\b(qa|links\s+rotos|capturas|inspector|revisa\s+la\s+web)/i,
-    /\b(base\s+de\s+datos|sql|supabase|postgres|migraci[oó]n)/i,
-    /\b(optimiza\w*\s+im[aá]genes|webp|pixel)/i,
-    /\b(informe|excel|pdf|entregable)/i,
-    /\b(deploy|publica|push|render|vercel)/i
-  ];
-  const hits = domains.filter((re) => re.test(t)).length;
-  if (hits >= 2) return { plan: true, waitApproval: false, goal: t };
-  return { plan: false, waitApproval: false, goal: t };
+  // Pasos que el usuario ya numeró: dos "Paso N:" o una lista de cuatro o más. Una lista más corta se hace directo.
+  const steps = extractExplicitSteps(t)?.steps || [];
+  const listed = steps.length >= 4 || (steps.length >= 2 && STEP_HEADING_RE.test(steps[0].title));
+  return { plan: listed || PLAN_REQUEST_RE.test(t), waitApproval: false, goal: t };
 }
 
 function loadMissions() {
@@ -1670,8 +1662,9 @@ async function selftest() {
     assert.strictEqual(shouldPlan('sube el volumen').plan, false);
     assert.strictEqual(shouldPlan('/plan revisa MiProyecto').plan, true);
     assert.strictEqual(shouldPlan('/plan revisa MiProyecto').waitApproval, true);
-    assert.strictEqual(shouldPlan('revisa seguridad de MiProyecto y luego haz QA de la web').plan, true);
-    assert.strictEqual(shouldPlan('revisa seguridad de MiProyecto y luego haz QA de la web').waitApproval, false);
+    // Pedidos reales que antes se volvían plan y tardaban minutos: se hacen de corrido.
+    for (const t of ['revisa seguridad de MiProyecto y luego haz QA de la web', 'Commit y Push y revisa a ver si se subió', 'Podrías abrir Apple connect y revisar si aceptaron las apps?', 'Revisa mas detalles y luego commitea y push', 'Haz esto:\n1. corrige el título\n2. cambia el color\n3. súbelo', 'genera el mensaje con un resumen del paso a paso']) assert.strictEqual(shouldPlan(t).plan, false, t);
+    for (const t of ['Paso 1: audita la seguridad\nPaso 2: corrige lo grave', 'Haz:\n1. crea la base\n2. crea la API\n3. crea la web\n4. publica', 'crea una app de reservas para la barbería', 'arma un plan y ejecútalo para migrar la base']) assert.deepStrictEqual([shouldPlan(t).plan, shouldPlan(t).waitApproval], [true, false], t);
 
     assert.strictEqual(shouldPlan('No necesitas un plan para esto, hazlo rapido y luego verifica todo local').plan, false);
     assert.strictEqual(shouldPlan('• ¿Quién es el de lentes? → Benjamín\n• ¿Quién tiene tatuaje? → Hans y luego revisa').plan, false);

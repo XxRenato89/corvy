@@ -81,7 +81,11 @@ const APP_ALIASES = {
   league: ['leagueclientux', 'league of legends'],
   valo: ['valorant'],
   riot: ['riotclientux', 'riot client'],
-  vsc: ['visual studio code', 'code']
+  vsc: ['visual studio code', 'code'],
+  'anti gravity': ['antigravity'],
+  'anti curvy': ['antigravity'],
+  anticurvy: ['antigravity'],
+  'editor de codigo': ['visual studio code', 'code']
 };
 
 const BROWSER_PROC_RE = /^(?:chrome|brave|msedge|firefox|opera|vivaldi|arc)$/;
@@ -417,6 +421,22 @@ async function findApp(query) {
       }
     }
   }
+  // Mal dictado o con una letra cambiada ("after burner", "after werner" = MSI Afterburner): solo si hay un único parecido.
+  if (!best) {
+    const flat = q.replace(/[^a-z0-9]/g, '');
+    const max = flat.length >= 8 ? 2 : 1;
+    if (flat.length >= 5) {
+      const near = [];
+      for (const app of apps) {
+        const words = norm(app.name).split(/[^a-z0-9]+/).filter((w) => w.length >= 5);
+        const dist = Math.min(...[norm(app.name).replace(/[^a-z0-9]/g, ''), ...words].map((w) => editDistance(flat, w)));
+        if (dist <= max) near.push({ app, dist });
+      }
+      near.sort((a, b) => a.dist - b.dist || a.app.name.length - b.app.name.length);
+      // "MSI Afterburner" y "MSI Afterburner skin format reference" son la misma app; dos nombres distintos son una duda.
+      if (near.length && near.every((x) => x.dist > near[0].dist || norm(x.app.name).startsWith(norm(near[0].app.name)))) best = { ...near[0].app, score: 75 };
+    }
+  }
 
   return best;
 }
@@ -441,6 +461,7 @@ module.exports = {
   isBrowserProcess,
   editDistance,
   // Solo pruebas: fija la lista de ventanas sin consultar al daemon.
+  _setAppsForTest(apps) { state.apps = apps; state.appsAt = Date.now() + 1e12; },
   _setWindowsForTest(wins) { state.windows = wins; state.windowsAt = Date.now() + 1e12; },
   refreshWindows,
   getWindows,

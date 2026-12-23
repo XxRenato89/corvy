@@ -41,7 +41,7 @@ function matchWebIntent(text) {
   }
   if (compound) return null;
 
-  if (/\bpantalla completa\b|\bfull ?screen\b/.test(t)) {
+  if (/\bpantalla completa\b|\bfull ?screen\b/.test(t) && !/^(?:abre|abreme|abrir|lanza|ejecuta|inicia)\b/.test(t)) {
     return { type: 'fullscreen', exit: /\b(sal|salir|salte|quita|quitar|saca|sacar|cierra|deja)\b/.test(t) };
   }
 
@@ -66,5 +66,6 @@ if (require.main === module) {
   assert.strictEqual(matchWebIntent('abre el informe de redes'), null, 'no es un sitio conocido');
   assert.strictEqual(matchWebIntent('cómo pongo pantalla completa en el juego'), null, 'pregunta, no orden');
   assert.strictEqual(matchWebIntent('¿Qué es la pantalla completa?'), null, 'pregunta con signos');
+  assert.strictEqual(matchWebIntent('abre valorant en pantalla completa'), null, 'es la app, no el navegador');
   console.log('OK web-intents.js');
 }

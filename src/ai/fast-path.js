@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const pcDaemon = require('../pc/pc-daemon');
 const pcCache = require('../pc/pc-cache');
+const launcher = require('../pc/launcher');
 
 let DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const dataFile = (name) => path.join(DATA_DIR, name);
@@ -21,6 +22,8 @@ const QUESTION_RE = /^(?:como|que|por\s*que|porque|cuando|donde|cual(?:es)?|cuan
 // Conectores entre órdenes: "cierra discord y abre spotify", "abre chrome, luego mueve chrome al monitor 2".
 const CLAUSE_SPLIT_RE = /\s*,\s*(?:y\s+)?(?:luego\s+|despu[eé]s\s+)?|\s+y\s+(?:luego|despu[eé]s)\s+|\s+(?:luego|despu[eé]s)\s+|\s+y\s+/;
 const MAX_CLAUSES = 4;
+// Lo que tarda o necesita un "sí" va siempre solo, no dentro de una cadena de órdenes.
+const NOT_IN_SEQUENCE = new Set(['power', 'server_up', 'server_down', 'script', 'restart_corvy', 'help']);
 // "esto", "esta ventana", "la actual": la última ventana en primer plano que no es de Corvy.
 const ACTIVE = '@active';
 const DEICTIC_RE = /^(?:esto|esta|este|eso|esa|ese|aquello|lo\s+actual|(?:esta|esa)\s+(?:ventana|app|aplicacion|pestana\s+de\s+windows)|ventana\s+(?:actual|activa)|(?:la\s+)?actual|(?:la\s+)?activa|(?:la\s+)?ventana|lo\s+que\s+(?:tengo|estoy\s+viendo)(?:\s+abierto)?)$/;
@@ -47,7 +50,12 @@ const toNum = (s) => Math.min(100, NUM_WORDS[s] ?? Number(s));
 const COURTESY_RE = /^(?:me\s+)?(?:puedes|podrias|podr[ií]as|quiero\s+que|necesito\s+que|por\s+favor)\s+/i;
 function cleanOrder(raw) {
   let t = String(raw || '').trim().replace(/^(?:(?:oye|hola|hey|ok)[\s,]+)?corvy\b[\s,.:;!]*/i, '');
-  t = t.replace(/[\s,]*\bpor\s+favor\b\s*([?.!]*)$/i, '$1');
+  t = t.replace(/^(?:y\s+)?(?:(?:ahora|tambi[eé]n)\s+)?en\s+(?:el|mi|este)\s+(?:pc|computador)\s*,?\s+(?=\p{L})/iu, '');
+  // Muletillas y "en el pc" al final: "abre spotify en el pc porfa, nada más". "En el PC de X" es otro equipo y se queda.
+  for (let prev = ''; prev !== t;) {
+    prev = t;
+    t = t.replace(/[\s,]+(?:por\s+favor|porfa(?:vor(?:cito)?|s)?|gracias|al\s?tiro|(?:y\s+)?nada\s+m[aá]s|no\s?m[aá]s|en\s+(?:el|mi|este)\s+(?:pc|computador))\s*([?.!]*)$/i, '$1');
+  }
   const bare = t.replace(/^[¿¡\s]+/, '');
   if (COURTESY_RE.test(bare)) t = bare.replace(COURTESY_RE, '').replace(/[?!.\s]+$/, '');
   return t.trim();
@@ -93,12 +101,14 @@ function parseMonitorMode(rawMode) {
   return null;
 }
 
+// "en el PC de Juan", "en el otro computador", "en mi celular": la orden no es para este equipo.
+const OTHER_PC_RE = /\ben\s+(?:el|la|mi|su|un)\s+(?:otr[oa]\s+(?:pc|equipo|computador|notebook)|(?:pc|equipo|computador|notebook)\s+de(?:l)?\s+\S+|celular|telefono)\b/;
+
 function loadCustomScenes() {
   try {
-    if (fs.existsSync(SCENES_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(SCENES_PATH, 'utf8'));
-      if (parsed && typeof parsed === 'object') return parsed;
-    }
+    // Escenas propias: { "estudio": [{ "cmd": "media", "args": { "key": "mute" } }] }
+    const parsed = readJsonSafe(dataFile('fast-scenes.json'), null);
+    if (parsed && typeof parsed === 'object') return parsed;
   } catch {}
   return {};
 }
@@ -128,7 +138,8 @@ function matchFastPath(rawText) {
   const low0 = norm(t);
 
   // Alias aprendidos (data/fast-aliases.json): frase exacta del usuario -> orden canónica.
-  const alias = lookupAlias(low0);
+  // Un sitio enseñado ("aprende que mihosting significa abre cpanel.mihosting.cl") también vale con el verbo: "abre mihosting".
+  const alias = lookupAlias(low0) || openAlias(low0);
   if (alias && alias !== low0) {
     const m = matchFastPath(alias);
     if (m) return { ...m, alias: true };
@@ -151,6 +162,8 @@ function matchFastPath(rawText) {
   if (/^(?:que\s+ventanas\s+(?:estan|hay|tengo)\s+abiertas|lista\s+(?:las\s+)?ventanas|ventanas\s+abiertas|apps\s+abiertas)[.!]?$/.test(stripped)) {
     return { intent: 'list_windows' };
   }
+  if (OTHER_PC_RE.test(stripped)) return null; // "en el PC de Ana": eso no es este equipo
+  if (launcher.parse(stripped)?.kind === 'help') return { intent: 'launch', kind: 'help' };
   if (QUESTION_RE.test(stripped)) return null;
   if (MULTI_STEP_RE.test(low0)) return null;
   const clean = t.replace(/[¿?]+/g, '').trim();
@@ -171,10 +184,19 @@ function matchFastPath(rawText) {
         else if (steps[i - 1]?.intent === 'close_app' && lastVerb && looksLikeBareName(p)) m = matchSingle(`${lastVerb} ${p}`);
         steps.push(m);
       });
-      if (steps.every((m) => m && !['needs_confirm', 'list_windows', 'close_all'].includes(m.intent))) {
+      if (steps.every((m) => m && !['needs_confirm', 'list_windows', 'close_all'].includes(m.intent) && !NOT_IN_SEQUENCE.has(m.kind))) {
         return { intent: 'sequence', steps };
       }
     }
+    // "abre spotify, discord y steam": al ejecutar se comprueba que existan todas; si no, decide el modelo.
+    const many = clean.match(/^(?:abre|[aá]breme|abrir|lanza|inicia)\s+(.+)$/i);
+    if (many && parts.length <= MAX_CLAUSES && parts.slice(1).every(looksLikeBareName)) {
+      const targets = [cleanTarget(many[1].split(new RegExp(CLAUSE_SPLIT_RE.source, 'i'))[0]), ...parts.slice(1).map(cleanTarget)];
+      if (targets.every((x) => x && x !== ACTIVE && !FILE_OR_URL_RE.test(norm(x)))) return { intent: 'open_many', targets };
+    }
+    // "googlea perros y gatos": el "y" es parte de la búsqueda, salvo que siga otra orden.
+    const search = launcher.parse(clean);
+    if (search?.search && !parts.slice(1).some((p) => PC_VERB_RE.test(norm(p)))) return { ...search };
     // Un "y" dentro de un nombre ("abre Tom y Jerry") puede ser una sola orden; si no, al LLM.
     if (clean.length > 110) return null;
     const single = matchSingle(clean);
@@ -223,6 +245,9 @@ function matchSingle(t) {
 
   const sceneMatch = matchScene(low);
   if (sceneMatch) return sceneMatch;
+
+  const launch = launcher.parse(t);
+  if (launch) return launch;
 
   // 1. Nivel exacto y brillo
   const levelM = low.match(new RegExp(`^(?:pon|poner|ponme|deja|sube|subir|baja|bajar|ajusta)(?:\\s+el)?\\s+(volumen|brillo)(?:\\s+de\\s+(?:la\\s+)?pantalla)?\\s+(?:al?|en)\\s+(?:el\\s+)?${NUM_RE}\\s*(?:%|por\\s*ciento)?[.!]?$`));
@@ -313,10 +338,13 @@ function matchSingle(t) {
   }
 
   // 6. Abrir app
-  const openM = t.match(/^(?:abre|abrir|lanza|lanzar|inicia|iniciar|ejecuta|ejecutar)\s+(.{2,40})[.!]?$/i);
+  const openM = t.match(/^(?:abre|[aá]breme|abrir|lanza|lanzar|inicia|iniciar|ejecuta|ejecutar)\s+(.{2,40})[.!]?$/i);
   if (openM) {
-    const target = cleanTarget(openM[1].replace(/^(?:la\s+app\s+(?:de\s+)?|el\s+programa\s+(?:de\s+)?)/i, ''));
-    if (target && !FILE_OR_URL_RE.test(norm(target)) && !/\b(otra|nueva)\s+ventana\b/i.test(norm(target))) {
+    const target = cleanTarget(openM[1]
+      .replace(/^(?:la\s+app\s+(?:de\s+)?|el\s+programa\s+(?:de\s+)?)/i, '')
+      // "una ventana cmd visible", "otra terminal": la consola de siempre.
+      .replace(/^(?:(?:un|una|otr[oa])\s+)?(?:nuev[oa]\s+)?(?:ventana\s+(?:de\s+)?)?(cmd|powershell|terminal|consola)(?:\s+(?:nuev[oa]|visible))*[.!]?$/i, '$1'));
+    if (target && !FILE_OR_URL_RE.test(norm(target)) && !/\b(otra|nueva)\s+ventana\b|\bsesion\b|^(?:pip|npm|npx|git|python|node)\s/i.test(norm(target))) {
       return { intent: 'open_app', target };
     }
   }
@@ -395,6 +423,11 @@ function lookupAlias(text) {
   if (!key) return null;
   const a = loadAliases();
   return typeof a[key] === 'string' ? a[key] : null;
+}
+function openAlias(low) {
+  const m = low.match(/^(?:abre|abreme|abrir|ve\s+a|entra\s+a)\s+(?:el\s+|la\s+)?(.{2,60})$/);
+  const order = m && lookupAlias(m[1]);
+  return order && /^(?:abre|abreme|abrir|ve\s+a|entra\s+a)\s/i.test(norm(order)) ? order : null;
 }
 function saveAlias(phrase, order) {
   const key = aliasKey(phrase);
@@ -548,7 +581,7 @@ function takePendingConfirm(chatId) {
   pendingConfirms.delete(key);
   return p && p.expires > Date.now() ? p : null;
 }
-const CONFIRM_YES_RE = /^(?:si|sip|sii+|dale|ok|okay|confirmo|confirmado|hazlo|adelante|de\s+una|ya|claro|cierralas|cierralos|cierra(?:las|los)?(?:\s+todas?)?)(?:\s*,?\s*(?:si|dale|cierralas|cierralos|todas?|por\s+favor|porfa))*[.!]*$/;
+const CONFIRM_YES_RE = /^(?:si|sip|sii+|dale|ok|okay|confirmo|confirmado|hazlo|adelante|de\s+una|ya|claro|apagal[oa]|reinicial[oa]|suspendel[oa]|cierralas|cierralos|cierra(?:las|los)?(?:\s+todas?)?)(?:\s*,?\s*(?:si|dale|cierralas|cierralos|apagal[oa]|reinicial[oa]|suspendel[oa]|todas?|por\s+favor|porfa))*[.!]*$/;
 const CONFIRM_NO_RE = /^(?:no|nop|nada|cancela(?:r|lo)?|dejalo|deja(?:las|los)?|mejor\s+no|olvidalo|no\s+(?:las\s+)?cierres)(?:\s*,?\s*(?:gracias|mejor\s+no|cancela|por\s+favor|porfa))*[.!]*$/;
 
 /**
@@ -565,6 +598,7 @@ async function resolvePendingConfirm(chatId, text) {
   const pending = takePendingConfirm(chatId);
   if (!yes && !no) return null;
   if (!pending) return yes ? { ok: false, action: 'pc.confirm:expired', message: 'La confirmación ya venció (2 min). Pídemelo de nuevo y te muestro la lista actualizada.' } : null;
+  if (pending.kind === 'power') return no ? { ok: true, action: 'pc.power:no', message: 'Listo, lo dejo encendido.' } : launcher.doPower(pending.order);
   if (no) return { ok: true, action: 'pc.close_all:cancel', message: 'Listo, no cerré nada.' };
   if (pending.kind !== 'close_all') return null;
   const live = await pcCache.getWindows({ maxAgeMs: 0 });
@@ -697,6 +731,9 @@ async function executeFastPath(match) {
         pcCache.invalidateWindows();
         if (r.ok) return { ok: true, action: 'pc.focus', message: `${openWin.process} ya estaba abierto; lo traje al frente.` };
       }
+      // Un sitio conocido ("abre render") gana a una app que solo se parece.
+      const site = (!app || app.score < 80) && launcher.siteUrl(match.target);
+      if (site) return launcher.execute({ kind: 'url', url: site, name: match.target });
       if (!app) {
         // Si no está en el índice de apps, dejamos que el flujo normal/LLM decida (podría ser un sitio web o comando).
         return null;
@@ -705,6 +742,32 @@ async function executeFastPath(match) {
       pcCache.invalidateWindows();
       if (!r.ok) return { ok: false, action: 'pc.launch', message: r.error || `No pude abrir ${app.name}.` };
       return { ok: true, action: 'pc.launch', message: `Abrí ${app.name}.` };
+    }
+
+    case 'open_many': {
+      const found = [];
+      for (const target of match.targets) {
+        const app = await pcCache.findApp(target);
+        const url = (!app || app.score < 80) && launcher.siteUrl(target);
+        if (!url && !(app && app.score >= 70)) return null; // falta una: no abre nada a medias
+        found.push({ app, url, target });
+      }
+      const opened = [], failed = [];
+      for (const x of found) {
+        const r = x.url ? await launcher.execute({ kind: 'url', url: x.url, name: x.target }) : await pcDaemon.launch(x.app.target);
+        (r.ok ? opened : failed).push(x.url ? x.target : x.app.name);
+      }
+      pcCache.invalidateWindows();
+      return { ok: !failed.length, action: 'pc.launch:many', message: [opened.length ? `Abrí ${opened.join(', ')}.` : '', failed.length ? `No pude abrir ${failed.join(', ')}.` : ''].filter(Boolean).join(' ') };
+    }
+
+    case 'launch': {
+      const ready = match.resolved ? match : await launcher.resolve(match);
+      if (!ready) return null;
+      const r = await launcher.execute(ready);
+      pcCache.invalidateWindows();
+      if (r?.confirm) setPendingConfirm(match.chatId, r.confirm);
+      return r;
     }
 
     case 'ocr_click': {
@@ -800,7 +863,15 @@ async function executeFastPath(match) {
 
     case 'sequence': {
       const msgs = [];
+      const steps = [];
+      // Primero se comprueba que todo exista: si algo no calza, no se hace nada a medias.
       for (const step of match.steps || []) {
+        if (step.intent !== 'launch') { steps.push(step); continue; }
+        const ready = await launcher.resolve(step);
+        if (!ready) return null;
+        steps.push({ ...ready, resolved: true });
+      }
+      for (const step of steps) {
         const r = await executeFastPath(step);
         if (!r) return msgs.length ? { ok: false, action: 'pc.sequence', message: `${msgs.join('\n')}\nNo pude seguir con el resto.` } : null;
         msgs.push(r.message);
@@ -907,7 +978,7 @@ function validateLocalIntent(parsed, wins = []) {
  */
 async function classifyAmbiguousLocal(text, { wins = null, fetchImpl = fetch } = {}) {
   const t = String(text || '').trim();
-  if (!t || t.length > 90 || MULTI_STEP_RE.test(norm(t)) || QUESTION_RE.test(norm(t).replace(/^[¿¡\s]+/, ''))) return null;
+  if (!t || t.length > 90 || MULTI_STEP_RE.test(norm(t)) || QUESTION_RE.test(norm(t).replace(/^[¿¡\s]+/, '')) || OTHER_PC_RE.test(norm(t))) return null;
   if (local.available === false && !local.warming && Date.now() - local.warnedAt < 10 * 60 * 1000 && fetchImpl === fetch) return null;
   if (!local.warm && fetchImpl === fetch) { warmLocalModel().catch(() => {}); return null; }
   const t0 = Date.now();
@@ -952,7 +1023,7 @@ async function classifyAmbiguousLocal(text, { wins = null, fetchImpl = fetch } =
 async function tryFastPath(text, { useLocalFallback = false, chatId = null } = {}) {
   const t0 = Date.now();
   let match = matchFastPath(text);
-  if (match?.intent === 'close_all') match.chatId = chatId;
+  if (match?.intent === 'close_all' || match?.intent === 'launch') match.chatId = chatId;
   let via = match?.alias ? 'alias' : 'regex';
   if (!match && useLocalFallback) {
     match = await classifyAmbiguousLocal(text);
@@ -970,7 +1041,7 @@ async function tryFastPath(text, { useLocalFallback = false, chatId = null } = {
     return null;
   }
   const ms = Date.now() - t1;
-  recordStat({ intent: match.intent, via, ms, totalMs: Date.now() - t0, ok: Boolean(res.ok) });
+  recordStat({ intent: match.kind ? `${match.intent}:${match.kind}` : match.intent, via, ms, totalMs: Date.now() - t0, ok: Boolean(res.ok) });
   return { ...res, intent: match.intent, via, ms };
 }
 
@@ -1018,7 +1089,7 @@ if (require.main === module) {
 
     // Órdenes ambiguas, de archivos/código o preguntas NO deben entrar al Fast-Path
     assert.strictEqual(matchFastPath('abre el archivo informe.pdf'), null);
-    assert.strictEqual(matchFastPath('abre https://google.com'), null);
+    assert.strictEqual(matchFastPath('abre https://google.com').url, 'https://google.com');
     assert.strictEqual(matchFastPath('cómo cierro discord desde powershell?'), null);
     assert.strictEqual(matchFastPath('explica cómo cerrar discord'), null);
 
@@ -1071,6 +1142,20 @@ if (require.main === module) {
     assert.deepStrictEqual(matchFastPath('Mueve yt al otro monitor'), { intent: 'move_window', target: 'yt', mode: 'next' });
     assert.deepStrictEqual(matchFastPath('cierra el bloc de notas'), { intent: 'close_app', target: 'bloc de notas', force: false });
 
+    // Abrir y ejecutar (src/pc/launcher.js) dentro de la ruta rápida
+    const kind = (t) => { const m = matchFastPath(t); return m && (m.kind || m.intent); };
+    assert.deepStrictEqual(matchFastPath('abre spotify porfa'), { intent: 'open_app', target: 'spotify' });
+    assert.deepStrictEqual(matchFastPath('Y en el computador abre spotify, nada más'), { intent: 'open_app', target: 'spotify' });
+    assert.deepStrictEqual(matchFastPath('Abrir ventana cmd visible'), { intent: 'open_app', target: 'cmd' });
+    assert.deepStrictEqual(matchFastPath('abre spotify, discord y steam'), { intent: 'open_many', targets: ['spotify', 'discord', 'steam'] });
+    assert.strictEqual(kind('abre descargas'), 'folder');
+    assert.strictEqual(kind('¿puedes apagar el pc?'), 'power');
+    assert.strictEqual(kind('googlea perros y gatos'), 'url');
+    assert.strictEqual(kind('qué órdenes rápidas tienes?'), 'help');
+    assert.strictEqual(kind('abre discord en el monitor 2 y sube el volumen'), 'sequence');
+    for (const t of ['Inicia sesión porfa', 'Lanza el inicio de sesión ahi', 'Ejecutar Pip Install directo', 'Abrir chrome en el PC de Ana', 'cierra chrome en el otro pc',
+      'cierra discord y apaga el pc', 'abre spotify y busca una canción', 'googlea perros y abre spotify y apaga el pc']) assert.strictEqual(matchFastPath(t), null, t);
+
     // Esquema del modelo local: nada inválido se ejecuta
     const wins = [{ process: 'Discord', title: 'Discord' }, { process: 'chrome', title: 'YouTube - Google Chrome' }];
     assert.deepStrictEqual(validateLocalIntent({ intent: 'close_app', target: 'discord' }, wins), { intent: 'close_app', target: 'discord', force: false });
@@ -1098,6 +1183,10 @@ if (require.main === module) {
       assert.strictEqual(saveAlias('modo foco', 'cierra discord y silencia').ok, true);
       assert.strictEqual(matchFastPath('Modo foco!').intent, 'sequence');
       assert.strictEqual(saveAlias('hazme un sandwich', 'prepara comida').ok, false, 'solo se guardan órdenes que la ruta rápida entiende');
+      assert.strictEqual(saveAlias('mihosting', 'abre cpanel.mihosting.cl').ok, true);
+      assert.strictEqual(matchFastPath('abre mihosting').url, 'https://cpanel.mihosting.cl', 'sitio enseñado, con el verbo');
+      fs.writeFileSync(path.join(tmp, 'fast-scenes.json'), JSON.stringify({ cine: [{ cmd: 'media', args: { key: 'mute' } }] }));
+      assert.strictEqual(matchFastPath('modo cine').scene, 'cine', 'escenas propias');
       assert.ok(recordMiss('ciérrame el discord porfa'));
       assert.ok(!recordMiss('explícame la teoría de la relatividad'));
       assert.strictEqual(listMisses()[0].phrase, 'ciérrame el discord porfa');
@@ -1175,6 +1264,33 @@ if (require.main === module) {
         assert.strictEqual(await resolvePendingConfirm('c1', 'abre spotify'), null);
         assert.strictEqual(await resolvePendingConfirm('c1', 'sí'), null, 'otro mensaje descarta la pendiente');
         assert.strictEqual(daemonCalls.length, 2);
+
+        // Apagar: solo con un "sí" en ese chat; un "no" u otro mensaje lo descarta.
+        const powerCalls = [];
+        launcher.configure({ shutdown: async (a) => { powerCalls.push(a); return { ok: true }; } });
+        const off = await tryFastPath('apaga el pc porfa', { chatId: 'c9' });
+        assert.ok(off.pending && /¿Apago el PC\?/.test(off.message) && !powerCalls.length, off.message);
+        assert.strictEqual((await resolvePendingConfirm('c9', 'no')).action, 'pc.power:no');
+        assert.strictEqual(await resolvePendingConfirm('c9', 'sí'), null);
+        await tryFastPath('apaga el pc', { chatId: 'c9' });
+        assert.ok((await resolvePendingConfirm('c9', 'sí, apágalo')).ok);
+        assert.deepStrictEqual(powerCalls, [['/s', '/t', '30']]);
+
+        // Nombres mal dictados: solo si hay un único parecido.
+        pcCache._setAppsForTest(['MSI Afterburner', 'MSI Afterburner skin format reference', 'Spotify', 'Discord', 'Narrator', 'Narrador'].map((name) => ({ name, target: `C:/${name}.lnk`, kind: 'shortcut' })));
+        const app = async (q) => (await pcCache.findApp(q))?.name || null;
+        assert.strictEqual(await app('after burner'), 'MSI Afterburner');
+        assert.strictEqual(await app('after werner'), 'MSI Afterburner');
+        assert.strictEqual(await app('spotfy'), 'Spotify');
+        assert.strictEqual(await app('emulador'), null);
+        const launched = [];
+        const realLaunch = pcDaemon.launch;
+        pcDaemon.launch = async (t) => { launched.push(t); return { ok: true }; };
+        try {
+          assert.strictEqual((await executeFastPath(matchFastPath('abre spotify y discord'))).message, 'Abrí Spotify, Discord.');
+          assert.strictEqual(await executeFastPath(matchFastPath('abre Tom y Jerry')), null);
+          assert.strictEqual(launched.length, 2, 'si falta una app, no abre ninguna');
+        } finally { pcDaemon.launch = realLaunch; }
       } finally {
         pcDaemon.close = realClose;
       }

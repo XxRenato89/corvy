@@ -172,6 +172,58 @@
     {
       "frase": "Cierra todo lo del monitor principal",
       "fastPath": "close_all"
+    },
+    {
+      "frase": "abre descargas",
+      "fastPath": "launch"
+    },
+    {
+      "frase": "abre un cmd",
+      "fastPath": "open_app"
+    },
+    {
+      "frase": "cierra la pestaña de wsp",
+      "fastPath": "launch"
+    },
+    {
+      "frase": "apaga pc porfa",
+      "fastPath": "launch"
+    },
+    {
+      "frase": "apaga los monitores",
+      "fastPath": "launch"
+    },
+    {
+      "frase": "levanta la web de MiTaller",
+      "fastPath": "launch"
+    },
+    {
+      "frase": "corre los tests de MiTaller",
+      "fastPath": "launch"
+    },
+    {
+      "frase": "abre discord en el monitor 2",
+      "fastPath": "launch"
+    },
+    {
+      "frase": "Inicia sesión porfa",
+      "fastPath": null
+    },
+    {
+      "frase": "Abrir chrome en el PC de Ana",
+      "fastPath": null
+    },
+    {
+      "frase": "Ejecutar Pip Install directo",
+      "fastPath": null
+    },
+    {
+      "frase": "sube la web de MiTaller",
+      "fastPath": null
+    },
+    {
+      "frase": "abre spotify, discord y steam",
+      "fastPath": "open_many"
     }
   ]
 }
