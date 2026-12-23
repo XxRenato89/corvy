@@ -381,6 +381,78 @@ function parsePlanJson(raw, fallbackGoal) {
   };
 }
 
+// --- Carpeta del proyecto ----------------------------------------------------------------------------
+const PROJECT_MARKERS = ['.git', 'package.json', 'pyproject.toml', 'requirements.txt', 'Cargo.toml', 'go.mod', 'composer.json', 'pubspec.yaml', 'index.html'];
+const isProjectDir = (dir) => PROJECT_MARKERS.some((f) => fs.existsSync(path.join(dir, f)));
+
+/** Proyectos reales dentro de Proyectos, también los agrupados en carpetas ("Clientes/MiApp"), con el nombre de su repo como alias. */
+function listProjects(projectsDir, depth = 3) {
+  const out = [];
+  const walk = (dir, rel, left) => {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name.startsWith('.') || e.name === 'node_modules') continue;
+      const abs = path.join(dir, e.name);
+      const relDir = rel ? `${rel}/${e.name}` : e.name;
+      if (isProjectDir(abs)) {
+        const names = [e.name];
+        try {
+          const repo = fs.readFileSync(path.join(abs, '.git', 'config'), 'utf8').match(/url\s*=\s*\S*[/:]([^/\s]+?)(?:\.git)?\s*$/m);
+          if (repo && repo[1].toLowerCase() !== e.name.toLowerCase()) names.push(repo[1]);
+        } catch {}
+        out.push({ dir: relDir, names });
+      } else if (left > 1) walk(abs, relDir, left - 1);
+    }
+  };
+  if (projectsDir) walk(projectsDir, '', depth);
+  return out;
+}
+
+/** Proyectos nombrados en un texto. "MiApp" no calza dentro de "MiApp-Design". */
+function projectsMentioned(text, projects) {
+  const t = String(text || '');
+  return projects.filter((p) => p.names.some((n) => n.length >= 4
+    && new RegExp(`(?<![\\p{L}\\p{N}_-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_-])`, 'iu').test(t)));
+}
+
+/**
+ * Corrige la carpeta que eligió el modelo. Una carpeta que solo agrupa proyectos ("Clientes") no sirve para compilar:
+ * se busca el proyecto nombrado en el pedido y, si no hay, el último nombrado en el chat. Sin uno claro devuelve ''.
+ */
+function resolveProjectDir(raw, { projectsDir = '', texts = [], projects = null } = {}) {
+  const dir = String(raw || '').trim();
+  if (!dir || !projectsDir) return dir;
+  const abs = path.join(projectsDir, dir);
+  const exists = fs.existsSync(abs);
+  if (exists && isProjectDir(abs)) return dir;
+  const all = projects || listProjects(projectsDir);
+  if (!exists) {
+    // Nombre suelto de un proyecto agrupado ("MiApp"); si no calza con ninguno, es un proyecto nuevo.
+    const base = path.basename(dir.replace(/\\/g, '/')).toLowerCase();
+    const same = all.filter((p) => p.names.some((n) => n.toLowerCase() === base));
+    return same.length === 1 ? same[0].dir : dir;
+  }
+  const rel = path.relative(projectsDir, abs).replace(/\\/g, '/').toLowerCase();
+  // Carpeta propia sin marcadores y sin proyectos dentro: puede ser un proyecto recién empezado.
+  if (rel && !all.some((p) => p.dir.toLowerCase().startsWith(`${rel}/`))) return dir;
+  for (const t of texts) {
+    const hit = projectsMentioned(t, all);
+    if (hit.length === 1) return hit[0].dir;
+  }
+  return '';
+}
+
+/** Textos donde buscar el proyecto, del más al menos relevante: pedido, pasos y últimos turnos del chat. */
+function projectHints(mission) {
+  const texts = [mission.goal, (mission.steps || []).map((s) => `${s.title} ${s.prompt}`).join('\n')];
+  try {
+    const chat = mission.chatId ? require('./brain').getChat(mission.chatId) : null;
+    for (const t of (chat?.turns || []).slice(-20).reverse()) texts.push(`${t.q || ''}\n${t.a || ''}`);
+  } catch {}
+  return texts;
+}
+
 async function generatePlan(goal, { projectsDir = '', agentsDefs = null } = {}) {
   // 1) Si el usuario ya enumeró misiones/pasos explícitos (Misión 1, Misión 2...), extráelos a 0 tokens y 0 ms.
   const explicit = extractExplicitSteps(goal);
@@ -402,7 +474,7 @@ async function generatePlan(goal, { projectsDir = '', agentsDefs = null } = {}) 
   let dirs = [];
   try {
     if (projectsDir && fs.existsSync(projectsDir)) {
-      dirs = fs.readdirSync(projectsDir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name).slice(0, 14);
+      dirs = listProjects(projectsDir).map((p) => (p.names[1] ? `${p.dir} (repo ${p.names[1]})` : p.dir)).slice(0, 60);
     }
   } catch {}
 
@@ -413,11 +485,11 @@ async function generatePlan(goal, { projectsDir = '', agentsDefs = null } = {}) 
     specLines,
     `- ask: resúmenes, borradores o análisis cortos (modelos baratos/gratis)`,
     `- corvy: código, diseño UI, navegador, Brave, capturas, WhatsApp, Gmail o control del PC`,
-    dirs.length ? `Carpetas en Proyectos: ${dirs.join(', ')}` : '',
+    dirs.length ? `Proyectos (usa la ruta exacta en "projectDir", sin el repo; vacío si el pedido no es sobre uno): ${dirs.join(', ')}` : '',
     `Pedido: "${goal}"`,
     `Responde SOLO con JSON válido (sin markdown ni texto extra):`,
-    `{"title":"título de la tarea","projectDir":"subcarpeta o vacío","steps":[{"title":"verbo + acción concreta","owner":"secret|inspector|archi|hunter|office|pixel|watch|ask|corvy","prompt":"encargo autocontenido y ejecutable","needsApproval":false,"dependsOn":[],"epic":"","verify":["npm run build","http://localhost:5173","ruta/archivo.ext"]}]}`,
-    `"verify" = cómo se comprueba que el paso quedó TERMINADO: comandos de build o pruebas (npm run build, npm test), una URL local que debe responder 200, o archivos que deben existir. Déjalo vacío si el paso no se puede comprobar así.`,
+    `{"title":"título de la tarea","projectDir":"ruta del proyecto o vacío","steps":[{"title":"verbo + acción concreta","owner":"secret|inspector|archi|hunter|office|pixel|watch|ask|corvy","prompt":"encargo autocontenido y ejecutable","needsApproval":false,"dependsOn":[],"epic":"","verify":["npm run build","http://localhost:5173","ruta/archivo.ext"]}]}`,
+    `"verify" = cómo se comprueba que el paso quedó TERMINADO: comandos de build o pruebas (npm run build, npm test), una URL local que debe responder 200, o archivos que deben existir. Usa build o pruebas SOLO en pasos que cambian código. Déjalo vacío en pasos de navegador, revisión, avisos o consultas, y si el paso no se puede comprobar así.`,
     `Reglas: ${TITLE_RULES} Los títulos de los pasos también: cortos, con verbo, sin copiar el dictado literal. El pedido suele venir dictado por voz: ignora muletillas y repeticiones. SIEMPRE genera al menos 2 pasos si el pedido implica varias acciones. dependsOn es un array de índices 1-based de pasos previos requeridos. Marca needsApproval:false en todo trabajo local, código, diseño, pruebas o capturas; solo true en git push o envío de correos/WhatsApp a terceros.`
   ].filter(Boolean).join('\n');
 
@@ -680,7 +752,7 @@ function templateReport(report) {
     lines.push(`**Bloqueo:** ${report.bloqueo || (report.pendientes[0] ? `${report.pendientes[0].titulo}${report.pendientes[0].error ? ` (${report.pendientes[0].error})` : ''}` : 'espera tu aprobación')}.`);
     lines.push(`**Qué necesito de ti:** ${report.estado === 'waiting_approval' ? 'aprueba el paso pendiente' : 'revisa el bloqueo y escribe "continúa", o salta el paso'}.`);
   } else {
-    const prueba = report.url ? `abre ${report.url}` : report.archivos.length ? `revisa ${report.archivos.slice(0, 2).join(', ')}` : report.verificaciones.length ? 'las verificaciones automáticas pasaron' : 'revisa el resultado de cada paso';
+    const prueba = report.url ? `abre ${report.url}` : report.archivos.length ? `revisa ${report.archivos.slice(0, 2).join(', ')}` : report.verificaciones.some((v) => !v.skipped) ? 'las verificaciones automáticas pasaron' : 'revisa el resultado de cada paso';
     lines.push(`**Cómo probarlo:** ${prueba}.`);
     lines.push(`**Falta:** ${report.brechas.length ? report.brechas.join('; ') : report.pendientes.length ? report.pendientes.map((p) => p.titulo).join('; ') : 'nada pendiente'}.`);
     lines.push(`**Siguiente paso recomendado:** ${report.brechas.length || report.pendientes.length ? 'escribe "continúa" para cerrar lo que falta' : 'pruébalo tú y califica con 👍 o 👎'}.`);
@@ -717,16 +789,36 @@ async function summarizeReport(report, { llm = quickLlm, timeoutMs = 10000 } = {
 }
 
 // --- Comprobaciones por código (sin IA) --------------------------------------------------------------
-function runCheckCmd(cmd, cwd, timeoutMs = 300000) {
+/** Motivo para omitir un comando de npm/pnpm/yarn que no existe en esa carpeta; '' si se puede correr. */
+function missingScript(cmd, cwd) {
+  const m = String(cmd || '').trim().match(/^(npm|pnpm|yarn)\s+(run\s+)?([\w:-]+)/i);
+  if (!m) return '';
+  const pkgFile = path.join(cwd || ROOT, 'package.json');
+  if (!fs.existsSync(pkgFile)) return 'Omitido: no hay package.json en esta carpeta.';
+  if (!m[2] && /^(?:ci|install)$/i.test(m[3])) return '';
+  const script = (readJson(pkgFile, {}).scripts || {})[m[3]];
+  if (!script || (m[3] === 'test' && /no test specified/i.test(script))) return `Omitido: el proyecto no tiene el script "${m[3]}".`;
+  return '';
+}
+
+/** La línea que explica el fallo, no la última: npm cierra con "A complete log of this run…". */
+function errorLine(detail) {
+  const lines = String(detail || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/complete log of this run|_logs[\\/]|^npm (?:error|ERR!)\s*$/i.test(l));
+  return lines.find((l) => /could not read|missing script|cannot find|error TS\d+|\b\w*Error:|\bFAIL/i.test(l)) || lines[lines.length - 1] || '';
+}
+
+function runCheckCmd(cmd, cwd, timeoutMs = 0) {
   return new Promise((resolve) => {
     if (!VERIFY_CMD_RE.test(cmd)) return resolve({ type: 'cmd', cmd, ok: false, detail: 'Comando no permitido para verificación automática.' });
+    const missing = missingScript(cmd, cwd);
+    if (missing) return resolve({ type: 'cmd', cmd, ok: true, skipped: true, detail: missing });
     try {
       const g = require('./guard').decide({ toolCall: { args: { command: cmd } }, lastUserInput: '', cwd });
       if (g && g.decision === 'deny') return resolve({ type: 'cmd', cmd, ok: false, detail: g.reason || 'Bloqueado por la guardia.' });
     } catch {}
     const t0 = Date.now();
-    require('child_process').exec(cmd, { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, CI: '1' } }, (err, stdout, stderr) => {
-      const tail = String(stderr || stdout || (err && err.message) || '').trim().split(/\r?\n/).slice(-6).join('\n').slice(-500);
+    require('child_process').exec(cmd, { cwd, timeout: timeoutMs > 0 ? timeoutMs : 0, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, CI: '1' } }, (err, stdout, stderr) => {
+      const tail = String(stderr || stdout || (err && err.message) || '').trim().split(/\r?\n/).slice(-12).join('\n').slice(-1200);
       resolve({ type: 'cmd', cmd, ok: !err, code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, ms: Date.now() - t0, detail: err ? tail : '' });
     });
   });
@@ -795,7 +887,7 @@ async function reviewGoal(mission, { dir = '', llm = quickLlm, runCmd, fetchUrl,
       `Objetivo: ${String(mission.goal || '').slice(0, 700)}`,
       `Pasos: ${rep.pasos.map((p) => `${p.estado === 'done' ? '✓' : p.estado} ${p.titulo}`).join(' | ').slice(0, 600)}`,
       `Salidas: ${(mission.steps || []).map((st) => String(st.output || '').slice(0, 160)).join(' | ').slice(0, 900)}`,
-      results.length ? `Verificaciones: ${results.map((r) => `${r.ok ? 'OK' : 'FALLA'} ${r.cmd || r.url || r.path}`).join('; ')}` : ''
+      results.length ? `Verificaciones: ${results.map((r) => `${r.skipped ? 'OMITIDA' : r.ok ? 'OK' : 'FALLA'} ${r.cmd || r.url || r.path}`).join('; ')}` : ''
     ].filter(Boolean).join('\n');
     let timer;
     try {
@@ -827,6 +919,7 @@ function appendSteps(mission, items, { round = 0 } = {}) {
     const st = makeStep({ idx, title: item.titulo || item.title, owner: item.owner && ['secret', 'inspector', 'archi', 'hunter', 'office', 'pixel', 'watch', 'ask', 'corvy'].includes(item.owner) ? item.owner : undefined, prompt: item.prompt, dependsOn: prev ? [prev] : [], verify: item.verify });
     if (SENSITIVE_STEP_RE.test(`${st.title} ${st.prompt}`)) st.needsApproval = true;
     if (round) st.round = round;
+    else if (activeRuns.has(mission.id)) st.queued = true; // "y ahora X" con el plan en marcha
     mission.steps.push(st);
     added.push(st);
     prev = st.id;
@@ -847,10 +940,18 @@ function matchContinuation(text) {
   return null;
 }
 
-/** Misión retomable del chat: pausada, esperando aprobación o cortada (la más reciente). */
+/**
+ * Misión que retoma "continúa": la que está corriendo en este chat (para no saltar a un plan viejo) o, si no hay,
+ * la última que quedó pausada, esperando aprobación o cortada por un reinicio.
+ */
 function findResumableMission(chatId) {
   if (!chatId) return null;
-  return loadMissions().find((m) => m.chatId === chatId && ['paused', 'waiting_approval', 'pending'].includes(m.status)) || null;
+  const own = loadMissions().filter((m) => m.chatId === chatId);
+  const active = own.find((m) => activeRuns.has(m.id));
+  if (active) return active;
+  return own
+    .filter((m) => ['paused', 'waiting_approval', 'pending', 'running'].includes(m.status))
+    .sort((a, b) => (Date.parse(b.updatedAt || '') || 0) - (Date.parse(a.updatedAt || '') || 0))[0] || null;
 }
 
 // --- Aprender de cada misión (0 tokens) --------------------------------------------------------------
@@ -982,6 +1083,10 @@ async function runMission(missionId, {
   const ask = require('./ask');
   const agents = require('./agents');
   const emit = (m) => {
+    // Pasos agregados desde el chat mientras corría: están en disco pero no en esta copia.
+    for (const st of getMission(missionId)?.steps || []) {
+      if (st.queued && !m.steps.some((x) => x.id === st.id)) m.steps.push(st);
+    }
     mission = upsertMission(m);
     try { onUpdate?.(mission); } catch {}
     return mission;
@@ -1027,6 +1132,12 @@ async function runMission(missionId, {
       emit(mission);
     }
 
+    const fixedDir = resolveProjectDir(mission.projectDir, { projectsDir, texts: mission.projectDir ? projectHints(mission) : [] });
+    if (fixedDir !== (mission.projectDir || '')) {
+      mission.projectDir = fixedDir;
+      mission.gitAuto = undefined;
+      emit(mission);
+    }
     const stepDir = mission.projectDir && projectsDir
       ? (fs.existsSync(path.join(projectsDir, mission.projectDir)) ? path.join(projectsDir, mission.projectDir) : projectsDir)
       : projectsDir;
@@ -1147,7 +1258,7 @@ async function runMission(missionId, {
         const vDir = projectPath && fs.existsSync(projectPath) ? projectPath : stepDir;
         step.verifyResults = await runVerify(step.verify, vDir, verifyOverride || {});
         const bad = step.verifyResults.filter((r) => !r.ok);
-        if (bad.length) verifyFail = `Verificación falló: ${bad.map((r) => `${r.cmd || r.url || r.path}${r.detail ? ` (${String(r.detail).split('\n').pop().slice(0, 120)})` : ''}`).join('; ')}`;
+        if (bad.length) verifyFail = `Verificación falló: ${bad.map((r) => `${r.cmd || r.url || r.path}${r.detail ? ` (${errorLine(r.detail).slice(0, 220)})` : ''}`).join('; ')}`;
       }
 
       if (!noProgress && !verifyFail) {
@@ -1162,9 +1273,9 @@ async function runMission(missionId, {
         }
       } else if (verifyFail) {
         step.status = 'failed';
-        step.lastError = verifyFail.slice(0, 300);
+        step.lastError = verifyFail.slice(0, 400);
         step.output = `${rawText.slice(0, 600)}\n${verifyFail}`.trim();
-        step.history.push({ attempt: step.attempts, owner: step.owner, ok: false, ms: step.ms, error: verifyFail.slice(0, 140), output: rawText.slice(0, 140) });
+        step.history.push({ attempt: step.attempts, owner: step.owner, ok: false, ms: step.ms, error: verifyFail.slice(0, 300), output: rawText.slice(0, 140) });
       } else {
         const errMsg = String(res?.error || (deferred ? 'Solo anunció o pidió permiso sin ejecutar el paso.' : (rawText ? `Sin avance útil: ${rawText}` : 'El paso no devolvió resultado útil.'))).slice(0, 300);
         step.status = 'failed';
@@ -1259,7 +1370,8 @@ async function runMission(missionId, {
           return { recovered: true };
         }
 
-        return { recovered: false, reason: diag.reason || step.lastError || 'El paso necesita tu intervención.' };
+        const cause = step.lastError ? `Error: ${step.lastError}` : '';
+        return { recovered: false, reason: [String(diag.reason || '').replace(/[.\s]+$/, ''), cause].filter(Boolean).join('. ') || 'El paso necesita tu intervención.' };
       }
 
       return { recovered: false, reason: step.lastError || 'El paso no avanzó tras los intentos permitidos.' };
@@ -1334,7 +1446,7 @@ async function runMission(missionId, {
         }
         if (!allRecovered) {
           mission.status = 'paused';
-          mission.pauseReason = pauseMsg.slice(0, 220);
+          mission.pauseReason = pauseMsg.slice(0, 500);
           mission.currentStepId = failedSteps.find((s) => s.status === 'paused')?.id || mission.currentStepId;
           await finalizeReport(mission);
           emit(mission);
@@ -1433,6 +1545,7 @@ function resumeMission(missionId) {
   const m = getMission(missionId);
   if (!m) throw new Error('Misión no encontrada.');
   if (m.status === 'done' || m.status === 'cancelled') return m;
+  if (activeRuns.has(m.id)) return m; // ya está corriendo: no se toca su estado
   const budget = ensureBudget(m);
   let resumedAny = false;
   for (const s of m.steps) {
@@ -1731,6 +1844,65 @@ async function selftest() {
     assert.strictEqual(fromTpl.fromTemplate, rated.template.key, 'pedido similar usa la plantilla sin llamar al planificador');
     assert.strictEqual(fromTpl.steps.length, 4);
 
+    // 16. Carpeta del proyecto: una carpeta que agrupa proyectos no sirve; se usa el proyecto nombrado
+    const pd = path.join(tmpDir, 'Proyectos');
+    const mk = (rel, pkg) => { fs.mkdirSync(path.join(pd, rel), { recursive: true }); fs.writeFileSync(path.join(pd, rel, 'package.json'), JSON.stringify(pkg)); };
+    mk('Grupo A/MiApp-Design', {});
+    mk('Grupo A/Otra', { scripts: { build: 'x' } });
+    mk('Grupo B/Tienda', { scripts: { 'api:test': 'x' } });
+    fs.mkdirSync(path.join(pd, 'Grupo B/Tienda/.git'));
+    fs.writeFileSync(path.join(pd, 'Grupo B/Tienda/.git/config'), '[remote "origin"]\n\turl = https://github.com/x/MiApp.git\n');
+    const rd = (raw, ...texts) => resolveProjectDir(raw, { projectsDir: pd, texts });
+    assert.strictEqual(rd('Grupo A', 'revisa Tienda'), 'Grupo B/Tienda');
+    assert.strictEqual(rd('Grupo A', 'revisa las apps', 'subí MiApp a la tienda de apps... repo MiApp.git'), 'Grupo B/Tienda', 'alias del repo y contexto del chat');
+    assert.strictEqual(rd('Grupo A', 'revisa MiApp-Design'), 'Grupo A/MiApp-Design');
+    assert.strictEqual(rd('Grupo A', 'revisa todo'), '', 'sin proyecto claro no se inventa');
+    assert.strictEqual(rd('Grupo A', 'compara Otra con Tienda'), '', 'dos candidatos: no se adivina');
+    assert.strictEqual(rd('Grupo A/Otra', 'revisa Tienda'), 'Grupo A/Otra', 'una carpeta válida se respeta');
+    assert.strictEqual(rd('Tienda'), 'Grupo B/Tienda');
+    assert.strictEqual(rd('Proyecto Nuevo'), 'Proyecto Nuevo');
+    assert.strictEqual(rd(''), '');
+
+    // 17. Solo se corren scripts que existen; lo omitido no bloquea ni cuenta como prueba
+    const sk = await runCheckCmd('npm run build', path.join(pd, 'Grupo A'));
+    assert.ok(sk.ok && sk.skipped && /package\.json/.test(sk.detail));
+    assert.ok((await runCheckCmd('npm test', path.join(pd, 'Grupo B/Tienda'))).skipped);
+    assert.strictEqual(missingScript('npm run build', path.join(pd, 'Grupo A/Otra')), '');
+    const m10 = createMission({ goal: 'Revisar Tienda', plan: parsePlanJson('{"title":"R","projectDir":"Grupo A","steps":[{"title":"Ver estado","owner":"ask","prompt":"mira","verify":["npm run build"]},{"title":"Anotar","owner":"ask","prompt":"anota"}]}', 'x') });
+    let dir10 = '';
+    const r10 = await runMission(m10.id, { projectsDir: pd, retryDelayMs: 0, runStepOverride: async (st, _p, d) => { dir10 = d; return { ok: true, text: `Actualicé ${st.title}.` }; } });
+    assert.strictEqual(r10.status, 'done', 'un build inexistente ya no bloquea el plan');
+    assert.strictEqual(path.resolve(dir10), path.resolve(pd, 'Grupo B/Tienda'));
+    assert.ok(!/verificaciones automáticas pasaron/.test(r10.summary));
+
+    // 18. La pausa muestra el error real, no el cierre genérico de npm
+    assert.ok(/Could not read package\.json/.test(errorLine('npm error code ENOENT\nnpm error enoent Could not read package.json: x\nnpm error A complete log of this run can be found in: C:\\x\\_logs\\1.log')));
+    const m11 = createMission({ goal: 'g', plan: parsePlanJson('{"title":"E","steps":[{"title":"Compilar","owner":"ask","prompt":"c","verify":["npm run build"]},{"title":"Fin","owner":"ask","prompt":"f"}]}', 'x') });
+    const r11 = await runMission(m11.id, { retryDelayMs: 0, runStepOverride: async (st) => ({ ok: true, text: `Actualicé el código, intento ${st.attempts}.` }), verifyOverride: { runCmd: async (cmd) => ({ type: 'cmd', cmd, ok: false, detail: 'src/a.ts(1,1): error TS2304: falta X\nnpm error A complete log of this run can be found in: C:\\x' }) }, diagnoseFn: async () => ({ action: 'pause_user', reason: 'No se encontró alternativa automática' }) });
+    assert.ok(/TS2304/.test(r11.pauseReason) && /TS2304/.test(r11.summary));
+
+    // 19. "Continúa" con un plan corriendo no despierta uno viejo, y lo agregado en marcha no se pierde
+    const two = '{"title":"T","steps":[{"title":"A","owner":"ask","prompt":"a"},{"title":"B","owner":"ask","prompt":"b"}]}';
+    const old = createMission({ goal: 'viejo', chatId: 'c-dos', plan: parsePlanJson(two, 'g') });
+    pauseMission(old.id);
+    const cur = createMission({ goal: 'actual', chatId: 'c-dos', plan: parsePlanJson(two, 'g') });
+    let found = '';
+    const ran = [];
+    const rCur = await runMission(cur.id, { retryDelayMs: 0, review: false, runStepOverride: async (st) => {
+      ran.push(st.title);
+      if (ran.length === 1) {
+        found = findResumableMission('c-dos').id;
+        const fresh = getMission(resumeMission(found).id);
+        appendSteps(fresh, ['Agregar modo oscuro']);
+        upsertMission(fresh);
+      }
+      return { ok: true, text: `Actualicé ${st.title}.` };
+    } });
+    assert.strictEqual(found, cur.id);
+    assert.strictEqual(rCur.status, 'done');
+    assert.deepStrictEqual(ran, ['A', 'B', 'Agregar modo oscuro']);
+    assert.strictEqual(findResumableMission('c-dos').id, old.id);
+
     console.log('OK planner.js');
   } finally {
     MISSIONS_FILE = origFile;
@@ -1775,6 +1947,9 @@ module.exports = { titleFromGoal, generateTitle,
   saveTemplateFrom,
   findTemplate,
   normalizeVerify,
+  listProjects,
+  resolveProjectDir,
+  projectHints,
   runVerify,
   _setFile: (f) => { MISSIONS_FILE = f; }
 };
