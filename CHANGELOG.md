@@ -2,6 +2,7 @@
 
 ## Sin publicar
 
+- **Trabajos largos con menos pasos:** `mirar.js` busca y entrega de una vez el bloque completo de código donde está lo buscado (sin claves ni archivos ignorados), en vez de buscar, abrir y volver a buscar.
 - **Responde antes:** Corvy tiene siempre una sesión lista de reserva y una por conversación. Un chat nuevo, volver a otro o escribir tras una pausa ya no espera los ~10 s de arranque. Google Drive pasó a un especialista (Drive Corvy), porque conectarlo frenaba cada arranque.
 - **WhatsApp sin equivocarse de chat ni decir "enviado" de más:** el nombre debe ser el del chat (con "Leo" sirve "Leo B.", con "A" ya no sirve "Amigos"); si calza con varios, pregunta. "Enviado" solo cuando el mensaje o archivo aparece en el chat.
 - **Avisos de WhatsApp más claros:** solo lo nuevo, con quién lo dijo y las fotos contadas; los seguidos del mismo chat se juntan cada 10 minutos, salvo los urgentes.
