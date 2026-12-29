@@ -26,6 +26,7 @@ description: Git y GitHub con gh - crear repositorios, ver cambios, hacer commit
 ## Push (confirmar SIEMPRE, aunque ya hayan dicho que sí al commit)
 - Di cuántos commits van y a qué rama: `git log --oneline @{u}..` (o todo si la rama es nueva).
 - [PREGUNTA] ¿Hago push de N commits a origin/<rama>? | Sí, haz push | No, déjalo local
+- La cuenta del push, pull y clone se elige sola según el dueño del repo; no hace falta `gh auth switch`. Los comandos `gh` (PR, runs) sí usan la cuenta activa.
 - Nunca `push --force`, `reset --hard` ni borrar ramas sin una pregunta aparte que lo diga explícitamente.
 
 ## Pull request

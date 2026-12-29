@@ -14,6 +14,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const waMatch = require('./wa-match');
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 
@@ -113,6 +114,43 @@ async function waExec(action, params) {
   }
   return d;
 }
+
+// Abre en WhatsApp Web el chat pedido y comprueba por el encabezado que sea ese; ante la duda no envía.
+async function openWaChat(wanted, active) {
+  const exec = (action, params) => call('/api/ext/exec', 'POST', { action, params }).then((r) => r.data || {}).catch((e) => ({ error: e.message }));
+  const visible = async () => waMatch.pickChat(((await exec('wa_unread', { limit: 30 })).chats || []).map((c) => c.name), wanted);
+  const tooMany = (p) => new Error(`NO_ENVIADO: "${wanted}" calza con varios chats: ${p.ambiguous.slice(0, 6).map((n) => `"${n}"`).join(', ')}. Pregunta al usuario cuál es.`);
+  let d = {};
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) {
+      await exec('open', { url: 'https://web.whatsapp.com', active, waitLoad: true });
+      await new Promise((res) => setTimeout(res, attempt > 1 ? 8000 : 4500));
+    }
+    const pick = await visible();
+    if (pick.ambiguous) throw tooMany(pick);
+    const name = pick.name || wanted;
+    d = await exec('wa_chat', { name, limit: 40 });
+    // No estaba a la vista: se buscó, y la lista ahora muestra los resultados.
+    const found = pick.name ? pick : await visible();
+    if (found.ambiguous) throw tooMany(found);
+    if (!d.error && (pick.name ? waMatch.sameChat(d.chatTitle, name) : waMatch.pickChat([d.chatTitle], name).name)) {
+      return { name: d.chatTitle, tabId: d.tabId, messages: d.messages || [] };
+    }
+  }
+  throw new Error(`NO_ENVIADO: no pude abrir el chat "${wanted}" (abierto: "${d.chatTitle || d.error || 'ninguno'}"). No reintentes; dile al usuario.`);
+}
+
+// "Enviado" solo si el mensaje se ve en el chat: que se vacíe el cuadro o se cierre la vista previa no basta.
+async function reportSent(chat, want, okText) {
+  const read = () => call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { tabId: chat.tabId, limit: 40 } }).then((r) => r.data || {});
+  if (!await waMatch.confirmSent(read, chat.name, chat.messages, want, { tries: want.file ? 12 : 6 })) {
+    throw new Error(`SIN_CONFIRMAR: lo mandé a "${chat.name}", pero no lo veo en el chat. No lo repitas (podría llegar dos veces): dile al usuario que lo revise.`);
+  }
+  console.log(okText);
+}
+
+// Si el canal directo no sabe a cuál de dos chats va, se detiene ahí: por la web podría elegir otro.
+const stopIfAmbiguous = (e) => { if (/calza con varios/.test(e.message)) throw new Error(`NO_ENVIADO: ${e.message}`); };
 
 // Marca en wa-unread qué chat trae una nota de voz ("Hans: 0:24") o un link, para elegir el chat sin abrirlos uno a uno.
 function waPreviewTag(preview) {
@@ -648,26 +686,13 @@ async function main() {
         console.log(`ENVIADO a "${direct.chat || chatName}" (WhatsApp directo sin navegador).`);
         return;
       }
-    } catch {}
-    // Corvy abre el chat solo: si WhatsApp no estaba abierto, seguía cargando o la extensión recién reconectó, lo abre y reintenta.
-    const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
-    const isOpen = (d) => !d.error && norm(`${d.chatTitle}\n${d.headerText}`).includes(norm(chatName));
-    const openChat = () => call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, limit: 5 } })
-      .then((x) => x.data || {}).catch((e) => ({ error: e.message }));
-    let d = await openChat();
-    for (let attempt = 0; attempt < 2 && !isOpen(d); attempt++) {
-      await call('/api/ext/exec', 'POST', { action: 'open', params: { url: 'https://web.whatsapp.com', active: true, waitLoad: true } }).catch(() => {});
-      await new Promise((res) => setTimeout(res, attempt ? 8000 : 4500));
-      d = await openChat();
-    }
-    if (!isOpen(d)) {
-      throw new Error(`NO_ENVIADO: no pude abrir el chat "${chatName}" (abierto: "${d.chatTitle || d.error || 'ninguno'}"). No reintentes; dile al usuario.`);
-    }
+    } catch (e) { stopIfAmbiguous(e); }
+    const chat = await openWaChat(chatName, true);
     await call('/api/ext/exec', 'POST', {
       action: 'type',
-      params: { selector: '#main footer [contenteditable="true"]', text, tabId: d.tabId, pressEnter: true, clear: true }
+      params: { selector: '#main footer [contenteditable="true"]', text, tabId: chat.tabId, pressEnter: true, clear: true }
     });
-    console.log(`ENVIADO a "${chatName}" (verificado: el cuadro de texto quedó vacío). No lo envíes otra vez.`);
+    await reportSent(chat, { text }, `ENVIADO a "${chat.name}" (verificado: el mensaje aparece en el chat). No lo envíes otra vez.`);
     return;
   } else if (cmd === 'wa-send-file') {
     const [chatName, filePath, ...capParts] = args.slice(1).filter((x) => !x.startsWith('--'));
@@ -682,23 +707,13 @@ async function main() {
         console.log(`ARCHIVO_ENVIADO "${path.basename(absPath)}" a "${direct.chat || chatName}" (WhatsApp directo sin navegador).`);
         return;
       }
-    } catch {}
-    const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
-    const isOpen = (d) => !d.error && norm(`${d.chatTitle}\n${d.headerText}`).includes(norm(chatName));
-    const openChat = () => call('/api/ext/exec', 'POST', { action: 'wa_chat', params: { name: chatName, limit: 5 } })
-      .then((x) => x.data || {}).catch((e) => ({ error: e.message }));
-    let d = await openChat();
-    for (let attempt = 0; attempt < 2 && !isOpen(d); attempt++) {
-      await call('/api/ext/exec', 'POST', { action: 'open', params: { url: 'https://web.whatsapp.com', active: false, waitLoad: true } }).catch(() => {});
-      await new Promise((res) => setTimeout(res, attempt ? 8000 : 4500));
-      d = await openChat();
-    }
-    if (!isOpen(d)) throw new Error(`NO_ENVIADO: no pude abrir el chat "${chatName}".`);
+    } catch (e) { stopIfAmbiguous(e); }
+    const chat = await openWaChat(chatName, false);
     await call('/api/ext/exec', 'POST', {
       action: 'wa_send_file',
-      params: { tabId: d.tabId, filePath: absPath, caption }
+      params: { tabId: chat.tabId, filePath: absPath, caption }
     });
-    console.log(`ARCHIVO_ENVIADO a "${chatName}": ${path.basename(absPath)}. No lo envíes otra vez.`);
+    await reportSent(chat, { file: absPath }, `ARCHIVO_ENVIADO a "${chat.name}": ${path.basename(absPath)} (verificado: aparece en el chat). No lo envíes otra vez.`);
     return;
   } else if (cmd === 'move-window') {
     const mode = args[1] || 'monitor1';

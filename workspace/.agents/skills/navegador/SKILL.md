@@ -65,7 +65,7 @@ description: Controlar el navegador del usuario (pestañas, leer WhatsApp Web / 
 ## Más comandos (antes estaban en las instrucciones fijas de Corvy)
 
 - Abrir el navegador si está cerrado: `launch [url]` (se abre y conecta la extensión solo).
-- WhatsApp Web: `wa-unread` y `wa-chat "<nombre>"` (abre WhatsApp si no estaba y espera). Enviar SOLO con `wa-send "<chat>" "<texto>"`: abre el chat, verifica el encabezado y envía en un paso. `ENVIADO` = listo, no lo repitas ni releas el chat; `NO_ENVIADO` = avisa sin reintentar. No uses `eval` en WhatsApp (su CSP lo bloquea).
+- WhatsApp Web: `wa-unread` y `wa-chat "<nombre>"` (abre WhatsApp si no estaba y espera). Enviar SOLO con `wa-send "<chat>" "<texto>"`: abre el chat, verifica el encabezado y envía en un paso. `ENVIADO` = listo, no lo repitas ni releas el chat; `NO_ENVIADO` = avisa sin reintentar (si calza con varios chats, pregunta cuál); `SIN_CONFIRMAR` = lo mandó pero no se ve en el chat: dilo así, no digas que se envió ni lo repitas. No uses `eval` en WhatsApp (su CSP lo bloquea).
 - Notas de voz: abre el chat con `wa-chat` y usa `wa-audios <n>`; baja las últimas n a Descargas y devuelve `[ARCHIVO: ruta]`. Quedan marcadas como escuchadas: úsalo solo si el usuario pidió revisar o bajar audios.
 - Videos en lote, en segundo plano (yt-dlp + ffmpeg + OCR + voz, sin robar el foco): `video-batch --profile <url_perfil> --limit 10`, `video-batch <url1> <url2>` o `video <url>`.
 - Mostrar un cambio visual: `screenshot [tabId]` devuelve `[ARCHIVO: ruta.png]` para pegar en la respuesta.

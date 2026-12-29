@@ -19,6 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+const { sameChat, messageSig, freshMessages, confirmSent } = require('./wa-match');
 
 const ROOT = path.join(__dirname, '..', '..');
 const CFG_FILE = path.join(ROOT, 'data', 'wa-auto.json');
@@ -27,6 +28,7 @@ const MEDIA_DIR = path.join(ROOT, 'files', 'wa-media');
 
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
 const hash = (s) => crypto.createHash('sha1').update(String(s || '')).digest('hex').slice(0, 12);
+const NOTICE_GAP_MS = 10 * 60 * 1000; // avisos seguidos del mismo chat se juntan en uno
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const readJson = (file, fb) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fb; } };
 const writeJson = (file, obj) => {
@@ -95,16 +97,10 @@ function consumeBudget(state, now = new Date()) {
   state.budget.used = Number(state.budget.used || 0) + 1;
 }
 
+// Nombre exacto: con "contiene", el contacto "Pedrito" heredaba las respuestas automáticas del grupo "pedritos".
 function findChatConfig(chatName, cfg) {
-  const target = norm(chatName);
-  if (!target) return null;
-  for (const [k, v] of Object.entries(cfg.chats || {})) {
-    const kn = norm(k);
-    if (kn && (target === kn || target.includes(kn) || kn.includes(target))) {
-      return { key: k, ...v };
-    }
-  }
-  return null;
+  const hit = Object.entries(cfg.chats || {}).find(([k]) => sameChat(k, chatName));
+  return hit ? { key: hit[0], ...hit[1] } : null;
 }
 
 function matchesAnyPattern(text, patterns = []) {
@@ -177,13 +173,56 @@ function buildMessageSig(messages = []) {
   return hash(`${last.from}|${last.meta || ''}|${last.text || ''}|${last.hasAudio ? 'a' : ''}${last.hasImage ? 'i' : ''}${last.hasVideo ? 'v' : ''}`);
 }
 
-function getIncomingBatch(messages = []) {
+// Lo que escribieron desde tu última respuesta y que aún no se había revisado.
+function getIncomingBatch(messages = [], seen = []) {
+  const fresh = new Set(freshMessages(seen, messages));
   const incoming = [];
-  for (let i = messages.length - 1; i >= 0 && incoming.length < 4; i--) {
-    if (messages[i].from === 'yo') break;
-    incoming.unshift(messages[i]);
+  for (let i = messages.length - 1; i >= 0 && messages[i].from !== 'yo'; i--) {
+    if (fresh.has(messages[i])) incoming.unshift(messages[i]);
   }
   return incoming;
+}
+
+// WhatsApp entrega las fotos sin texto como "Leo B. / 111 kB / 20:47": eso es el autor y la hora, no un mensaje.
+const CHROME_LINE = /^(\d{1,2}:\d{2}(\s*[ap]\.?\s?m\.?)?|\d+([.,]\d+)?\s*[kmg]b|\d+\s+(fotos?|videos?|photos?))$/i;
+function cleanMessage(m) {
+  const media = m.hasImage || m.hasVideo || m.hasAudio;
+  if (!media || m.meta) return { from: m.from, text: String(m.text || '').trim() };
+  const lines = String(m.text || '').split('\n').map((l) => l.trim()).filter((l) => l && !CHROME_LINE.test(l));
+  return { from: lines[0] || m.from, text: '' };
+}
+
+/** Texto del aviso: quién dijo qué, con las fotos contadas ("Leo B.: 3 fotos"). */
+function noticeLines(messages = [], notesText = '') {
+  const rows = [];
+  for (const m of messages) {
+    const { from, text } = cleanMessage(m);
+    const kind = text ? '' : m.hasVideo ? 'video' : m.hasImage ? 'foto' : m.hasAudio ? 'nota de voz' : '';
+    if (!text && !kind) continue;
+    const prev = rows[rows.length - 1];
+    if (kind && prev?.kind === kind && prev.from === from) prev.n++;
+    else rows.push({ from, text, kind, n: 1 });
+  }
+  const plural = { foto: 'fotos', video: 'videos', 'nota de voz': 'notas de voz' };
+  const voice = String(notesText || '').split('\n').filter((l) => l.startsWith('[Nota de voz transcrita]')).map((l) => l.replace('[Nota de voz transcrita]:', 'Nota de voz:'));
+  return [...rows.map((r) => `${r.from}: ${r.text || (r.n > 1 ? `${r.n} ${plural[r.kind]}` : r.kind)}`), ...new Set(voice)];
+}
+
+const addNotice = (notify, name, reason, lines) => notify?.add?.('alert', `WhatsApp pendiente: ${name}`, `${reason ? `${reason}\n` : ''}${lines.join('\n')}`.slice(0, 500), { actions: pendingNoticeActions(name) });
+
+/** Manda juntos los avisos que quedaron esperando. Lo llama el reloj de bot.js cada minuto. */
+function flushNotices(notify, now = Date.now()) {
+  const state = loadState();
+  let sent = 0;
+  for (const c of Object.values(state.chats)) {
+    if (!c.waiting?.length || now - Date.parse(c.lastNoticeAt || 0) < NOTICE_GAP_MS) continue;
+    addNotice(notify, c.name, '', c.waiting);
+    c.waiting = [];
+    c.lastNoticeAt = new Date(now).toISOString();
+    sent++;
+  }
+  if (sent) saveState(state);
+  return sent;
 }
 
 function evaluateZeroToken({ chatName, chatCfg, messages, cfg, prevState, nowMs = Date.now(), force = false }) {
@@ -205,7 +244,8 @@ function evaluateZeroToken({ chatName, chatCfg, messages, cfg, prevState, nowMs 
     return { action: 'skip', reason: 'cooldown' };
   }
 
-  const incoming = getIncomingBatch(messages);
+  const incoming = getIncomingBatch(messages, force ? [] : prevState?.seen);
+  if (!incoming.length) return { action: 'skip', reason: 'ya_procesado' };
   const combinedText = incoming.map((m) => m.text).filter(Boolean).join('\n').trim();
   const mediaFlags = {
     hasAudio: incoming.some((m) => m.hasAudio),
@@ -224,12 +264,12 @@ function evaluateZeroToken({ chatName, chatCfg, messages, cfg, prevState, nowMs 
   }
 
   if (!force && chatCfg.mode === 'notify') {
-    return { action: 'escalate', sig, incomingText: combinedText, mediaFlags, reason: 'Modo solo aviso' };
+    return { action: 'escalate', sig, incoming, incomingText: combinedText, mediaFlags, quiet: !matchesAnyPattern(combinedText, cfg.escalationPatterns), reason: '' };
   }
 
   const escHit = !force ? matchesAnyPattern(combinedText, cfg.escalationPatterns) : null;
   if (escHit) {
-    return { action: 'escalate', sig, incomingText: combinedText, mediaFlags, reason: `Menciona "${escHit}"` };
+    return { action: 'escalate', sig, incoming, incomingText: combinedText, mediaFlags, reason: `Menciona "${escHit}"` };
   }
 
   for (const faq of chatCfg.faqs || []) {
@@ -238,7 +278,7 @@ function evaluateZeroToken({ chatName, chatCfg, messages, cfg, prevState, nowMs 
     }
   }
 
-  return { action: 'decide_ai', sig, incomingText: combinedText, mediaFlags };
+  return { action: 'decide_ai', sig, incoming, incomingText: combinedText, mediaFlags };
 }
 
 const VISION_ASK_RE = /\b(qu[eé]\s+(es|ves|hay|marca|modelo|pieza|parte|auto|objeto|lugar|animal|planta)|identifica|reconoces|busca\s+(esto|esa|esta|la\s+foto)|d[oó]nde\s+es)\b/i;
@@ -369,7 +409,7 @@ async function extractIncomingMedia(browserBridge, tabId, mediaFlags = {}, ctx =
 
   if (mediaFlags.hasImage || mediaFlags.hasVideo) {
     try {
-      const mRes = await browserBridge.exec('wa_get_media', { limit: 3, tabId }, 20000);
+      const mRes = await browserBridge.exec('wa_get_media', { limit: Math.min(3, ctx.mediaCount || 3), tabId }, 20000);
       const imgPaths = [];
       for (const it of mRes?.items || []) {
         if (!it.base64) continue;
@@ -461,8 +501,8 @@ async function decideWithAI({ chatName, messages, chatCfg, projectContext, media
 const lastBotSendByChat = new Map(); // norm(chatName) -> timestamp
 
 async function sendWhatsAppReply(browserBridge, chatName, text) {
-  const d = await browserBridge.exec('wa_chat', { name: chatName, limit: 5 }, 12000);
-  const okOpen = !d?.error && norm(`${d.chatTitle}\n${d.headerText}`).includes(norm(chatName));
+  const d = await browserBridge.exec('wa_chat', { name: chatName, limit: 40 }, 12000);
+  const okOpen = d && !d.error && sameChat(d.chatTitle, chatName);
   if (!okOpen) {
     throw new Error(`No pude verificar el chat "${chatName}" abierto`);
   }
@@ -474,6 +514,8 @@ async function sendWhatsAppReply(browserBridge, chatName, text) {
     pressEnter: true,
     clear: true
   }, 12000);
+  const read = () => browserBridge.exec('wa_chat', { tabId: d.tabId, limit: 40 }, 12000);
+  if (!await confirmSent(read, chatName, d.messages, { text })) throw new Error('lo mandé, pero no lo veo en el chat: revísalo antes de repetirlo');
 }
 
 function pendingNoticeActions(chatName) {
@@ -511,6 +553,7 @@ function markResolved(chatName) {
   const state = loadState();
   if (!state.chats[key]) state.chats[key] = { name: chatCfg?.key || chatName };
   state.chats[key].status = 'contestado';
+  state.chats[key].waiting = [];
   state.chats[key].reason = 'Marcado resuelto por el usuario';
   state.chats[key].updatedAt = new Date().toISOString();
   saveState(state);
@@ -591,6 +634,8 @@ async function processSingleChat(item, { browserBridge, notify, projectsDir, own
 
   const chatData = await browserBridge.exec('wa_chat', { name: item.name, limit: 10 }, 12000).catch(() => null);
   if (!chatData || chatData.error || !Array.isArray(chatData.messages)) return null;
+  if (!sameChat(chatData.chatTitle, item.name)) return null; // quedó abierto otro chat: no se lee ni se responde
+  const seen = chatData.messages.map(messageSig);
 
   const decision0 = evaluateZeroToken({
     chatName: item.name,
@@ -607,6 +652,7 @@ async function processSingleChat(item, { browserBridge, notify, projectsDir, own
       ...prevState,
       name: item.name,
       status: 'resumido',
+      seen,
       lastSig: decision0.sig,
       lastPreviewSig: previewSig,
       reason: decision0.reason,
@@ -628,6 +674,8 @@ async function processSingleChat(item, { browserBridge, notify, projectsDir, own
       ...prevState,
       name: item.name,
       status: 'contestado',
+      waiting: [],
+      seen,
       lastSig: buildMessageSig(chatData.messages),
       lastPreviewSig: previewSig,
       updatedAt: new Date().toISOString()
@@ -639,6 +687,7 @@ async function processSingleChat(item, { browserBridge, notify, projectsDir, own
   // Extraer audios, imágenes y videos localmente (0 tokens LLM si OCR/Whisper basta; visión + web solo si falta contexto visual).
   const media = await extractIncomingMedia(browserBridge, chatData.tabId, decision0.mediaFlags, {
     incomingText: decision0.incomingText,
+    mediaCount: decision0.incoming.filter((m) => m.hasImage || m.hasVideo).length,
     freeOnly: Boolean(cfg.freeOnly),
     state,
     cfg
@@ -705,6 +754,7 @@ async function processSingleChat(item, { browserBridge, notify, projectsDir, own
       state.chats[stateKey] = {
         name: item.name,
         status: 'contestado',
+        seen,
         lastSig: decision0.sig,
         lastPreviewSig: previewSig,
         lastReply: finalDecision.reply,
@@ -718,6 +768,7 @@ async function processSingleChat(item, { browserBridge, notify, projectsDir, own
         ...prevState,
         name: item.name,
         status: 'pendiente',
+        seen,
         lastSig: decision0.sig,
         lastPreviewSig: previewSig,
         reason: `Error al responder: ${err.message}`,
@@ -727,22 +778,28 @@ async function processSingleChat(item, { browserBridge, notify, projectsDir, own
       notify?.add?.('alert', `WhatsApp pendiente: ${item.name}`, `No pude responder (${err.message}). Mensaje: ${fullIncoming.slice(0, 160)}`, { actions: pendingNoticeActions(item.name) });
     }
   } else if (finalDecision.action === 'escalate') {
+    const lines = [...(prevState.waiting || []), ...noticeLines(decision0.incoming, media.notesText)];
+    const wait = Boolean(finalDecision.quiet) && Date.now() - Date.parse(prevState.lastNoticeAt || 0) < NOTICE_GAP_MS;
     state.chats[stateKey] = {
       ...prevState,
       name: item.name,
       status: 'pendiente',
+      seen,
+      waiting: wait ? lines.slice(-20) : [],
+      lastNoticeAt: wait ? prevState.lastNoticeAt : new Date().toISOString(),
       lastSig: decision0.sig,
       lastPreviewSig: previewSig,
       reason: finalDecision.reason || 'Requiere atención',
       updatedAt: new Date().toISOString(),
       history: hist.slice(-15)
     };
-    notify?.add?.('alert', `WhatsApp pendiente: ${item.name}`, `${finalDecision.reason || 'Mensaje para ti'}: "${fullIncoming.slice(0, 180)}"`, { actions: pendingNoticeActions(item.name) });
+    if (!wait) addNotice(notify, item.name, finalDecision.reason, lines);
   } else {
     state.chats[stateKey] = {
       ...prevState,
       name: item.name,
       status: 'ignorado',
+      seen,
       lastSig: decision0.sig,
       lastPreviewSig: previewSig,
       updatedAt: new Date().toISOString(),
@@ -882,6 +939,18 @@ function selftest() {
   assert.strictEqual(evaluateZeroToken({ chatName: 'Avisos', chatCfg: digCfg, messages: [{ from: 'Ana', text: 'hola buen día' }], cfg, prevState: { unreadCount: 2 } }).action, 'skip');
   assert.strictEqual(evaluateZeroToken({ chatName: 'Avisos', chatCfg: digCfg, messages: [{ from: 'Ana', text: 'hay un error en el pago' }], cfg, prevState: { unreadCount: 1 } }).action, 'digest');
 
+  // 11. Nombre exacto: "Pedrito" no hereda el modo automático de "pedritos"
+  assert.strictEqual(findChatConfig('Pedrito', { chats: { pedritos: { mode: 'auto' } } }), null);
+
+  // 12. Solo avisa lo nuevo, y las fotos se cuentan (caso real del 2026-12-28)
+  const old = [{ from: 'Pía', text: 'escoge los mejores' }];
+  const pics = ['20:45', '20:47', '20:47'].map((h) => ({ from: 'Grupo', text: `Leo B.\n111 kB\n${h}`, hasImage: true }));
+  const now = [...old, ...pics, { from: 'Leo B.', meta: '[20:48] Leo B.:', text: 'Solo esos 5' }];
+  const r7 = evaluateZeroToken({ chatName: 'x', chatCfg: { mode: 'notify' }, messages: now, cfg, prevState: { seen: old.map(messageSig) } });
+  assert.deepStrictEqual(noticeLines(r7.incoming), ['Leo B.: 3 fotos', 'Leo B.: Solo esos 5']);
+  assert.strictEqual(r7.quiet, true);
+  assert.strictEqual(evaluateZeroToken({ chatName: 'x', chatCfg: { mode: 'notify' }, messages: now, cfg, prevState: { seen: now.map(messageSig) } }).action, 'skip');
+
   console.log('OK wa-auto.js');
 }
 
@@ -905,6 +974,7 @@ module.exports = {
   updateBudget,
   getDashboard,
   handleUnreadEvent,
+  flushNotices,
   forceReply
 };
 

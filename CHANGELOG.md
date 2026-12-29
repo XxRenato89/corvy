@@ -2,6 +2,9 @@
 
 ## Sin publicar
 
+- **WhatsApp sin equivocarse de chat ni decir "enviado" de más:** el nombre debe ser el del chat (con "Leo" sirve "Leo B.", con "A" ya no sirve "Amigos"); si calza con varios, pregunta. "Enviado" solo cuando el mensaje o archivo aparece en el chat.
+- **Avisos de WhatsApp más claros:** solo lo nuevo, con quién lo dijo y las fotos contadas; los seguidos del mismo chat se juntan cada 10 minutos, salvo los urgentes.
+- **La cuenta de GitHub correcta en cada proyecto:** el push usa la cuenta dueña del repo, sin cambiar de cuenta a mano.
 - **Un tercio menos de tokens en cada paso:** Corvy ya no carga las skills de los complementos de Antigravity del usuario (Figma, Vercel, Gemini API), que nunca usaba: cada sesión parte con ~17 mil tokens en vez de ~26 mil, con sus propias skills, Google Drive y la guardia intactos. Nombrar una foto ya no manda el pedido al modelo de multimedia, y `browser-ctl text [--find palabra]` lee el texto de una página en una vuelta.
 - **Respuestas más bonitas en el celular:** los archivos llegan en tarjetas a todo el ancho con tipo, peso y botones grandes; varias capturas se deslizan con el dedo; el código citado se ve como «soporte.js · L35», sin rutas del PC. El chat conserva negritas, listas y código, y la voz, los avisos y la extensión reciben el texto limpio (`src/server/reply-text.js`).
 - **Abre y ejecuta mucho más, al instante y sin IA** (`src/pc/launcher.js`): sitios («abre render», «abre nic.cl», «busca lofi en youtube»), carpetas y «la última descarga», proyectos en su editor o en una terminal («abre MiTaller en antigravity»), apps en un monitor, maximizadas o como administrador, varias a la vez («abre spotify, discord y steam»), ajustes de Windows, capturas, monitores, pestañas y apagar o reiniciar el PC (siempre pregunta antes). También levanta servidores locales («levanta la web de MiTaller») y corre pruebas o builds de un proyecto. «Qué órdenes rápidas tienes» muestra la lista.

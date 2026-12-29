@@ -8,12 +8,11 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { pickChat, sameChat } = require('./wa-match');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const SESSION_DIR = path.join(DATA_DIR, 'wa-session');
 const CHATS_CACHE = path.join(DATA_DIR, 'wa-direct-chats.json');
-
-const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
 const MIME_MAP = {
   pdf: 'application/pdf',
@@ -80,14 +79,15 @@ function findChatJid(query, index = chatIndex) {
   if (/@(s\.whatsapp\.net|g\.us|lid)$/.test(raw)) return raw;
   const digits = raw.replace(/[^\d]/g, '');
   if (digits.length >= 8 && /^\+?[\d\s\-()]+$/.test(raw)) return `${digits}@s.whatsapp.net`;
-  const q = norm(raw);
   const list = Object.values(index || {});
-  const exact = list.find((c) => norm(c.name) === q);
-  if (exact) return exact.jid;
-  const starts = list.find((c) => norm(c.name).startsWith(q));
-  if (starts) return starts.jid;
-  const includes = list.find((c) => norm(c.name).includes(q));
-  return includes ? includes.jid : null;
+  const pick = pickChat(list.map((c) => c.name), raw);
+  if (pick.ambiguous) throw new Error(`"${raw}" calza con varios chats: ${pick.ambiguous.slice(0, 6).map((n) => `"${n}"`).join(', ')}.`);
+  if (!pick.name) return null;
+  // Una persona puede figurar dos veces (@lid y su teléfono); dos teléfonos o grupos con el mismo nombre sí son otra cosa.
+  const same = list.filter((c) => sameChat(c.name, pick.name));
+  const real = same.filter((c) => !c.jid.endsWith('@lid'));
+  if (real.length > 1) throw new Error(`"${raw}" calza con varios chats que se llaman igual.`);
+  return (real[0] || same[0]).jid;
 }
 
 function hasSavedSession() {
@@ -326,6 +326,11 @@ if (require.main === module) {
     assert.strictEqual(findChatJid('oye ibai', idx), '12345@g.us');
     assert.strictEqual(findChatJid('claudio', idx), '56911112222@s.whatsapp.net');
     assert.strictEqual(findChatJid('+56 9 1234 5678', idx), '56912345678@s.whatsapp.net');
+    assert.strictEqual(findChatJid('a', idx), null, 'una letra no calza con cualquiera');
+    idx['x@lid'] = { jid: 'x@lid', name: 'Claudio Pérez' };
+    assert.strictEqual(findChatJid('claudio perez', idx), '56911112222@s.whatsapp.net');
+    idx['2@g.us'] = { jid: '2@g.us', name: 'Claudio Soto' };
+    assert.throws(() => findChatJid('claudio', idx), /varios/);
     assert.strictEqual(mimeFor('presentacion.pptx'), MIME_MAP.pptx);
     console.log('OK wa-direct.js');
   }

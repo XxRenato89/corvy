@@ -24,7 +24,7 @@ const MODELS_PATH = path.join(DATA_DIR, 'models.json');
 const USAGE_PATH = path.join(DATA_DIR, 'usage.jsonl');
 // agy busca hooks desde su carpeta de trabajo: correr siempre aquí mantiene activa la guardia de Corvy.
 const WORK_DIR = path.join(__dirname, '..', '..', 'workspace');
-const AGY_ENV = { ...process.env, CORVY_AGENT: '1' };
+const AGY_ENV = { ...process.env, ...require('../projects/git-auth').gitEnv(), CORVY_AGENT: '1' };
 const BRAIN_DIRS = [
   { dir: path.join(HOME, '.gemini', 'antigravity-cli', 'brain'), convDir: path.join(HOME, '.gemini', 'antigravity-cli', 'conversations') },
   { dir: path.join(HOME, '.gemini', 'antigravity', 'brain'), convDir: null }

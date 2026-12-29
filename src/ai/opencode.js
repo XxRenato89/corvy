@@ -205,7 +205,7 @@ function run(model, prompt, { cwd, timeoutMs = 10 * 60 * 1000, idleMs = IDLE_MS,
      * Más rápido y liviano: sin las skills de ~/.claude (Corvy ya da sus instrucciones; eran ~10 mil tokens
      * por llamada) y sin la copia git de la carpeta que opencode saca para deshacer (lenta en proyectos grandes).
      */
-    const env = { ...process.env, OPENCODE_DISABLE_CLAUDE_CODE: '1', OPENCODE_CONFIG_CONTENT: JSON.stringify({ snapshot: false }) };
+    const env = { ...process.env, ...require('../projects/git-auth').gitEnv(), OPENCODE_DISABLE_CLAUDE_CODE: '1', OPENCODE_CONFIG_CONTENT: JSON.stringify({ snapshot: false }) };
     // OpenRouter sin crédito cargado rechaza los 32 mil tokens de respuesta que pide opencode por defecto
     // ("requires more credits, or fewer max_tokens"); con 6 mil responde y alcanza para lo que pide Corvy.
     if (model.startsWith('openrouter/')) env.OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX = '6000';
