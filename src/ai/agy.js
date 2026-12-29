@@ -45,17 +45,25 @@ const AGENT_TOOLS = [
   'manage_subagents', 'send_message', 'schedule'
 ];
 
+// Qué hereda el agente. repo_and_org: solo lo de workspace/.agents (skills de Corvy y la guardia de hooks.json), sin los
+// complementos de Antigravity del usuario, que sumaban ~9 mil tokens en cada paso. inheritMcp conserva Google Drive.
+// No cambiar por inheritCustomizations: false: también baja los tokens, pero apaga la guardia (probado el 2026-12-28).
+const AGENT_SCOPE = ['inheritScopes: repo_and_org', 'inheritMcp: true'];
+
+const agentBody = (instructions) => [
+  '---',
+  `name: ${AGENT_NAME}`,
+  'description: Asistente personal Corvy con acceso completo a herramientas, navegador, imágenes, correo, proyectos y hardware del PC.',
+  `tools: [${AGENT_TOOLS.join(', ')}]`,
+  ...AGENT_SCOPE,
+  '---',
+  '',
+  String(instructions || '').trim(),
+  ''
+].join('\n');
+
 function writeAgent(instructions) {
-  const body = [
-    '---',
-    `name: ${AGENT_NAME}`,
-    'description: Asistente personal Corvy con acceso completo a herramientas, navegador, imágenes, correo, proyectos y hardware del PC.',
-    `tools: [${AGENT_TOOLS.join(', ')}]`,
-    '---',
-    '',
-    String(instructions || '').trim(),
-    ''
-  ].join('\n');
+  const body = agentBody(instructions);
   fs.mkdirSync(path.dirname(AGENT_PATH), { recursive: true });
   let prev = '';
   try { prev = fs.readFileSync(AGENT_PATH, 'utf8'); } catch {}
@@ -814,7 +822,7 @@ function discoverSkills(dirs = []) {
 module.exports = {
   lowQuotaAlerts, dropIdle, parseSkillFile, discoverSkills,
   AGY_BIN, MODELS_PATH, splitLabel, parseModelList, mergeCatalog, loadCatalog, refreshModels, catalogView,
-  run, prewarm, setKeepWarm, poolInfo, shutdown, markSessionSeq, dropChatSessions, stopChat, usageStats, usageByWeek, weekBuckets, fetchQuota, parseQuotaJson, corvySpentToday, setSessionMaxTurns, writeAgent, AGENT_PATH, agentPath
+  run, prewarm, setKeepWarm, poolInfo, shutdown, markSessionSeq, dropChatSessions, stopChat, usageStats, usageByWeek, weekBuckets, fetchQuota, parseQuotaJson, corvySpentToday, setSessionMaxTurns, writeAgent, AGENT_SCOPE, AGENT_PATH, agentPath
 };
 
 if (require.main === module) {
@@ -891,6 +899,8 @@ if (require.main === module) {
   // Uso por semana: jueves 2026-11-26 cae en esta semana (lunes 23), el viernes 20 en la anterior.
   const wkNow = new Date(2026, 10, 26, 12).getTime();
   const wk = weekBuckets([{ t: new Date(2026, 10, 26, 9).toISOString(), in: 10, out: 5 }, { t: new Date(2026, 10, 20, 9).toISOString(), in: 1 }, { t: new Date(2026, 10, 1).toISOString() }], wkNow);
+  const head = agentBody('hola').split('---')[1];
+  assert.ok(/^inheritScopes: repo_and_org$/m.test(head) && !/inheritCustomizations/.test(head), 'sin complementos ajenos y con la guardia');
   assert.deepStrictEqual([wk.thisWeek[3].calls, wk.thisWeek[3].tokens, wk.lastWeek[4].calls], [1, 15, 1]);
   assert.strictEqual(wk.thisWeek.reduce((n, d) => n + d.calls, 0) + wk.lastWeek.reduce((n, d) => n + d.calls, 0), 2, 'lo de hace un mes no cuenta');
   const tmpSnap = fs.mkdtempSync(path.join(os.tmpdir(), 'corvy-snap-'));

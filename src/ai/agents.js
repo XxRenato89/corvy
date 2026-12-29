@@ -53,7 +53,7 @@ const instructions = (def) => [`Eres ${def.title}, especialista del equipo de Co
 // Escribe el archivo de agy solo si cambió (agy relee el agente en cada arranque en frío).
 function install(def, agentPath) {
   const name = `corvy-${def.name}`;
-  const body = ['---', `name: ${name}`, `description: ${def.title}: ${def.description}`, `tools: [${def.tools.join(', ')}]`, '---', '', instructions(def), ''].join('\n');
+  const body = ['---', `name: ${name}`, `description: ${def.title}: ${def.description}`, `tools: [${def.tools.join(', ')}]`, ...require('./agy').AGENT_SCOPE, '---', '', instructions(def), ''].join('\n');
   const file = agentPath(name);
   let prev = '';
   try { prev = fs.readFileSync(file, 'utf8'); } catch {}

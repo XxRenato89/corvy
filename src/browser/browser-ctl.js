@@ -208,6 +208,18 @@ function findField(items, label) {
     || null;
 }
 
+// Solo el texto de la página, para leerla sin la lista de botones. find: las líneas que lo contienen y sus vecinas.
+function pageText(raw, { max = 4000, find = '' } = {}) {
+  let lines = String(raw || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  if (find) {
+    const hits = lines.map((l, i) => (normLabel(l).includes(normLabel(find)) ? i : -1)).filter((i) => i >= 0);
+    if (!hits.length) return `Sin resultados para "${find}".`;
+    lines = lines.filter((_, i) => hits.some((h) => Math.abs(h - i) <= 1));
+  }
+  const text = lines.join('\n');
+  return text.length > max ? `${text.slice(0, max)}\n… (cortado: ${text.length - max} letras más; usa --find "palabra" o --max N)` : text || '(sin texto visible)';
+}
+
 // Pantallas de inicio de sesión, 2FA o verificación (por la URL): ahí Corvy no puede seguir solo.
 const LOGIN_URL_RE = /\/(login|signin|sign-in|sign_in|auth|oauth|sso|2fa|mfa|two-factor|challenge|checkpoint|verify|verification)\b|accounts\.google\.com\/(v3\/)?signin|[?&](next|redirect_to|return_to|continue)=/i;
 const isLoginUrl = (url) => LOGIN_URL_RE.test(String(url || ''));
@@ -229,6 +241,9 @@ async function main() {
     assert.ok(isLoginUrl('https://accounts.google.com/v3/signin/identifier'));
     assert.ok(!isLoginUrl('https://discord.com/channels/@me/123'));
     assert.ok(!isLoginUrl('https://www.mercadopago.cl/developers/panel/app'));
+    assert.strictEqual(pageText('Uno\n\nLa Garantía es 5 UF\nTres\nCuatro', { find: 'garantia' }), 'Uno\nLa Garantía es 5 UF\nTres');
+    assert.ok(/cortado: 6 letras más/.test(pageText('abcdefghij', { max: 4 })));
+    assert.ok(/Sin resultados/.test(pageText('hola', { find: 'x' })));
     assert.deepStrictEqual(splitStep('type c5 "Ana Pérez" --enter'), ['type', 'c5', 'Ana Pérez', '--enter']);
     assert.deepStrictEqual(splitStep("click 'Crear cuenta'"), ['click', 'Crear cuenta']);
     assert.deepStrictEqual(actionParams('click', ['click', 'c3', '12']), { ref: 'c3', tabId: 12 });
@@ -323,6 +338,25 @@ async function main() {
       return;
     }
     printCompact(d);
+    return;
+  } else if (cmd === 'text' || cmd === 'read') {
+    // text [tabId | "<selector css>"] [--find palabra] [--max N]
+    const opt = (name) => { const i = args.indexOf(name); return i > 0 ? args.splice(i, 2)[1] : undefined; };
+    const find = opt('--find');
+    const max = Math.min(20000, Number(opt('--max')) || 4000);
+    const tabFlag = opt('--tab');
+    const rest = args.slice(1).filter((a) => !a.startsWith('--'));
+    const tabId = parseTabArg(tabFlag) || rest.map(parseTabArg).find(Boolean);
+    const selector = rest.find((a) => !parseTabArg(a));
+    if (selector) {
+      const r = await call('/api/ext/exec', 'POST', { action: 'query', params: { selector, fields: ['text'], limit: 200, tabId } });
+      console.log(pageText([...new Set(r.data || [])].join('\n'), { max, find }));
+      return;
+    }
+    const d = await readState(tabId, 20000);
+    console.log(`URL: ${d.url}\nTITULO: ${d.title}`);
+    if (d.sensitive) console.log(`AVISO: Sitio sensible (${d.sensitive}).`);
+    console.log(pageText(d.text, { max, find }));
     return;
   } else if (cmd === 'do') {
     // do "click c3" "type c5 Ana" "key Enter" [--tab N]: varias acciones en una sola llamada, con un solo estado al final.

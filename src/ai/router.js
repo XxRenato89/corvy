@@ -33,7 +33,10 @@ const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0
 // Orden = prioridad cuando empatan. Cada regla suma puntos; gana la tarea con más.
 const RULES = [
   ['heavy', /\b(analiza(lo)? a fondo|planifica|plan de|estrategia|compara (en detalle|a fondo)|informe completo|investigacion profunda|arquitectura|paso a paso detallado|evalua (todo|el proyecto))\b/, 3],
-  ['media', /\b(imagen(es)?|foto(s)?|video(s)?|youtube|instagram|reel(s)?|tiktok|shorts|captura|mira (la|esta|el)|aprende de)\b/, 3],
+  ['media', /\b(video(s)?|youtube|instagram|reel(s)?|tiktok|shorts|mira (la|esta|el)|aprende de)\b/, 3],
+  // Una foto o imagen solo es multimedia si hay que verla o hacerla: nombrarla ("¿son 10 fotos?", "sube la foto del hero") no.
+  ['media', /\b(mir[ae]\w*|ve|vea[sn]?|revis\w+|analiz\w+|describ\w+|compar\w+|identific\w+|gener[ae]\w*|crea(me|r)?|haz(me)?|dibuja(me)?|edita(r|me)?|recorta\w*|que (dice|sale|aparece|hay))\b.{0,40}\b(imagen(es)?|fotos?|capturas?)\b/, 3],
+  ['media', /\b(imagen(es)?|fotos?|capturas?)\b.{0,80}\b(mir[ae]\w*|vea[sn]|revis[ae]\w*|analic?[ec]\w*|analiza\w*|describ\w+)\b/, 3],
   // Navegador: va después de media, así que en un empate gana media ("mira esta foto en whatsapp").
   ['web', /\b(whatsapp|navegador|pestanas?|firebase|chrome|brave|edge|sitio( web)?|pagina( web)?|gmail|google drive|consola de|panel de|dashboard|formulario|inicia(r)? sesion|registra(te|rme|r)?|llena(lo|la)?|rellena|haz clic|clic|click|entra (a|en)|link)\b/, 3],
   // Manejar un sitio de video o red social ("abre youtube", "pon el video", "entra a instagram") es navegar, no analizar.
@@ -239,6 +242,13 @@ if (require.main === module) {
   assert.strictEqual(classify('analiza este video de youtube'), 'media');
   assert.strictEqual(classify('mira esta foto que me mandaron por whatsapp'), 'media', 'en empate gana media');
   assert.strictEqual(classify('', { attachments: ['C:/a/foto.png'] }), 'media');
+  // Pedidos reales de la semana del 2026-12-22: nombrar una foto no es trabajo multimedia; verla o hacerla sí.
+  assert.strictEqual(classify('Además figue dijo que son 10 fotos las que pedimos, es asi?'), 'chat');
+  assert.strictEqual(classify('Soporte + los cambios de la foto SUV'), 'chat');
+  assert.strictEqual(classify('La foto también la cambiaste en el celular, ahí usa la otra, commit y push'), 'code');
+  assert.strictEqual(classify('Revisa la imagen tú, la que me mandaste'), 'media');
+  assert.strictEqual(classify('nos mandaron una imagen de unos cambios, necesito que las descargues y las revises'), 'media');
+  assert.strictEqual(classify('genera una imagen para la portada'), 'media');
   assert.strictEqual(resolve({ text: 'entra a gmail y busca el correo de la u', available: [TASKS.media.model, TASKS.web.model] }).model, TASKS.web.model, 'el navegador usa el modelo de web, no el de media');
   assert.strictEqual(classify('mejórame esta presentación del ramo'), 'heavy');
   assert.strictEqual(classify('rediseña el ppt de la defensa, se ve feo'), 'heavy');
