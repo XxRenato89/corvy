@@ -11,8 +11,10 @@
  *   node src/pc/pc-ctl.js type "<texto>" [--in <uN|campo>] [--enter]
  *   node src/pc/pc-ctl.js fill "Campo=valor" … [--in ventana]            (escribe en campos por su nombre)
  *   node src/pc/pc-ctl.js key <ctrl+s|enter|tab*3|alt+f4…>              (alias: hotkey, press)
- *   node src/pc/pc-ctl.js scroll <up|down> [pasos]
- *   node src/pc/pc-ctl.js drag <x1,y1> <x2,y2>
+ *   node src/pc/pc-ctl.js scroll <up|down> [pasos] [--mods ctrl] [--at 50%,50%]
+ *   node src/pc/pc-ctl.js drag|stroke <punto> <punto> [más puntos] [--in ventana] [--button middle] [--mods shift] [--ms 400]
+ *   node src/pc/pc-ctl.js shape <line|rect|circle|ellipse|polygon> <puntos> [--in ventana]
+ *        puntos: 640,360 (pantalla) · @120,80 (píxel de la ventana) · 50%,40% (porcentaje de la ventana)
  *   node src/pc/pc-ctl.js wait "<texto>" [--in ventana] [--timeout 10]   (espera a que aparezca, sin Start-Sleep)
  *   node src/pc/pc-ctl.js do "click Guardar" "type hola" "key enter" [--in ventana]
  *   node src/pc/pc-ctl.js screenshot [ventana] [ruta.png]
@@ -27,8 +29,10 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const pcDaemon = require('./pc-daemon');
 const pcCache = require('./pc-cache');
+const pointer = require('./pointer');
 
 const ROOT = path.join(__dirname, '..', '..');
 const REFS_FILE = path.join(ROOT, 'data', 'pc-ui-refs.json');
@@ -238,7 +242,7 @@ async function snapshotUi(target, { find = '', all = false, limit = 0 } = {}) {
   if (!data.ok) throw new Error(data.error || 'Sin ventana accesible');
   const items = Array.isArray(data.items) ? data.items : [];
   fs.mkdirSync(path.dirname(REFS_FILE), { recursive: true });
-  fs.writeFileSync(REFS_FILE, JSON.stringify({ window: data.window, hwnd: win.hwnd || 0, at: new Date().toISOString(), items }, null, 2));
+  writeFileAtomic(REFS_FILE, JSON.stringify({ window: data.window, hwnd: win.hwnd || 0, at: new Date().toISOString(), items }, null, 2));
   const q = norm(find);
   const shown = q ? items.filter((i) => norm(i.name).includes(q) || norm(i.value).includes(q)) : items;
   return { window: data.window, hwnd: win.hwnd || 0, process: win.process || '', items: shown, total: items.length };
@@ -340,13 +344,37 @@ async function clickAt(target, { right = false, doubleClick = false, mouse = fal
   return { ok: true, method: 'mouse', label, x: item.x, y: item.y, hwnd, right, doubleClick, ...(item.disabled ? { note: 'El control figuraba desactivado.' } : {}) };
 }
 
-async function dragFromTo(fromStr, toStr) {
-  const a = parseCoords(fromStr);
-  const b = parseCoords(toStr);
-  if (!a || !b) throw new Error('Uso: drag x1,y1 x2,y2');
-  const r = await pcDaemon.mouseDrag(a.x, a.y, b.x, b.y);
-  if (!r.ok) throw new Error(r.error || 'No pude arrastrar');
-  return { ok: true, from: a, to: b };
+/** Puntos escritos → píxeles de pantalla. Si hay ventana, la trae al frente para que el trazo caiga en ella. */
+async function resolvePoints(raws, winTarget) {
+  let rect = null;
+  let hwnd = 0;
+  if (winTarget || raws.some(pointer.isWindowPoint)) {
+    const win = await windowOrForeground(winTarget);
+    await ensureFront(win.hwnd);
+    hwnd = win.hwnd;
+    rect = (await listWindows()).find((w) => w.hwnd === win.hwnd) || win;
+  }
+  return { hwnd, points: raws.map((p) => pointer.toScreen(p, rect)) };
+}
+
+/** Arrastra pasando por todos los puntos; con shape, dibuja la figura que definen. */
+async function strokePath(raws, { window: winTarget = '', shape = '', button, mods, ms } = {}) {
+  if (raws.length < 2) throw new Error('Uso: drag <punto> <punto> [más puntos] · shape circle <centro> <borde>');
+  const { hwnd, points } = await resolvePoints(raws, winTarget);
+  const track = shape ? pointer.shapePoints(shape, points) : points;
+  const r = await pcDaemon.mousePath(pointer.pathArgs(track, { button, mods, ms }));
+  if (!r.ok) throw new Error(/desconocido/i.test(r.error || '') ? 'El daemon de escritorio es de una versión anterior: reinicia Corvy.' : r.error || 'No pude arrastrar');
+  return { ok: true, from: points[0], to: points.at(-1), points: track.length, hwnd };
+}
+
+const dragFromTo = (from, to, opts) => strokePath([from, to].map((p) => String(p || '').trim().replace(/^(-?\d+)x(-?\d+)$/i, '$1,$2')), opts);
+
+/** Clic en un punto con botón central o teclas sostenidas (Shift+clic, Ctrl+clic en lienzos). */
+async function clickPoint(raw, { window: winTarget = '', button, mods, doubleClick = false } = {}) {
+  const { hwnd, points: [[x, y]] } = await resolvePoints([raw], winTarget);
+  const r = await pcDaemon.mouseClick(x, y, pointer.parseButton(button), !!doubleClick, true, pointer.parseMods(mods));
+  if (!r.ok) throw new Error(r.error || 'No pude hacer clic');
+  return { ok: true, method: 'mouse', x, y, hwnd };
 }
 
 /**
@@ -421,10 +449,12 @@ async function sendHotkey(combo, { times } = {}) {
   return { ok: true, combo: spec.combo, ...(spec.times > 1 ? { times: spec.times } : {}) };
 }
 
-async function scrollWheel(dir = 'down', steps = 4) {
+async function scrollWheel(dir = 'down', steps = 4, { mods, at, window: winTarget = '' } = {}) {
+  // La rueda actúa bajo el puntero: --at lo lleva primero al lienzo o panel.
+  if (at) { const { points: [[x, y]] } = await resolvePoints([at], winTarget); await pcDaemon.mouseMove(x, y); }
   const n = Math.max(1, Math.min(30, Number(steps) || 4));
   const delta = /^(up|arriba)$/i.test(String(dir)) ? n : -n;
-  const r = await pcDaemon.mouseScroll(delta);
+  const r = await pcDaemon.mouseScroll(delta, pointer.parseMods(mods));
   if (!r.ok) throw new Error(r.error || 'No pude hacer scroll');
   return { ok: true, dir, steps: n };
 }
@@ -500,6 +530,10 @@ function parseFlags(args) {
     else if (a === '--find') o.find = args[++i];
     else if (a === '--timeout') o.timeout = Number(args[++i]);
     else if (a === '--times') o.times = Number(args[++i]);
+    else if (a === '--button') o.button = args[++i];
+    else if (a === '--mods') o.mods = args[++i];
+    else if (a === '--ms') o.ms = Number(args[++i]);
+    else if (a === '--at') o.at = args[++i];
     else if (a === '--right') o.right = true;
     else if (a === '--double') o.doubleClick = true;
     else if (a === '--mouse') o.mouse = true;
@@ -517,6 +551,9 @@ async function runAction(cmd, args, defaults = {}) {
   const f = parseFlags(args);
   const window = f.window || defaults.window || '';
   if (c === 'click' || c === 'dblclick' || c === 'doubleclick' || c === 'rightclick') {
+    if (pointer.isWindowPoint(f.pos[0]) || (pointer.isPoint(f.pos[0]) && (f.button || f.mods))) {
+      return clickPoint(f.pos[0], { window, mods: f.mods, button: f.right || c === 'rightclick' ? 'right' : f.button, doubleClick: f.doubleClick || c === 'dblclick' || c === 'doubleclick' });
+    }
     return clickAt(f.pos[0], {
       y: f.pos[1],
       right: f.right || c === 'rightclick',
@@ -530,12 +567,14 @@ async function runAction(cmd, args, defaults = {}) {
     return typeText(f.pos.join(' '), { pressEnter: f.pressEnter, into: f.window || '', window: defaults.window || '' });
   }
   if (c === 'key' || c === 'hotkey' || c === 'press' || c === 'tecla') return sendHotkey(f.pos.join(' '), { times: f.times });
-  if (c === 'scroll') return scrollWheel(f.pos[0], f.pos[1]);
+  if (c === 'scroll') return scrollWheel(f.pos[0], f.pos[1], { mods: f.mods, at: f.at, window });
   if (c === 'fill') return fillFields(f.pos, { window });
   if (c === 'wait' || c === 'espera') return waitFor(f.pos.join(' '), { window, timeoutMs: (f.timeout || 10) * 1000 });
   if (c === 'focus') return focusWindow(f.pos.join(' '));
-  if (c === 'drag') return dragFromTo(f.pos[0], f.pos[1]);
-  throw new Error(`Acción desconocida: "${cmd}". Usa click, type, key, fill, wait, scroll, focus o drag.`);
+  if (c === 'drag' && f.pos.length === 2) return dragFromTo(f.pos[0], f.pos[1], { window, button: f.button, mods: f.mods, ms: f.ms });
+  if (c === 'drag' || c === 'stroke') return strokePath(f.pos, { window, button: f.button, mods: f.mods, ms: f.ms });
+  if (c === 'shape') return strokePath(f.pos.slice(1), { shape: String(f.pos[0] || '').toLowerCase(), window, button: f.button, mods: f.mods, ms: f.ms });
+  throw new Error(`Acción desconocida: "${cmd}". Usa click, type, key, fill, wait, scroll, focus, drag, stroke o shape.`);
 }
 
 function actionSummary(cmd, r) {
@@ -549,6 +588,7 @@ function actionSummary(cmd, r) {
   if (r.filled?.length) parts.push(`llené ${r.filled.join(', ')}`);
   if (r.missing?.length) parts.push(`SIN_CAMPO: ${r.missing.join(', ')}`);
   if (r.found) parts.push(`apareció ${r.found} en ${r.ms} ms`);
+  if (r.points) parts.push(`trazo de ${r.from.join(',')} a ${r.to.join(',')}`);
   if (r.dir) parts.push(`${r.dir} ${r.steps}`);
   if (r.note) parts.push(r.note);
   return parts.join(' · ');
@@ -567,7 +607,7 @@ async function stateAfter({ hwnd = 0, beforeFg = 0 } = {}) {
   if (!data.ok) return `--- VENTANA AHORA: no pude leerla (${data.error || 'sin acceso'}) ---`;
   const items = data.items || [];
   fs.mkdirSync(path.dirname(REFS_FILE), { recursive: true });
-  fs.writeFileSync(REFS_FILE, JSON.stringify({ window: data.window, hwnd: useHwnd, at: new Date().toISOString(), items }, null, 2));
+  writeFileAtomic(REFS_FILE, JSON.stringify({ window: data.window, hwnd: useHwnd, at: new Date().toISOString(), items }, null, 2));
   const lines = [`--- VENTANA AHORA: ${data.window || '(sin título)'} (no hace falta snapshot) ---`];
   for (const i of items.slice(0, 40)) lines.push(formatItem(i));
   if (items.length > 40) lines.push(`… ${items.length - 40} controles más: snapshot --find <texto> para buscar uno.`);
@@ -731,6 +771,7 @@ module.exports = {
   snapshotUi,
   clickAt,
   dragFromTo,
+  strokePath,
   typeText,
   fillFields,
   sendHotkey,
@@ -760,7 +801,7 @@ async function callMiniServer(action, params = {}, miniCfg = {}) {
 }
 
 /** Comandos que cambian algo en pantalla: al terminar imprimen el estado de la ventana. */
-const STATE_CMDS = new Set(['write', 'click', 'dblclick', 'doubleclick', 'rightclick', 'type', 'key', 'hotkey', 'press', 'scroll', 'fill', 'do', 'drag']);
+const STATE_CMDS = new Set(['write', 'click', 'dblclick', 'doubleclick', 'rightclick', 'type', 'key', 'hotkey', 'press', 'scroll', 'fill', 'do', 'drag', 'stroke', 'shape']);
 
 if (require.main === module) {
   const miniCfg = resolveMiniTarget(process.argv.slice(2));
@@ -855,7 +896,7 @@ if (require.main === module) {
       if (!asJson) console.log(actionSummary(cmd, result));
       if (result?.ok === false) process.exitCode = 1;
     } else {
-      console.log('Uso: pc-ctl.js windows | focus | close | launch | move | snapshot [--find t] | screenshot | ocr | click | dblclick | rightclick | type | fill | key | scroll | drag | wait | do | selftest [--json] [--no-state] [--mini|--remote=<url> --token=<tok>]');
+      console.log('Uso: pc-ctl.js windows | focus | close | launch | move | snapshot [--find t] | screenshot | ocr | click | dblclick | rightclick | type | fill | key | scroll | drag | stroke | shape | wait | do | selftest [--json] [--no-state] [--mini|--remote=<url> --token=<tok>]');
       return;
     }
     if (asJson) return emitJson(result);

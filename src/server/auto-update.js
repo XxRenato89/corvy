@@ -15,6 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const ROOT = path.join(__dirname, '..', '..');
 const STATE_FILE = path.join(ROOT, 'data', 'update-state.json');
@@ -45,9 +46,9 @@ function planFor(files) {
 function saveState(patch) {
   try {
     const prev = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    fs.writeFileSync(STATE_FILE, JSON.stringify({ ...prev, ...patch }, null, 2));
+    writeFileAtomic(STATE_FILE, JSON.stringify({ ...prev, ...patch }, null, 2));
   } catch {
-    try { fs.writeFileSync(STATE_FILE, JSON.stringify(patch, null, 2)); } catch {}
+    try { writeFileAtomic(STATE_FILE, JSON.stringify(patch, null, 2)); } catch {}
   }
 }
 
@@ -142,7 +143,7 @@ if (require.main === module) {
     assert.deepStrictEqual(planFor(['web/src/App.vue']), { npmRoot: false, npmWeb: false, webBuild: true, restart: false });
     assert.deepStrictEqual(planFor(['web/package-lock.json']), { npmRoot: false, npmWeb: true, webBuild: true, restart: false });
     assert.deepStrictEqual(planFor(['package.json']), { npmRoot: true, npmWeb: false, webBuild: false, restart: true });
-    assert.deepStrictEqual(planFor(['README.md', 'docs/ARQUITECTURA.md']), { npmRoot: false, npmWeb: false, webBuild: false, restart: false });
+    assert.deepStrictEqual(planFor(['README.md', 'docs/ARCHITECTURE.md']), { npmRoot: false, npmWeb: false, webBuild: false, restart: false });
     assert.strictEqual(planFor(['rust-daemon/src/uia.rs']).restart, true, 'reiniciar recompila el daemon');
     assert.strictEqual(planFor(['workspace/.agents/skills/escritorio/SKILL.md']).restart, true);
     console.log('OK auto-update.js');

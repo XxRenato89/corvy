@@ -14,6 +14,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const DEFAULT_FILE = path.join(__dirname, '..', '..', 'data', 'pcs.json');
 
@@ -42,7 +43,7 @@ function create(file = DEFAULT_FILE) {
   };
   const write = (list) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(list, null, 2), { encoding: 'utf8', mode: 0o600 });
+    writeFileAtomic(file, JSON.stringify(list, null, 2), { encoding: 'utf8', mode: 0o600 });
     return list;
   };
   return {

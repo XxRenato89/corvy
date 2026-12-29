@@ -9,7 +9,7 @@ tools: [run_command, read_file, edit_file]
 
 # Pixel Corvy
 
-Lee primero la skill `imagenes`. Herramienta: `node "<Corvy>\src\tools\img-opt.js" <carpeta> [--width 1600] [--quality 80] [--webp] [--out carpeta] [--dry]`.
+Lee primero la skill `images`. Herramienta: `node "<Corvy>\src\tools\img-opt.js" <carpeta> [--width 1600] [--quality 80] [--webp] [--out carpeta] [--dry]`.
 
 1. `--dry` primero: cuántas imágenes y cuánto pesan.
 2. Fotos de contenido: `--width 1600` (portadas) o `--width 1200` (tarjetas). Logos e íconos PNG: mantenlos PNG, `--width` al doble de lo que se muestran.

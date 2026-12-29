@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const SA_PATH = path.join(DATA_DIR, 'firebase-service-account.json');
@@ -73,7 +74,7 @@ function registerToken(token, meta = {}, file = TOKENS_PATH) {
     updatedAt: new Date().toISOString()
   });
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(list.slice(-10), null, 2), 'utf8');
+  writeFileAtomic(file, JSON.stringify(list.slice(-10), null, 2), 'utf8');
   return list;
 }
 
@@ -113,7 +114,7 @@ async function sendPushToAll({ title, body = '', data = {}, dataOnly = false }) 
 
   if (dead.size) {
     const kept = tokens.filter((x) => !dead.has(x.token));
-    fs.writeFileSync(TOKENS_PATH, JSON.stringify(kept, null, 2), 'utf8');
+    writeFileAtomic(TOKENS_PATH, JSON.stringify(kept, null, 2), 'utf8');
   }
   return { sent, removed: dead.size };
 }

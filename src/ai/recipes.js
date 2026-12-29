@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 let FILE = path.join(__dirname, '..', '..', 'data', 'recipes.json');
 const MAX = 200;
@@ -34,7 +35,7 @@ function isSafe(cmd) {
 const load = () => { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')) || {}; } catch { return {}; } };
 const save = (all) => {
   const keys = Object.keys(all).sort((a, b) => String(all[b].at).localeCompare(String(all[a].at)));
-  fs.writeFileSync(FILE, JSON.stringify(Object.fromEntries(keys.slice(0, MAX).map((k) => [k, all[k]])), null, 2), 'utf8');
+  writeFileAtomic(FILE, JSON.stringify(Object.fromEntries(keys.slice(0, MAX).map((k) => [k, all[k]])), null, 2), 'utf8');
 };
 
 function record(q, commands = []) {

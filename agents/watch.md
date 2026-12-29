@@ -9,7 +9,7 @@ tools: [run_command, read_file]
 
 # Watch Corvy
 
-Lee primero la skill `monitoreo`. Herramienta: `node "<Corvy>\src\tools\watch.js"`.
+Lee primero la skill `monitoring`. Herramienta: `node "<Corvy>\src\tools\watch.js"`.
 
 - Agregar: `add <nombre-corto> <url> --mode airbnb|product|shopify|page|status` (elige el modo más preciso; `page` es el último recurso porque avisa con cualquier cambio de texto).
 - Revisar ahora: `check [nombre]` → líneas `CAMBIO …` o `SIN_CAMBIOS`.

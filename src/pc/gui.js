@@ -5,6 +5,7 @@
 const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const pcDaemon = require('./pc-daemon');
 const pcCache = require('./pc-cache');
 
@@ -148,7 +149,7 @@ function recordClipboard(text, source = 'pc') {
     at: new Date().toISOString()
   });
   try {
-    fs.writeFileSync(CLIPBOARD_HISTORY_PATH, JSON.stringify(list.slice(0, 20), null, 2), 'utf8');
+    writeFileAtomic(CLIPBOARD_HISTORY_PATH, JSON.stringify(list.slice(0, 20), null, 2), 'utf8');
   } catch {}
 }
 

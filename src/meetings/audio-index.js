@@ -5,6 +5,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const INDEX_PATH = path.join(__dirname, '..', '..', 'data', 'audio-index.json');
 const AUDIO_RE = /\.(ogg|oga|opus|m4a|mp3|wav|aac)$/i;
@@ -13,7 +14,7 @@ const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-
 const STOP = new Set(['audio', 'audios', 'whatsapp', 'que', 'habla', 'hablan', 'hablen', 'sobre', 'donde', 'del', 'los', 'las', 'una', 'uno', 'con', 'para', 'por', 'esta', 'este', 'dice', 'dicen', 'menciona', 'mencionan']);
 
 const load = () => { try { const d = JSON.parse(fs.readFileSync(INDEX_PATH, 'utf8')); return Array.isArray(d.items) ? d : { items: [] }; } catch { return { items: [] }; } };
-const save = (d) => fs.writeFileSync(INDEX_PATH, JSON.stringify(d), 'utf8');
+const save = (d) => writeFileAtomic(INDEX_PATH, JSON.stringify(d), 'utf8');
 const sig = (st) => `${st.size}:${Math.floor(st.mtimeMs)}`;
 
 function listAudio(dirs) {

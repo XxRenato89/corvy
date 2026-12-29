@@ -8,6 +8,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const { pickChat, sameChat } = require('./wa-match');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
@@ -51,7 +52,7 @@ function loadChatsCache() {
 function saveChatsCache(map) {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(CHATS_CACHE, JSON.stringify(map, null, 2), 'utf8');
+    writeFileAtomic(CHATS_CACHE, JSON.stringify(map, null, 2), 'utf8');
   } catch {}
 }
 

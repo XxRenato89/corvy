@@ -90,6 +90,7 @@ Motores: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), Parakeet TDT 0.6b
 Se activan solos si su herramienta está instalada:
 
 - **GPU AMD e iluminación Corsair iCUE:** ayudantes locales en `data/` y `tools/` (no se distribuyen).
+- **Blender:** modelado 3D, renders y conversión de modelos ([blender.org](https://www.blender.org), gratis).
 - **Forja Studio:** estudio de diseño; necesita su skill `forja`, que no se distribuye porque incluye material de terceros.
 - **Batería de audífono HyperX** (`src/pc/headset.ps1`): experimental, ajusta `headsetBatteryByte`.
 
@@ -115,16 +116,20 @@ Lee [CONTRIBUTING.md](CONTRIBUTING.md): todo cambio debe funcionar en el PC de c
 Corvy/
 ├── src/
 │   ├── server/          # bot.js (servidor, cola y planificador), panel-api.js, queue.js
+│   │   ├── routes/      # rutas del panel, un archivo por dominio (chat-send/: pasos de un mensaje)
+│   │   └── panel/       # autenticación, audio, consola, archivos y estado compartido de las rutas
 │   ├── ai/              # agy.js, router.js, ladder.js, opencode.js, brain.js, ask.js
-│   ├── pc/              # pc.js, toolbox.js, gpu.js, power.js, perf.js, gaming.js, activity.js, devices.js, watch.js, downloads-watcher.js
+│   ├── creative/        # blender.js (modelado 3D), apps.js (programas de edición)
+│   ├── lib/             # atomic-write.js
+│   ├── pc/              # pointer.js (mouse en lienzos), pc.js, toolbox.js, gpu.js, power.js, perf.js, gaming.js, activity.js, devices.js, watch.js, downloads-watcher.js
 │   ├── browser/         # browser-bridge.js, browser-ctl.js, web-intents.js
-│   ├── academic/        # practica.js
+│   ├── academic/        # practice.js
 │   ├── agenda/          # tasks.js, daily.js
 │   ├── notifications/   # notify.js, fcm.js, cli.js
 │   ├── meetings/        # meeting.js, wasapi-rec.cs, transcribe-meeting.py, voice-note.js, audio-index.js
 │   ├── documents/       # doc.js, find.js, scan.js, ocr.ps1
 │   ├── media/           # media.js, vision-tools.js
-│   └── projects/        # github.js, backup.js, forja.js
+│   └── projects/        # github.js, backup.js, forge.js
 ├── web/                 # Interfaz corvyOS (Vue + Tailwind)
 ├── mobile/              # APK (Expo, WebView del panel)
 ├── extension/           # Extensión Chrome/Brave/Edge
@@ -134,7 +139,7 @@ Corvy/
 └── data/                # config.json, memoria, historial, rutinas, uso, avisos (local, no se versiona)
 ```
 
-El recorrido completo de un pedido y la lista de datos locales están en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
+El recorrido completo de un pedido y la lista de datos locales están en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Instalación en detalle
 
@@ -156,7 +161,7 @@ Nada de este repositorio trae claves, tokens ni datos personales: todo eso vive 
 ## Modelos: escalera y delegación
 
 - **Escalera** (`src/ai/ladder.js`, panel IA > Escalera de modelos): cada trabajo lo atiende la primera familia con cuota. Por defecto: Gemini (se deja de usar cuando su cuota semanal baja del 30 %), Claude y GPT de agy, opencode y Ollama. Solo las familias con navegador (Gemini y Claude) reciben trabajos en páginas web o en el PC; si ninguna tiene cuota, Corvy dice cuándo vuelve. Si una familia se queda sin cuota a mitad de un trabajo, la siguiente lo retoma.
-- **Delegación** (`src/ai/ask.js`, skill `delegar`): el modelo grande convierte la idea suelta del usuario en un encargo corto (Objetivo, Archivos, Cambios, Reglas, Entrega) y lo pasa a un modelo barato: `node src/ai/ask.js auto --dir "<proyecto>" "<encargo>"`. Los modelos de opencode editan archivos dentro de `--dir`; el grande revisa el resultado.
+- **Delegación** (`src/ai/ask.js`, skill `delegation`): el modelo grande convierte la idea suelta del usuario en un encargo corto (Objetivo, Archivos, Cambios, Reglas, Entrega) y lo pasa a un modelo barato: `node src/ai/ask.js auto --dir "<proyecto>" "<encargo>"`. Los modelos de opencode editan archivos dentro de `--dir`; el grande revisa el resultado.
 
 ## Actualizar Corvy
 
@@ -231,7 +236,7 @@ Sin gastar tokens:
 - `cuando diga "X" haz Y`: crea un atajo (`data/shortcuts.json`). `mis atajos` los lista y `borra el atajo X` lo quita.
 - Pedidos repetidos (3+ veces en 30 días, aunque los digas distinto) se proponen como botón; si caen en 3+ días a la misma hora, como rutina.
 - **Atajos sin IA** (`src/ai/recipes.js`, `data/recipes.json`): si la última vez el pedido se resolvió solo con acciones seguras (abrir, poner un video, ver no leídos), el botón repite esos comandos sin modelo. Si algo falla, el pedido va al modelo como siempre.
-- **Interfaz a tu gusto** (`src/ui-prefs.js`, `data/ui.json`, skill `interfaz`): color, pestañas ocultas, botones propios y CSS. Corvy los cambia cuando se lo pides y el panel los aplica al instante.
+- **Interfaz a tu gusto** (`src/ui-prefs.js`, `data/ui.json`, skill `panel-ui`): color, pestañas ocultas, botones propios y CSS. Corvy los cambia cuando se lo pides y el panel los aplica al instante.
 - Los botones del panel quedan en `data/events.jsonl` para sugerir lo que sueles hacer a esa hora.
 
 Con IA (21:00, si hubo 15+ pedidos nuevos): anota gustos y correcciones en la memoria y la compacta a 4000 letras.

@@ -104,7 +104,7 @@
             </div>
 
             <div v-if="!nodes.length" class="p-4 rounded-xl border border-dashed border-border text-center text-xs text-muted-foreground">
-              Aún no hay ningún Mini-Corvy conectado. Descarga el ZIP o usa el enlace temporal en el otro PC y ejecuta <span class="font-mono">Iniciar-MiniCorvy.bat</span>.
+              Aún no hay ningún Mini-Corvy conectado. Descarga el ZIP o usa el enlace temporal en el otro PC y ejecuta <span class="font-mono">Start-MiniCorvy.bat</span>.
             </div>
 
             <div
@@ -350,7 +350,7 @@ function psOneLiner(url) {
   if (url.includes('format=exe')) {
     return `irm "${url}" -OutFile Mini-Corvy.exe; Start-Process .\\Mini-Corvy.exe`;
   }
-  return `irm "${url}" -OutFile Mini-Corvy.zip; Expand-Archive Mini-Corvy.zip -DestinationPath Mini-Corvy -Force; Start-Process .\\Mini-Corvy\\Iniciar-MiniCorvy.bat`;
+  return `irm "${url}" -OutFile Mini-Corvy.zip; Expand-Archive Mini-Corvy.zip -DestinationPath Mini-Corvy -Force; Start-Process .\\Mini-Corvy\\Start-MiniCorvy.bat`;
 }
 
 function fmtTime(ts) {

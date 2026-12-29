@@ -9,6 +9,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const ONLINE_TTL_MS = 25 * 1000;
 const MAX_COMMANDS_PER_NODE = 50;
@@ -84,7 +85,7 @@ function getOrCreateAgentToken(dataDir) {
   } catch {}
   const agentToken = crypto.randomBytes(32).toString('hex');
   fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(authFile, JSON.stringify({ agentToken, createdAt: Date.now() }, null, 2), { encoding: 'utf8', mode: 0o600 });
+  writeFileAtomic(authFile, JSON.stringify({ agentToken, createdAt: Date.now() }, null, 2), { encoding: 'utf8', mode: 0o600 });
   return agentToken;
 }
 

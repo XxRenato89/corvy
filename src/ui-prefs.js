@@ -10,6 +10,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('./lib/atomic-write');
 
 let FILE = path.join(__dirname, '..', 'data', 'ui.json');
 const TABS = ['inicio', 'chat', 'control', 'agenda', 'hub', 'cuota', 'consola', 'perfil'];
@@ -36,7 +37,7 @@ function clean(p) {
 function set(change = {}) {
   const next = change.reset ? { ...DEFAULTS } : clean({ ...load(), ...change });
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify(next, null, 2), 'utf8');
+  writeFileAtomic(FILE, JSON.stringify(next, null, 2), 'utf8');
   return next;
 }
 

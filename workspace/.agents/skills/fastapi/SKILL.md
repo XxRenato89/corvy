@@ -11,4 +11,4 @@ Fuente: https://fastapi.tiangolo.com/deployment/
 - pool_pre_ping=True, pool_recycle, y que workers × (pool_size + max_overflow) sea menor que max_connections de Postgres.
 - Ciclo de vida del pool en un lifespan con @asynccontextmanager (engine.dispose() al apagar) y sesiones con Annotated[AsyncSession, Depends(get_db)].
 - Configuración con pydantic-settings (BaseSettings), ConfigDict(from_attributes=True) en schemas, y migraciones con Alembic fuera del arranque.
-- Pruebas: ver la sección de pruebas de proyecto-rentacar.
+- Pruebas: ver la sección de pruebas de project-rentacar.

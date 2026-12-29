@@ -7,6 +7,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 let FILE = path.join(__dirname, '..', '..', 'data', 'vocabulario.json');
 
@@ -27,7 +28,7 @@ function load() {
     const list = JSON.parse(fs.readFileSync(FILE, 'utf8'));
     if (Array.isArray(list)) return list.filter((e) => e && typeof e.term === 'string' && Array.isArray(e.oye));
   } catch (e) {
-    if (e.code === 'ENOENT') { fs.writeFileSync(FILE, JSON.stringify(DEFAULTS, null, 2), 'utf8'); return DEFAULTS; }
+    if (e.code === 'ENOENT') { writeFileAtomic(FILE, JSON.stringify(DEFAULTS, null, 2), 'utf8'); return DEFAULTS; }
   }
   return DEFAULTS;
 }

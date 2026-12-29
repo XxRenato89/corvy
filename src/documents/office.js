@@ -26,6 +26,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const paths = require('../paths');
 
 const PDF_CACHE_DIR = path.join(paths.DATA_DIR, 'doccache', 'pdf');
@@ -1264,7 +1265,7 @@ async function critique(inputPath, { all = false, ask = null, maxSlides = 12 } =
       for (const c of chosen) cache[c.hash] = { at: new Date().toISOString(), issues: visual.filter((v) => v.slide === c.slide).length };
       if (!process.env.CORVY_OFFICE_SELFTEST) {
         fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-        fs.writeFileSync(cacheFile, JSON.stringify(cache), 'utf8');
+        writeFileAtomic(cacheFile, JSON.stringify(cache), 'utf8');
       }
     } catch (e) {
       via = `visión no disponible (${e.message.slice(0, 80)})`;

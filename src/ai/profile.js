@@ -11,6 +11,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 let FILES = {
@@ -120,7 +121,7 @@ function exportProfile(config = {}) {
 function backup(tag) {
   fs.mkdirSync(FILES.backups, { recursive: true });
   const file = path.join(FILES.backups, `perfil-${tag}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
-  fs.writeFileSync(file, JSON.stringify(exportProfile(), null, 2), 'utf8');
+  writeFileAtomic(file, JSON.stringify(exportProfile(), null, 2), 'utf8');
   return file;
 }
 
@@ -131,8 +132,8 @@ function importProfile(data) {
   backup('antes-de-importar');
   fs.writeFileSync(FILES.memory, String(data.memory || '').slice(0, 200000), 'utf8');
   fs.writeFileSync(FILES.rules, String(data.rules || '').slice(0, 200000), 'utf8');
-  fs.writeFileSync(FILES.shortcuts, JSON.stringify(data.shortcuts.slice(0, 500), null, 2), 'utf8');
-  fs.writeFileSync(FILES.routines, JSON.stringify(data.routines.slice(0, 200), null, 2), 'utf8');
+  writeFileAtomic(FILES.shortcuts, JSON.stringify(data.shortcuts.slice(0, 500), null, 2), 'utf8');
+  writeFileAtomic(FILES.routines, JSON.stringify(data.routines.slice(0, 200), null, 2), 'utf8');
   return { ownerName: String(data.ownerName || '').trim().slice(0, 40), uses: cleanUses(data.uses) };
 }
 

@@ -259,18 +259,18 @@ function gitChangedFiles(root) {
   }
 }
 
-// Una subcarpeta (apps/api) suma a la skill de su proyecto padre si ya existe; si no, a proyecto-<carpeta>.
+// Una subcarpeta (apps/api) suma a la skill de su proyecto padre si ya existe; si no, a project-<carpeta>.
 function projectSkillFor(root) {
   for (let dir = root; path.dirname(dir) !== dir; dir = path.dirname(dir)) {
-    const slug = `proyecto-${skillSlug(path.basename(dir))}`;
+    const slug = `project-${skillSlug(path.basename(dir))}`;
     if (fs.existsSync(skillFileOf(slug))) return slug;
   }
-  return `proyecto-${skillSlug(path.basename(root))}`;
+  return `project-${skillSlug(path.basename(root))}`;
 }
 
 /**
  * Escanea un proyecto y aprende su estructura de carpetas, stack y patrones de código.
- * Guarda el blueprint en data/project-blueprints.json y las convenciones en la skill proyecto-<nombre>.
+ * Guarda el blueprint en data/project-blueprints.json y las convenciones en la skill project-<nombre>.
  */
 function learnRepo({ projectPath, save = true } = {}) {
   const root = path.resolve(String(projectPath || ROOT));
@@ -576,10 +576,10 @@ if (require.main === module) {
   fs.rmSync(path.dirname(skillFileOf(slug)), { recursive: true, force: true });
   for (const f of fs.readdirSync(SKILL_HISTORY_DIR)) if (f.startsWith(slug)) fs.rmSync(path.join(SKILL_HISTORY_DIR, f));
   // Una subcarpeta usa la skill de su proyecto padre (sin depender de cómo se llame la carpeta donde se clonó Corvy).
-  const proj = `proyecto-${slug}`;
+  const proj = `project-${slug}`;
   saveToSkill({ skill: proj, description: 'Prueba', title: 'Tema', rules: ['Regla de prueba uno'] });
   assert.strictEqual(projectSkillFor(path.join(os.tmpdir(), slug, 'apps', 'api')), proj, 'subcarpeta usa la skill del proyecto padre');
-  assert.strictEqual(projectSkillFor(path.join(os.tmpdir(), 'otra-app')), 'proyecto-otra-app');
+  assert.strictEqual(projectSkillFor(path.join(os.tmpdir(), 'otra-app')), 'project-otra-app');
   fs.rmSync(path.dirname(skillFileOf(proj)), { recursive: true, force: true });
   for (const f of fs.readdirSync(SKILL_HISTORY_DIR)) if (f.startsWith(proj)) fs.rmSync(path.join(SKILL_HISTORY_DIR, f));
   console.log(`OK learn.js — ${parseTaggedRules().length} reglas indexadas por componente`);

@@ -11,6 +11,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const recipes = require('./recipes');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
@@ -96,14 +97,14 @@ function recordRecentFile(filePath, action = 'tocado') {
   const next = (Array.isArray(list) ? list : []).filter((x) => x && x.path !== clean && !/[\r\n]/.test(x.path || ''));
   next.push({ path: clean, name: path.basename(clean), action: String(action || 'tocado'), at: new Date().toISOString() });
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(RECENT_FILES_PATH, JSON.stringify(next.slice(-25), null, 2), 'utf8');
+  writeFileAtomic(RECENT_FILES_PATH, JSON.stringify(next.slice(-25), null, 2), 'utf8');
 }
 
 function saveChat(chat) {
   const p = chatPath(chat?.id);
   if (!p) return null;
   fs.mkdirSync(CHATS_DIR, { recursive: true });
-  fs.writeFileSync(p, JSON.stringify(chat, null, 2), 'utf8');
+  writeFileAtomic(p, JSON.stringify(chat, null, 2), 'utf8');
   return chat;
 }
 
@@ -457,7 +458,7 @@ const loadState = () => readJson(STATE_PATH, {});
 function setState(key, value) {
   const state = loadState();
   state[key] = value;
-  fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2), 'utf8');
+  writeFileAtomic(STATE_PATH, JSON.stringify(state, null, 2), 'utf8');
 }
 const markDone = (key, now = new Date()) => setState(key, dayKey(now));
 
@@ -561,7 +562,7 @@ function forget(what) {
 }
 
 const loadShortcuts = () => { const l = readJson(SHORTCUTS_PATH, []); return Array.isArray(l) ? l : []; };
-const saveShortcuts = (list) => fs.writeFileSync(SHORTCUTS_PATH, JSON.stringify(list, null, 2), 'utf8');
+const saveShortcuts = (list) => writeFileAtomic(SHORTCUTS_PATH, JSON.stringify(list, null, 2), 'utf8');
 
 // run: comandos seguros que repiten el pedido sin IA (src/ai/recipes.js); sin run, el atajo va al modelo.
 function addShortcut(trigger, prompt, { pinned = false, run = null } = {}) {
@@ -685,7 +686,7 @@ function acceptIdea(id, now = new Date()) {
   if (idea.type === 'routine') {
     const list = loadRoutines();
     list.push({ time: idea.time, days: null, prompt: idea.prompt });
-    fs.writeFileSync(ROUTINES_PATH, JSON.stringify(list, null, 2), 'utf8');
+    writeFileAtomic(ROUTINES_PATH, JSON.stringify(list, null, 2), 'utf8');
     return `Programado todos los días a las ${idea.time}: ${idea.prompt}`;
   }
   const run = [...idea.variants].reverse().map((q) => recipes.get(q)).find(Boolean) || null;

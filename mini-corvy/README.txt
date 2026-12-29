@@ -6,7 +6,7 @@ Mini-Corvy (Agente Remoto y Control Total)
    (O directo al pendrive: node scripts/export-mini.js E:\Mini-Corvy)
 
 2. En el PC destino (Windows con internet):
-   - Abre "Mini-Corvy.exe" (o "Iniciar-MiniCorvy.bat" si usas la carpeta con Node).
+   - Abre "Mini-Corvy.exe" (o "Start-MiniCorvy.bat" si usas la carpeta con Node).
    - Acepta el permiso de Administrador.
    - Sin menús ni perfiles: Mini-Corvy automáticamente:
      1) Instala y conecta Tailscale con tu auth-key para red remota.

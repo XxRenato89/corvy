@@ -12,7 +12,7 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
-const { execFile, spawn } = require('child_process');
+const { execFile, spawn, execFileSync } = require('child_process');
 
 const ROOT = __dirname;
 const IS_SEA = (() => {
@@ -28,6 +28,8 @@ const PROFILES_DIR = path.join(WORK_DIR, 'profiles');
 const FILES_DIR = path.join(WORK_DIR, 'archivos');
 const PID_PATH = path.join(WORK_DIR, 'mini-corvy.pid');
 const ALLOWED_PROFILES = new Set(['kiosco', 'presentacion', 'remoto']);
+// El identificador del perfil no cambia (lo usan equipos ya instalados); el archivo va en inglés.
+const PROFILE_FILES = { kiosco: 'kiosk', presentacion: 'presentation', remoto: 'remote' };
 
 // Programa instalado en cualquiera de las carpetas de programas (aparte de src/paths.js: el agente viaja solo en el pendrive).
 function findProgram(...rel) {
@@ -320,79 +322,118 @@ function extractZipSafe(zipPath, destDir) {
   });
 }
 
-function showScreenNotice(title, message, durationSec = 10) {
-  const durMs = Math.max(2000, Math.min(60000, (Number(durationSec) || 10) * 1000));
-  const safeTitle = String(title || 'Aviso de Corvy').slice(0, 120);
-  const safeMsg = String(message || '').slice(0, 600);
+function showScreenNotice(title, message, durationSec = 15) {
+  const durSec = Math.max(2, Math.min(60, Math.round(Number(durationSec) || 15)));
+  const escXml = (s) => {
+    const out = String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;')
+      .replace(/\r?\n/g, '&#x0a;');
+    return out.startsWith('{') ? '{}' + out : out;
+  };
+  const safeTitle = escXml(String(title || 'Aviso de Corvy').slice(0, 120));
+  const safeMsg = escXml(String(message || '').slice(0, 600));
   const script = `
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-Add-Type -TypeDefinition @"
+try {
+Add-Type @"
 using System;
-using System.Windows.Forms;
-public class MiniNoticeForm : Form {
-  protected override bool ShowWithoutActivation { get { return true; } }
-  protected override CreateParams CreateParams {
-    get {
-      CreateParams cp = base.CreateParams;
-      cp.ExStyle |= 0x08000000 | 0x00000008 | 0x00000080;
-      return cp;
-    }
+using System.Runtime.InteropServices;
+public static class MiniNoticeDpi {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("shcore.dll")] public static extern int SetProcessDpiAwareness(int v);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+  public static void EnableDpi() {
+    try { if (SetProcessDpiAwareness(2) != 0) SetProcessDPIAware(); }
+    catch { try { SetProcessDPIAware(); } catch {} }
   }
 }
-"@ -ReferencedAssemblies System.Windows.Forms, System.Drawing
-
-$W = 420
-$screen = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$form = New-Object MiniNoticeForm
-$form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
-$form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
-$form.BackColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
-$form.ForeColor = [System.Drawing.Color]::FromArgb(241, 245, 249)
-$form.TopMost = $true
-$form.ShowInTaskbar = $false
-
-$lblTitle = New-Object System.Windows.Forms.Label
-$lblTitle.Text = ${JSON.stringify(safeTitle)}
-$lblTitle.Font = New-Object System.Drawing.Font("Segoe UI Semibold", 11)
-$lblTitle.ForeColor = [System.Drawing.Color]::FromArgb(129, 140, 248)
-$lblTitle.Location = New-Object System.Drawing.Point(16, 12)
-$lblTitle.Size = New-Object System.Drawing.Size(($W - 32), 24)
-
-$lblBody = New-Object System.Windows.Forms.Label
-$lblBody.Text = ${JSON.stringify(safeMsg)}
-$lblBody.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-$lblBody.ForeColor = [System.Drawing.Color]::FromArgb(241, 245, 249)
-$lblBody.Location = New-Object System.Drawing.Point(16, 40)
-$lblBody.MaximumSize = New-Object System.Drawing.Size(($W - 32), 320)
-$lblBody.AutoSize = $true
-
-$form.Controls.Add($lblTitle)
-$form.Controls.Add($lblBody)
-$bodyH = [Math]::Max(28, $lblBody.PreferredHeight)
-$H = 56 + $bodyH
-$form.Size = New-Object System.Drawing.Size($W, $H)
-$form.Location = New-Object System.Drawing.Point(($screen.Right - $W - 20), ($screen.Top + 20))
-
-$form.Add_Paint({
-  param($s, $e)
-  $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(71, 85, 105), 1)
-  $e.Graphics.DrawRectangle($pen, 0, 0, $W - 1, $H - 1)
-  $pen.Dispose()
-})
-$form.Add_Click({ $form.Close() })
-$lblTitle.Add_Click({ $form.Close() })
-$lblBody.Add_Click({ $form.Close() })
-
-$timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = ${durMs}
-$timer.Add_Tick({ $timer.Stop(); $form.Close() })
-$form.Add_Shown({ $timer.Start() })
-[System.Windows.Forms.Application]::Run($form)
+"@
+[MiniNoticeDpi]::EnableDpi()
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
+Add-Type -AssemblyName System.Windows.Forms
+$xamlStr = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" SizeToContent="Height" Width="380"
+        WindowStartupLocation="Manual" WindowState="Normal" ShowActivated="False">
+  <Border Background="#0F172A" BorderBrush="#6366F1" BorderThickness="1.5" CornerRadius="12" Padding="18,16">
+    <Border.Effect>
+      <DropShadowEffect Color="Black" BlurRadius="18" ShadowDepth="4" Opacity="0.5"/>
+    </Border.Effect>
+    <StackPanel>
+      <TextBlock Text="${safeTitle}" Foreground="#818CF8" FontFamily="Segoe UI" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,6"/>
+      <TextBlock Text="${safeMsg}" Foreground="#F1F5F9" FontFamily="Segoe UI" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,14"/>
+      <Button x:Name="BtnOk" Content="Entendido" HorizontalAlignment="Right" Padding="16,6" Background="#4F46E5" Foreground="White" BorderThickness="0" FontFamily="Segoe UI" FontWeight="SemiBold" Cursor="Hand"/>
+    </StackPanel>
+  </Border>
+</Window>
+'@
+$areas = @([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { $_.WorkingArea })
+if (-not $areas.Count) {
+  $wa0 = [System.Windows.SystemParameters]::WorkArea
+  $areas = @([pscustomobject]@{ Left = $wa0.Left; Top = $wa0.Top; Right = $wa0.Right; Bottom = $wa0.Bottom })
+}
+$windows = New-Object System.Collections.ArrayList
+$state = @{ closed = $false; timer = $null }
+$closeAll = {
+  if ($state.closed) { return }
+  $state.closed = $true
+  if ($state.timer) { $state.timer.Stop() }
+  foreach ($w in $windows) {
+    try { $w.Close() } catch {}
+  }
+  [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
+}
+foreach ($wa in $areas) {
+  [xml]$xaml = $xamlStr
+  $reader = New-Object System.Xml.XmlNodeReader $xaml
+  $win = [Windows.Markup.XamlReader]::Load($reader)
+  $win.Tag = $wa
+  $win.Left = [double]$wa.Left + 20
+  $win.Top = [double]$wa.Top + 20
+  $win.Add_SourceInitialized({
+    param($s, $e)
+    $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle
+    [void][MiniNoticeDpi]::SetWindowPos($hwnd, [IntPtr](-1), [int]$s.Tag.Right - 400, [int]$s.Tag.Bottom - 160, 0, 0, 0x0011)
+  })
+  $win.Add_ContentRendered({
+    param($s, $e)
+    $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle
+    $rect = New-Object MiniNoticeDpi+RECT
+    [void][MiniNoticeDpi]::GetWindowRect($hwnd, [ref]$rect)
+    $w = [Math]::Max(1, $rect.Right - $rect.Left)
+    $h = [Math]::Max(1, $rect.Bottom - $rect.Top)
+    $x = [int]$s.Tag.Right - $w - 20
+    $y = [int]$s.Tag.Bottom - $h - 20
+    [void][MiniNoticeDpi]::SetWindowPos($hwnd, [IntPtr](-1), $x, $y, 0, 0, 0x0011)
+  })
+  $btn = $win.FindName('BtnOk')
+  $btn.Add_Click($closeAll)
+  $win.Add_Closed($closeAll)
+  [void]$windows.Add($win)
+  $win.Show()
+}
+$timer = New-Object System.Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromSeconds(${durSec})
+$timer.Add_Tick($closeAll)
+$state.timer = $timer
+$timer.Start()
+[System.Windows.Threading.Dispatcher]::Run()
+} catch {
+  $errLog = Join-Path $env:TEMP 'corvy-notice-error.log'
+  "[$(Get-Date -Format o)] $_" | Out-File -FilePath $errLog -Append -Encoding utf8
+}
 `;
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
-  const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
-    detached: true,
+  const child = spawn('powershell.exe', ['-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], {
     windowsHide: true,
     stdio: 'ignore',
   });
@@ -549,7 +590,9 @@ using System;
 using System.Runtime.InteropServices;
 public static class MiniCurReader {
   [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
+  [DllImport("shcore.dll")] public static extern int SetProcessDpiAwareness(int v);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  public static void EnableDpi() { try { if (SetProcessDpiAwareness(2) != 0) SetProcessDPIAware(); } catch { try { SetProcessDPIAware(); } catch {} } }
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out PT pt);
   public static string Read() {
     SetProcessDPIAware();
@@ -739,7 +782,9 @@ public static class MiniShotDpi {
   [StructLayout(LayoutKind.Sequential)] public struct PT { public int x, y; }
   [StructLayout(LayoutKind.Sequential)] public struct CI { public int cbSize; public int flags; public IntPtr hCursor; public PT ptScreenPos; }
   [StructLayout(LayoutKind.Sequential)] public struct II { public bool fIcon; public int xHotspot; public int yHotspot; public IntPtr hbmMask; public IntPtr hbmColor; }
+  [DllImport("shcore.dll")] public static extern int SetProcessDpiAwareness(int v);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  public static void EnableDpi() { try { if (SetProcessDpiAwareness(2) != 0) SetProcessDPIAware(); } catch { try { SetProcessDPIAware(); } catch {} } }
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out PT pt);
   [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CI pci);
   [DllImport("user32.dll")] public static extern IntPtr CopyIcon(IntPtr hIcon);
@@ -781,7 +826,7 @@ public static class MiniShotDpi {
   }
 }
 '@
-[void][MiniShotDpi]::SetProcessDPIAware()
+[void][MiniShotDpi]::EnableDpi()
 $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
 $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
 $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -972,7 +1017,7 @@ $list | ConvertTo-Json -Compress`;
       h: p.h || 0,
     }));
     const summary = list.map((w) => `[${w.pid}] (M${w.monitor}) ${w.process}: ${w.title}`).join('\n');
-    return { ok: true, message: `${list.length} ventanas visibles`, stdout: summary, data: { windows: list } };
+    return { ok: true, message: `${list.length} ventanas visibles:\n${summary}`, stdout: summary, data: { windows: list } };
   } catch (e) {
     return { ok: false, stderr: e.message };
   }
@@ -1169,19 +1214,74 @@ function getTailscaleIp() {
   });
 }
 
-function findBrowserExe() {
-  return findProgram('Google', 'Chrome', 'Application', 'chrome.exe')
-    || findProgram('BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')
-    || findProgram('Microsoft', 'Edge', 'Application', 'msedge.exe');
+function findBrowserExe(preferred = '') {
+  const pref = String(preferred || '').toLowerCase().trim();
+  const chrome = () => findProgram('Google', 'Chrome', 'Application', 'chrome.exe');
+  const brave = () => findProgram('BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe');
+  const edge = () => findProgram('Microsoft', 'Edge', 'Application', 'msedge.exe');
+  if (pref.includes('brave')) return brave() || chrome() || edge();
+  if (pref.includes('edge')) return edge() || chrome() || brave();
+  if (pref.includes('chrome')) return chrome() || brave() || edge();
+  return chrome() || brave() || edge();
 }
 
-function openBrowserUrl(url, kiosk = false) {
-  const exe = findBrowserExe();
-  if (!exe) return { ok: false, stderr: 'No encontré Chrome, Brave ni Edge instalado.' };
-  const args = kiosk ? ['--kiosk', '--autoplay-policy=no-user-gesture-required', url] : ['--start-fullscreen', url];
-  const child = spawn(exe, args, { detached: true, stdio: 'ignore' });
-  child.unref();
-  return { ok: true, stdout: `Abierto en navegador: ${url}` };
+function openBrowserUrl(url = '', kiosk = false, browser = '') {
+  const raw = String(url || '').trim();
+  const cleanUrl = raw || 'https://www.google.com';
+  const exe = findBrowserExe(browser);
+  if (exe) {
+    try {
+      const args = kiosk ? ['--kiosk', '--autoplay-policy=no-user-gesture-required', cleanUrl] : [cleanUrl];
+      const child = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false });
+      child.unref();
+      return { ok: true, stdout: `Abierto en ${path.basename(exe)}: ${cleanUrl}` };
+    } catch {}
+  }
+  try {
+    const child = spawn('explorer.exe', [cleanUrl], { detached: true, stdio: 'ignore', windowsHide: false });
+    child.unref();
+    return { ok: true, stdout: `Abierto con explorer: ${cleanUrl}` };
+  } catch (e) {
+    return { ok: false, stderr: e.message || 'No pude abrir el navegador.' };
+  }
+}
+
+function openLocalApp(appName = '', args = []) {
+  const q = String(appName || '').trim();
+  if (!q) return { ok: false, stderr: 'Falta el nombre o ruta de la aplicación.' };
+  const low = q.toLowerCase();
+  const known = {
+    chrome: () => findBrowserExe('chrome'),
+    brave: () => findBrowserExe('brave'),
+    edge: () => findBrowserExe('edge'),
+    navegador: () => findBrowserExe(''),
+    browser: () => findBrowserExe(''),
+    explorer: () => 'explorer.exe',
+    explorador: () => 'explorer.exe',
+    notepad: () => 'notepad.exe',
+    bloc: () => 'notepad.exe',
+    calc: () => 'calc.exe',
+    calculadora: () => 'calc.exe',
+    cmd: () => 'cmd.exe',
+    powershell: () => 'powershell.exe',
+    code: () => findProgram('Microsoft VS Code', 'Code.exe'),
+    vscode: () => findProgram('Microsoft VS Code', 'Code.exe'),
+    antigravity: () => findProgram('Antigravity', 'Antigravity.exe'),
+    discord: () => findProgram('Discord', 'Update.exe'),
+  };
+  let target = known[low] ? known[low]() : null;
+  let spawnArgs = Array.isArray(args) ? args.map(String) : [];
+  if (low === 'discord' && target && target.toLowerCase().endsWith('update.exe')) {
+    spawnArgs = ['--processStart', 'Discord.exe', ...spawnArgs];
+  }
+  if (!target) target = q;
+  try {
+    const child = spawn(target, spawnArgs, { detached: true, stdio: 'ignore', windowsHide: false, shell: !fs.existsSync(target) });
+    child.unref();
+    return { ok: true, message: `Aplicación abierta: ${q}`, stdout: target };
+  } catch (e) {
+    return { ok: false, stderr: e.message || `No pude abrir ${q}.` };
+  }
 }
 
 async function executeProfile(name, cfg, extra = {}) {
@@ -1189,9 +1289,11 @@ async function executeProfile(name, cfg, extra = {}) {
   if (!ALLOWED_PROFILES.has(clean)) {
     return { ok: false, stderr: `Perfil desconocido: ${name}` };
   }
-  const script = path.join(PROFILES_DIR, `${clean}.ps1`);
+  let script = path.join(PROFILES_DIR, `${PROFILE_FILES[clean]}.ps1`);
+  const previous = path.join(PROFILES_DIR, `${clean}.ps1`);
+  if (!fs.existsSync(script) && fs.existsSync(previous)) script = previous; // instalado con el nombre anterior
   if (!fs.existsSync(script)) {
-    const asset = getSeaAsset(`profiles/${clean}.ps1`);
+    const asset = getSeaAsset(`profiles/${PROFILE_FILES[clean]}.ps1`);
     if (asset) {
       fs.mkdirSync(PROFILES_DIR, { recursive: true });
       fs.writeFileSync(script, asset, 'utf8');
@@ -1571,11 +1673,24 @@ async function handleCommand(cmd, cfg, state, activeUrl, ctx = {}) {
     return { ...r, message: r.ok ? 'Comando ejecutado.' : 'Comando falló.' };
   }
   if (cmd.type === 'open_url') {
-    const r = openBrowserUrl(String(p.url || ''), !!p.kiosk);
-    return { ...r, message: r.ok ? 'URL abierta.' : r.stderr };
+    const targetUrl = String(p.url || 'https://www.google.com').trim();
+    if (!p.kiosk && extBridge && extBridge.status().connected) {
+      try {
+        const data = await extBridge.sendAction('open', { url: targetUrl }, 10000);
+        return { ok: true, message: 'URL abierta en navegador (extensión).', stdout: JSON.stringify(data), data };
+      } catch {}
+    }
+    const r = openBrowserUrl(targetUrl, !!p.kiosk, p.browser || '');
+    return { ...r, message: r.ok ? (r.stdout || 'Navegador abierto.') : r.stderr };
+  }
+  if (cmd.type === 'open_app') {
+    return openLocalApp(p.app || p.name || p.path || '', p.args);
+  }
+  if (cmd.type === 'ask') {
+    return runAskCommand(p.text || p.prompt || p.message || '', cfg, state, activeUrl, { extBridge });
   }
   if (cmd.type === 'notify') {
-    showScreenNotice(p.title || 'Aviso de Corvy', p.message || '', p.durationSec || 10);
+    showScreenNotice(p.title || 'Aviso de Corvy', p.message || '', p.durationSec || 15);
     return { ok: true, message: 'Aviso mostrado en pantalla.' };
   }
   if (cmd.type === 'receive_file') {
@@ -1804,6 +1919,27 @@ async function handlePcAction(action, params = {}, ctx = {}) {
   if (act === 'clipboard_set') return pcClipboardSet(p.text);
   if (act === 'media_key') return pcMediaKey(p.key);
   if (act === 'power') return pcPower(p.action);
+  if (act === 'sleep' || act === 'wait_ms') {
+    const ms = Math.min(15000, Math.max(0, Number(p.ms ?? p.duration ?? 300) || 0));
+    await new Promise((r) => setTimeout(r, ms));
+    return { ok: true, data: { sleptMs: ms } };
+  }
+  if (act === 'composite' || act === 'batch') {
+    const steps = Array.isArray(p.steps) ? p.steps : [];
+    const stopOnError = p.stopOnError !== false;
+    const results = [];
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i] && typeof steps[i] === 'object' ? steps[i] : {};
+      const stepAction = String(step.action || '').trim();
+      const stepParams = step.params && typeof step.params === 'object' ? step.params : step;
+      const r = await handlePcAction(stepAction, stepParams, ctx);
+      results.push({ index: i, action: stepAction, ok: r.ok !== false, data: r.data, stderr: r.stderr });
+      if (r.ok === false && stopOnError) {
+        return { ok: false, stderr: r.stderr || `Fallo en paso ${i} (${stepAction})`, data: { completed: i, total: steps.length, results } };
+      }
+    }
+    return { ok: true, data: { completed: results.length, total: steps.length, results } };
+  }
   return { ok: false, stderr: `Acción de escritorio no soportada: ${act}` };
 }
 
@@ -1885,6 +2021,106 @@ function lanAddress() {
     }
   }
   return null;
+}
+
+function normalizeAskText(text) {
+  return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+async function runAskCommand(rawText, cfg, state, activeUrl, ctx = {}) {
+  const text = String(rawText || '').trim();
+  const norm = normalizeAskText(text);
+  if (!norm) return { ok: false, message: 'Falta el pedido para Mini-Corvy.' };
+
+  if (/\b(captura|pantallazo|screenshot|mira la pantalla|ver pantalla)\b/.test(norm)) {
+    return { ok: true, action: 'screenshot', message: 'Captura solicitada.' };
+  }
+
+  if (/^(estado|status)\b|\b(cuanta ram|memoria libre|estado del pc|tailscale|extension)\b/.test(norm)) {
+    return handleCommand({ type: 'status', payload: {} }, cfg, state, activeUrl, ctx);
+  }
+
+  if (/\b(lista(r)? (las )?ventanas|ventanas abiertas|que hay abierto|windows_list)\b|^ventanas$/.test(norm)) {
+    return handleCommand({ type: 'windows_list', payload: {} }, cfg, state, activeUrl, ctx);
+  }
+
+  if (/\b(lista(r)? (las )?pesta[nñ]as|pesta[nñ]as abiertas|tabs)\b/i.test(norm)) {
+    if (!ctx.extBridge || !ctx.extBridge.status().connected) {
+      return { ok: false, message: 'La extensión del navegador no está conectada en este PC.' };
+    }
+    try {
+      const data = await ctx.extBridge.sendAction('tabs', {}, 8000);
+      const tabs = Array.isArray(data?.tabs) ? data.tabs : Array.isArray(data) ? data : [];
+      if (!tabs.length) return { ok: true, message: 'Sin pestañas abiertas.', data: { tabs: [] } };
+      const summary = tabs.map((t) => `${t.active ? '* ' : '  '}[${t.id}] ${t.title || '(sin título)'} — ${t.url || ''}`).join('\n');
+      return { ok: true, message: `${tabs.length} pestañas:\n${summary}`, stdout: summary, data: { tabs } };
+    } catch (e) {
+      return { ok: false, message: `Error leyendo pestañas: ${e.message}` };
+    }
+  }
+
+  const notifyMatch = text.match(/^(?:avisa|avisar|notifica|notificar|(?:muestra|mostrar)\s+(?:un\s+)?(?:aviso|alerta|notificaci[oó]n)(?:\s+en\s+pantalla)?(?:\s+que\s+diga)?)\s+(.+)$/i);
+  if (notifyMatch) {
+    return handleCommand({ type: 'notify', payload: { title: 'Corvy', message: notifyMatch[1].trim() } }, cfg, state, activeUrl, ctx);
+  }
+
+  const moveMatch = text.match(/^(?:mueve|mover)\s+(.+?)\s+(?:al?\s+)?monitor\s*(1|2)\s*$/i);
+  if (moveMatch) {
+    return handleCommand({ type: 'window_move', payload: { target: moveMatch[1].trim(), mode: `monitor${moveMatch[2]}` } }, cfg, state, activeUrl, ctx);
+  }
+
+  const focusMatch = text.match(/^(?:enfoca|enfocar|activa|activar|muestra|mostrar)\s+(.+)$/i);
+  if (focusMatch && !/\b(navegador|browser)\b/i.test(focusMatch[1])) {
+    return handleCommand({ type: 'window_focus', payload: { target: focusMatch[1].trim() } }, cfg, state, activeUrl, ctx);
+  }
+
+  const closeMatch = text.match(/^(?:cierra|cerrar)\s+(.+)$/i);
+  if (closeMatch) {
+    return handleCommand({ type: 'window_close', payload: { target: closeMatch[1].trim() } }, cfg, state, activeUrl, ctx);
+  }
+
+  const shellMatch = text.match(/^(?:ejecuta|ejecutar|corre|correr|powershell|cmd)\s+(.+)$/i);
+  if (shellMatch) {
+    return handleCommand({ type: 'shell', payload: { command: shellMatch[1].trim() } }, cfg, state, activeUrl, ctx);
+  }
+
+  const typeMatch = text.match(/^(?:escribe|escribir|teclea|type)\s+(.+)$/i);
+  if (typeMatch && !/^(?:un|una)\s+(?:poema|carta|correo|cuento|ensayo|resumen|codigo|historia)\b/i.test(typeMatch[1].trim())) {
+    return handleCommand({ type: 'key_type', payload: { text: typeMatch[1], enter: /\by\s+enter\b/i.test(text) } }, cfg, state, activeUrl, ctx);
+  }
+
+  const keyMatch = text.match(/^(?:presiona|presionar|aprieta|apretar|tecla)\s+(.+)$/i);
+  if (keyMatch) {
+    return handleCommand({ type: 'key_press', payload: { keys: keyMatch[1].trim() } }, cfg, state, activeUrl, ctx);
+  }
+
+  const copyMatch = text.match(/^(?:copia|copiar)\s+(.+)$/i);
+  if (copyMatch) {
+    return handleCommand({ type: 'clipboard_set', payload: { text: copyMatch[1] } }, cfg, state, activeUrl, ctx);
+  }
+  if (/\b(portapapeles|clipboard)\b/.test(norm)) {
+    return handleCommand({ type: 'clipboard_get', payload: {} }, cfg, state, activeUrl, ctx);
+  }
+
+  const urlMatch = text.match(/https?:\/\/[^\s"'<>]+/i);
+  const domainMatch = !urlMatch && text.match(/\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:cl|com|org|net|io|dev|app|ai|tv|gg)(?:\/[^\s"'<>]*)?)\b/i);
+  const detectedBrowser = /\bbrave\b/i.test(norm) ? 'brave' : /\bedge\b/i.test(norm) ? 'edge' : /\bchrome\b/i.test(norm) ? 'chrome' : '';
+  if (urlMatch || domainMatch || /\b(abre|abrir|lanza|inicia)\b.*\b(navegador|browser|chrome|brave|edge|google|youtube)\b/.test(norm)) {
+    let targetUrl = urlMatch ? urlMatch[0] : domainMatch ? `https://${domainMatch[1]}` : 'https://www.google.com';
+    if (!urlMatch && !domainMatch && /\byoutube\b/.test(norm)) targetUrl = 'https://www.youtube.com';
+    return handleCommand({ type: 'open_url', payload: { url: targetUrl, browser: detectedBrowser } }, cfg, state, activeUrl, ctx);
+  }
+
+  const appMatch = text.match(/^(?:abre|abrir|lanza|lanzar|inicia|iniciar)\s+(?:el |la |un |una )?([a-z0-9._ -]+)$/i);
+  if (appMatch) {
+    return handleCommand({ type: 'open_app', payload: { app: appMatch[1].trim() } }, cfg, state, activeUrl, ctx);
+  }
+
+  return {
+    ok: false,
+    unsupported: true,
+    message: 'Mini-Corvy no tiene chat IA completo; soporta órdenes directas (abrir navegador/URL/app, captura, ventanas, enfocar/cerrar/mover, teclado/mouse, estado, shell).'
+  };
 }
 
 /**
@@ -1976,7 +2212,7 @@ async function startRemoteBridge(cfg = {}, state = {}, activeUrl = '', opts = {}
     if (req.method === 'POST' && (pathname === '/api/pc/exec' || pathname === '/api/pc')) {
       try {
         const body = await readJsonBody(req, 512 * 1024);
-        const action = String(body.action || '').trim();
+        const action = String(body.action || (Array.isArray(body.steps) ? 'composite' : '')).trim();
         const params = body.params && typeof body.params === 'object' ? body.params : body;
         if (!action) return sendJson(res, 400, { ok: false, message: 'Falta action.' });
         const out = await handlePcAction(action, params, { activeUrl, token: cfg.token, nodeId: state.id });
@@ -2003,6 +2239,64 @@ async function startRemoteBridge(cfg = {}, state = {}, activeUrl = '', opts = {}
         return res.end(buf);
       } catch (e) {
         return sendJson(res, 500, { ok: false, message: e.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/ask') {
+      try {
+        const body = await readJsonBody(req, 512 * 1024);
+        const prompt = String(body.text || body.value || body.prompt || '').trim();
+        if (!prompt) return sendJson(res, 400, { ok: false, message: 'Falta text.' });
+        const out = await runAskCommand(prompt, cfg, state, activeUrl, { extBridge });
+        return sendJson(res, out.ok === false && out.unsupported ? 422 : 200, out);
+      } catch (e) {
+        return sendJson(res, e.status || 400, { ok: false, message: e.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/update') {
+      if (IS_SEA) return sendJson(res, 400, { ok: false, message: 'Auto-actualización de script solo disponible en modo Node.js.' });
+      try {
+        const body = await readJsonBody(req, 2 * 1024 * 1024);
+        const b64 = String(body.codeBase64 || '').trim();
+        if (!b64) return sendJson(res, 400, { ok: false, message: 'Falta codeBase64.' });
+        const code = Buffer.from(b64, 'base64').toString('utf8');
+        if (code.length < 1000 || !code.includes('startRemoteBridge')) {
+          return sendJson(res, 400, { ok: false, message: 'Código inválido para mini-agent.js.' });
+        }
+        const targetFile = path.join(ROOT, 'mini-agent.js');
+        const tmpFile = path.join(os.tmpdir(), `mini-agent-upd-${Date.now()}.js`);
+        fs.writeFileSync(tmpFile, code, 'utf8');
+        const check = await new Promise((resolve) => {
+          execFile(process.execPath, ['-c', tmpFile], { timeout: 5000, windowsHide: true }, (err, _so, se) => {
+            resolve(err ? (se || err.message) : null);
+          });
+        });
+        if (check) {
+          try { fs.unlinkSync(tmpFile); } catch {}
+          return sendJson(res, 400, { ok: false, message: `Error de sintaxis: ${check}` });
+        }
+        try { fs.copyFileSync(targetFile, `${targetFile}.bak`); } catch {}
+        fs.copyFileSync(tmpFile, targetFile);
+        try { fs.unlinkSync(tmpFile); } catch {}
+        sendJson(res, 200, { ok: true, message: 'mini-agent.js actualizado. Reiniciando...', restarted: !!body.restart });
+        if (body.restart) {
+          setTimeout(() => {
+            try {
+              const child = spawn(process.execPath, [targetFile, ...process.argv.slice(2)], {
+                cwd: path.dirname(targetFile),
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: true,
+              });
+              child.unref();
+            } catch {}
+            process.exit(0);
+          }, 300);
+        }
+        return;
+      } catch (e) {
+        return sendJson(res, e.status || 400, { ok: false, message: e.message });
       }
     }
 
@@ -2304,18 +2598,32 @@ async function getDiskFreeGb() {
   return cachedDiskFreeGb;
 }
 
+function getSessionLocked() {
+  if (process.platform !== 'win32') return Promise.resolve(false);
+  return new Promise((resolve) => {
+    execFile('tasklist', ['/FI', 'IMAGENAME eq LogonUI.exe', '/NH'], { timeout: 2500, windowsHide: true }, (err, stdout) => {
+      if (err || !stdout) return resolve(false);
+      resolve(/LogonUI\.exe/i.test(stdout));
+    });
+  });
+}
+
 async function collectSystemStats() {
   const totalMem = os.totalmem();
   const freeMem = os.freemem();
   const ramTotalGb = Number((totalMem / (1024 ** 3)).toFixed(2));
   const ramUsedGb = Number(((totalMem - freeMem) / (1024 ** 3)).toFixed(2));
   const cpu = sampleCpuPercent();
-  const diskFreeGb = await getDiskFreeGb();
+  const [diskFreeGb, sessionLocked] = await Promise.all([
+    getDiskFreeGb(),
+    getSessionLocked(),
+  ]);
   return {
     cpu,
     ramUsedGb,
     ramTotalGb,
     diskFreeGb,
+    sessionLocked,
   };
 }
 
@@ -2515,6 +2823,7 @@ async function main() {
         profile: state.profile,
         tailscaleIp,
         remoteUrl: state.remoteUrl || '',
+        ...(cfg.kitId ? { kitId: cfg.kitId } : {}),
         extConnected: extSt.connected,
         browsers: (extSt.browsers || []).map((b) => b.browser),
         status: state.status,
@@ -2734,6 +3043,36 @@ if (require.main === module) {
 
         const pcViaExec = await handleCommand({ type: 'pc', payload: { action: 'accion_inexistente' } }, {}, state, '', { extBridge });
         assert.strictEqual(pcViaExec.ok, false);
+
+        // 4c. /api/ask interpreta órdenes directas en lenguaje natural
+        const askStatus = await fetch(`${remote.localUrl}/api/ask`, {
+          method: 'POST',
+          headers: { 'x-mini-token': remote.token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'estado del pc' }),
+        });
+        assert.strictEqual(askStatus.status, 200);
+        const askStatusJson = await askStatus.json();
+        assert.strictEqual(askStatusJson.ok, true);
+        assert.ok(askStatusJson.message.includes('RAM libre'));
+
+        const askShot = await fetch(`${remote.localUrl}/api/ask`, {
+          method: 'POST',
+          headers: { 'x-mini-token': remote.token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'toma una captura de pantalla' }),
+        });
+        assert.strictEqual(askShot.status, 200);
+        const askShotJson = await askShot.json();
+        assert.strictEqual(askShotJson.action, 'screenshot');
+
+        const askUnknown = await fetch(`${remote.localUrl}/api/ask`, {
+          method: 'POST',
+          headers: { 'x-mini-token': remote.token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'cual es la capital de francia' }),
+        });
+        assert.strictEqual(askUnknown.status, 422);
+        const askUnknownJson = await askUnknown.json();
+        assert.strictEqual(askUnknownJson.ok, false);
+        assert.strictEqual(askUnknownJson.unsupported, true);
 
         // 5. Persistencia del token remoto tras reinicio
         assert.strictEqual(getOrCreateRemoteToken(tmpDir), remote.token);

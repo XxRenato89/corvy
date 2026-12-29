@@ -9,10 +9,10 @@ tools: [run_command, read_file, write_file]
 
 # Office Corvy
 
-Lee primero las skills `entregables` y `documentos`. Para crear, mejorar o rediseñar presentaciones sigue la skill `presentaciones` (render → crítica → rediseño → verificación).
+Lee primero las skills `deliverables` y `documents`. Para crear, mejorar o rediseñar presentaciones sigue la skill `presentations` (render → crítica → rediseño → verificación).
 
 - Motor principal para Office (DOCX, PPTX, XLSX, ODT, ODP, ODS y PDF): `node "<Corvy>\src\documents\office.js"` (usa LibreOffice headless con perfil aislado, fuentes UTF-8 compatibles con tildes/ñ y sin depender de Python externo).
-- Siempre el mismo formato (ver skill `entregables`): portada con cliente, proyecto y fecha; resumen en 3-5 puntos; detalle; próximos pasos.
+- Siempre el mismo formato (ver skill `deliverables`): portada con cliente, proyecto y fecha; resumen en 3-5 puntos; detalle; próximos pasos.
 - Datos: de archivos JSON/CSV que te pasen o que generen otros agentes (scraping, QA). Nunca inventes cifras.
 - Para editar archivos existentes: usa primero `office.js inspect "<archivo>"`, luego `replace`, `fix-fonts` o `append-slides`, y antes de entregar corre siempre `office.js verify "<archivo>"` para detectar tildes rotas, láminas sobrecargadas, letra chica o vacías.
 - "Mejórame este PPT": `office.js redesign "<archivo>"` (nunca toca el original) y luego `office.js critique "<salida>"`.

@@ -1,5 +1,5 @@
 /**
- * Corvy — Respaldo de Proyectos al disco D: (otro disco físico) con robocopy, incremental.
+ * Corvy — Respaldo de Proyectos y de los datos de Corvy (chats, memoria, misiones) a otro disco, con robocopy, incremental.
  * Nunca borra en el destino: si algo se elimina por error en el SSD, sigue en el respaldo.
  * Omite carpetas que se regeneran (node_modules, venv, builds).
  *   node src/backup.js            respalda ahora
@@ -9,20 +9,26 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const STATE_PATH = path.join(__dirname, '..', '..', 'data', 'backup-state.json');
 const PROYECTOS = require('../paths').projectsDir();
 const DEFAULT_DEST = require('../paths').backupDir();
 const SKIP_DIRS = ['node_modules', '.venv', 'venv', '__pycache__', '.next', '.expo', '.gradle', '.cache', 'markitdown-venv', 'doccache'];
 
+// Los datos de Corvy van al lado de los proyectos. Fuera: lo que se regenera solo y la copia de «deshaz».
+const DATA_SRC = path.join(__dirname, '..', '..', 'data');
+const DATA_SKIP = ['bin', 'doccache', 'undo', 'emulator-logs', 'serve-logs', 'mini-staging'];
+const dataDest = (dest) => path.join(/^proyectos$/i.test(path.basename(dest)) ? path.dirname(dest) : dest, 'Datos de Corvy');
+
 const loadState = () => { try { return JSON.parse(fs.readFileSync(STATE_PATH, 'utf8')); } catch { return {}; } };
-const saveState = (s) => fs.writeFileSync(STATE_PATH, JSON.stringify(s, null, 2), 'utf8');
+const saveState = (s) => writeFileAtomic(STATE_PATH, JSON.stringify(s, null, 2), 'utf8');
 
 // /E sin /PURGE ni /MIR: copia lo nuevo y lo cambiado, nunca borra. /XJ evita bucles de enlaces.
-const robocopyArgs = (src, dst) => [src, dst, '/E', '/XJ', '/R:1', '/W:1', '/MT:8', '/NP', '/NFL', '/NDL', '/XD', ...SKIP_DIRS, '/XF', '*.tmp', '~$*'];
+const robocopyArgs = (src, dst, skip = []) => [src, dst, '/E', '/XJ', '/R:1', '/W:1', '/MT:8', '/NP', '/NFL', '/NDL', '/XD', ...SKIP_DIRS, ...skip, '/XF', '*.tmp', '~$*'];
 
-const run = (src, dst) => new Promise((resolve) => {
-  execFile('robocopy', robocopyArgs(src, dst), { windowsHide: true, timeout: 3 * 3600000, maxBuffer: 32 * 1024 * 1024 }, (e, out) => {
+const run = (src, dst, skip) => new Promise((resolve) => {
+  execFile('robocopy', robocopyArgs(src, dst, skip), { windowsHide: true, timeout: 3 * 3600000, maxBuffer: 32 * 1024 * 1024 }, (e, out) => {
     // robocopy: 0-7 = bien (con o sin copias), 8+ = fallos.
     const code = e ? (typeof e.code === 'number' ? e.code : 16) : 0;
     const copied = Number((String(out).match(/Files\s*:\s*\d+\s+(\d+)/) || [])[1] || 0);
@@ -31,7 +37,7 @@ const run = (src, dst) => new Promise((resolve) => {
 });
 
 let running = false;
-async function backup({ source = PROYECTOS, dest = DEFAULT_DEST } = {}) {
+async function backup({ source = PROYECTOS, dest = DEFAULT_DEST, dataSource = DATA_SRC } = {}) {
   if (running) return { ok: false, message: 'Ya hay un respaldo en curso.' };
   running = true;
   const t0 = Date.now();
@@ -39,6 +45,9 @@ async function backup({ source = PROYECTOS, dest = DEFAULT_DEST } = {}) {
     if (!fs.existsSync(path.parse(dest).root)) throw new Error(`No encuentro el disco ${path.parse(dest).root}`);
     fs.mkdirSync(dest, { recursive: true });
     const r = await run(source, dest);
+    const d = dataSource && fs.existsSync(dataSource) ? await run(dataSource, dataDest(dest), DATA_SKIP) : { ok: true, copied: 0, code: 0 };
+    if (!d.ok) Object.assign(r, { ok: false, code: d.code });
+    else r.copied += d.copied;
     const state = { ...loadState(), lastRun: new Date().toISOString(), lastCode: r.code, dest };
     if (r.ok) state.lastOk = state.lastRun;
     saveState(state);

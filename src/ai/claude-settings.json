@@ -9,6 +9,8 @@
       "Read(**/.env)", "Edit(**/.env)",
       "Read(**/.env.*)", "Edit(**/.env.*)",
       "Read(**/src/ai/guard.js)", "Edit(**/src/ai/guard.js)",
+      "Edit(**/src/ai/guard-rules/**)", "Edit(**/src/ai/opencode-guard.mjs)",
+      "Read(**/data/pcs.json)", "Read(**/data/sessions.json)", "Read(**/data/mini-auth.json)", "Read(**/data/remote-kits.json)",
       "Edit(**/src/ai/claude.js)", "Edit(**/src/ai/claude-settings.json)",
       "Read(**/.agents/hooks.json)", "Edit(**/.agents/**)",
       "Edit(**/.claude/**)"

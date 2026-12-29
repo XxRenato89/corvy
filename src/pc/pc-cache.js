@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { execFile } = require('child_process');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const pcDaemon = require('./pc-daemon');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -380,7 +381,7 @@ async function indexApps({ force = false, includeStartApps = true } = {}) {
     state.appsAt = Date.now();
     try {
       fs.mkdirSync(path.dirname(APPS_CACHE_PATH), { recursive: true });
-      fs.writeFileSync(APPS_CACHE_PATH, JSON.stringify({ updatedAt: state.appsAt, apps }, null, 2), 'utf8');
+      writeFileAtomic(APPS_CACHE_PATH, JSON.stringify({ updatedAt: state.appsAt, apps }, null, 2), 'utf8');
     } catch {}
     return apps;
   })().finally(() => {

@@ -9,6 +9,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const opencode = require('./opencode');
 const os = require('os');
 const { spawn, execFile } = require('child_process');
@@ -92,7 +93,7 @@ function loadCatalog() {
 }
 
 function saveCatalog(c) {
-  fs.writeFileSync(MODELS_PATH, JSON.stringify(c, null, 2), 'utf8');
+  writeFileAtomic(MODELS_PATH, JSON.stringify(c, null, 2), 'utf8');
 }
 
 // "Gemini 4 Hydrogen (XHigh)" -> { family: 'Gemini 4 Hydrogen', effort: 'XHigh' }

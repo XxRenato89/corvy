@@ -38,9 +38,9 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    keybd_event, mouse_event, GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD,
+    keybd_event, mouse_event, MapVirtualKeyW, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD,
     KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, MOUSEEVENTF_LEFTDOWN,
-    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
     VIRTUAL_KEY,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -600,19 +600,51 @@ pub fn mouse_move(x: i32, y: i32) {
     }
 }
 
-pub fn mouse_click(x: i32, y: i32, button: &str, double_click: bool, show_overlay: bool) {
+fn button_flags(button: &str) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS) {
+    match button.to_lowercase().as_str() {
+        "right" => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+        "middle" => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+        _ => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+    }
+}
+
+/// Presiona o suelta una tecla con su código físico: programas como Blender lo leen directo.
+unsafe fn key_event(vk: u8, up: bool) {
+    let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u8;
+    let flags = if up { KEYEVENTF_KEYUP } else { Default::default() };
+    keybd_event(vk, scan, flags, 0);
+}
+
+/// Teclas sostenidas mientras vive el valor: se sueltan siempre, aunque algo falle a mitad de camino.
+struct Held(Vec<u8>);
+impl Held {
+    fn press(vks: &[u8]) -> Self {
+        for &vk in vks {
+            unsafe { key_event(vk, false) };
+        }
+        if !vks.is_empty() {
+            thread::sleep(Duration::from_millis(25));
+        }
+        Held(vks.to_vec())
+    }
+}
+impl Drop for Held {
+    fn drop(&mut self) {
+        for &vk in self.0.iter().rev() {
+            unsafe { key_event(vk, true) };
+        }
+    }
+}
+
+pub fn mouse_click(x: i32, y: i32, button: &str, double_click: bool, mods: &[u8], show_overlay: bool) {
     if show_overlay {
         overlay::pulse(x, y, 42, 42, 260);
     }
-    let btn = button.to_lowercase();
-    let (down, up) = if btn == "right" {
-        (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
-    } else {
-        (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
-    };
+    let (down, up) = button_flags(button);
     unsafe {
         let _ = SetCursorPos(x, y);
         thread::sleep(Duration::from_millis(20));
+        let _held = Held::press(mods);
         mouse_event(down, 0, 0, 0, 0);
         mouse_event(up, 0, 0, 0, 0);
         if double_click {
@@ -620,27 +652,72 @@ pub fn mouse_click(x: i32, y: i32, button: &str, double_click: bool, show_overla
             mouse_event(down, 0, 0, 0, 0);
             mouse_event(up, 0, 0, 0, 0);
         }
+        if !mods.is_empty() {
+            thread::sleep(Duration::from_millis(25));
+        }
     }
 }
 
-pub fn mouse_drag(x1: i32, y1: i32, x2: i32, y2: i32, show_overlay: bool) {
+/// Puntos intermedios a paso parejo, para que los lienzos vean un trazo y no un salto.
+pub fn interpolate(points: &[(i32, i32)], steps: usize) -> Vec<(i32, i32)> {
+    let mut out = Vec::new();
+    if points.len() < 2 {
+        return points.to_vec();
+    }
+    let length = |a: (i32, i32), b: (i32, i32)| (((b.0 - a.0) as f64).powi(2) + ((b.1 - a.1) as f64).powi(2)).sqrt();
+    let total: f64 = points.windows(2).map(|w| length(w[0], w[1])).sum();
+    out.push(points[0]);
+    for w in points.windows(2) {
+        let share = if total > 0.0 { length(w[0], w[1]) / total } else { 0.0 };
+        let n = ((steps as f64 * share).round() as usize).max(1);
+        for i in 1..=n {
+            let t = i as f64 / n as f64;
+            out.push((
+                w[0].0 + ((w[1].0 - w[0].0) as f64 * t).round() as i32,
+                w[0].1 + ((w[1].1 - w[0].1) as f64 * t).round() as i32,
+            ));
+        }
+    }
+    out
+}
+
+/// Arrastra por varios puntos con el botón y las teclas sostenidas que se pidan.
+pub fn mouse_path(points: &[(i32, i32)], button: &str, mods: &[u8], duration_ms: u64, show_overlay: bool) {
+    let Some(&(x, y)) = points.first() else { return };
     if show_overlay {
-        overlay::pulse(x1, y1, 36, 36, 260);
+        overlay::pulse(x, y, 36, 36, 260);
     }
+    let (down, up) = button_flags(button);
+    let track = interpolate(points, (duration_ms / 10).clamp(4, 600) as usize);
+    let pause = Duration::from_millis((duration_ms / track.len() as u64).max(1));
     unsafe {
-        let _ = SetCursorPos(x1, y1);
+        let _ = SetCursorPos(x, y);
         thread::sleep(Duration::from_millis(35));
-        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
-        thread::sleep(Duration::from_millis(55));
-        let _ = SetCursorPos(x2, y2);
-        thread::sleep(Duration::from_millis(55));
-        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+        let _held = Held::press(mods);
+        mouse_event(down, 0, 0, 0, 0);
+        thread::sleep(Duration::from_millis(40));
+        for &(px, py) in &track[1..] {
+            let _ = SetCursorPos(px, py);
+            thread::sleep(pause);
+        }
+        thread::sleep(Duration::from_millis(40));
+        mouse_event(up, 0, 0, 0, 0);
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
-pub fn mouse_scroll(delta: i32) {
+/// Rueda; con teclas sostenidas sirve para acercar (Ctrl) o desplazar de lado (Shift) en editores.
+pub fn mouse_scroll(delta: i32, mods: &[u8]) {
     unsafe {
-        mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta * 120, 0);
+        if mods.is_empty() {
+            mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta * 120, 0);
+            return;
+        }
+        let _held = Held::press(mods);
+        for _ in 0..delta.abs() {
+            mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta.signum() * 120, 0);
+            thread::sleep(Duration::from_millis(15));
+        }
     }
 }
 
@@ -727,11 +804,11 @@ pub fn send_hotkey(vks: &[u8]) {
     }
     unsafe {
         for &vk in vks {
-            keybd_event(vk, 0, Default::default(), 0);
+            key_event(vk, false);
         }
         thread::sleep(Duration::from_millis(25));
         for &vk in vks.iter().rev() {
-            keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+            key_event(vk, true);
         }
     }
 }
@@ -1138,4 +1215,24 @@ pub fn last_user_window() -> Option<WindowInfo> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::interpolate;
+
+    #[test]
+    fn el_trazo_pasa_por_todos_los_puntos() {
+        let track = interpolate(&[(0, 0), (100, 0), (100, 50)], 30);
+        assert_eq!(track[0], (0, 0));
+        assert_eq!(*track.last().unwrap(), (100, 50));
+        assert!(track.contains(&(100, 0)));
+        assert!(track.len() > 20);
+    }
+
+    #[test]
+    fn el_trazo_sin_largo_no_falla() {
+        assert_eq!(interpolate(&[(5, 5), (5, 5)], 10), vec![(5, 5), (5, 5)]);
+        assert_eq!(interpolate(&[(5, 5)], 10), vec![(5, 5)]);
+    }
 }

@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 let DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const file = (n) => path.join(DATA_DIR, n);
@@ -92,7 +93,7 @@ function loadSessions() {
   try { const s = JSON.parse(fs.readFileSync(file('sessions.json'), 'utf8')); return Array.isArray(s) ? s : []; } catch { return []; }
 }
 function saveSessions(list) {
-  try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(file('sessions.json'), JSON.stringify(list.slice(-50), null, 2), 'utf8'); } catch {}
+  try { fs.mkdirSync(DATA_DIR, { recursive: true }); writeFileAtomic(file('sessions.json'), JSON.stringify(list.slice(-50), null, 2), 'utf8'); } catch {}
 }
 function createSession({ device = 'Dispositivo', ip = '' } = {}) {
   const token = `cs_${crypto.randomBytes(24).toString('base64url')}`;

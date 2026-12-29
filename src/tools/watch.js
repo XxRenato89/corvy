@@ -12,11 +12,12 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const scrape = require('../browser/scrape');
 
 const FILE = path.join(__dirname, '..', '..', 'data', 'watch.json');
 const load = () => { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return {}; } };
-const save = (w) => fs.writeFileSync(FILE, JSON.stringify(w, null, 2));
+const save = (w) => writeFileAtomic(FILE, JSON.stringify(w, null, 2));
 const hash = (s) => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 10);
 
 // Reduce cada página a los pocos campos que importan: así un cambio de diseño no da falsos avisos.

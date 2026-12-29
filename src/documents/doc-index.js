@@ -11,6 +11,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const doc = require('./doc');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
@@ -42,7 +43,7 @@ function loadIndex(file = INDEX_FILE) {
 
 function saveIndex(items, file = INDEX_FILE) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(items.slice(0, MAX_ENTRIES), null, 2), 'utf8');
+  writeFileAtomic(file, JSON.stringify(items.slice(0, MAX_ENTRIES), null, 2), 'utf8');
 }
 
 function detectTags(filePath, text) {

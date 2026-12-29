@@ -19,6 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const { sameChat, messageSig, freshMessages, confirmSent } = require('./wa-match');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -33,7 +34,7 @@ const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1
 const readJson = (file, fb) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fb; } };
 const writeJson = (file, obj) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(obj, null, 2), 'utf8');
+  writeFileAtomic(file, JSON.stringify(obj, null, 2), 'utf8');
 };
 
 function defaultConfig(ownerName = 'Usuario') {

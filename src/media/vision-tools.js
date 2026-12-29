@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { execFile } = require('child_process');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const FFMPEG_BIN = require('../paths').ffmpeg();
 const ROOT_DIR = path.join(__dirname, '..', '..');
@@ -130,7 +131,7 @@ async function buildImagesSheet(candidates, outDir) {
       return s.file;
     });
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(LAST_IMAGES_PATH, JSON.stringify({ at: new Date().toISOString(), items: meta }, null, 2), 'utf8');
+    writeFileAtomic(LAST_IMAGES_PATH, JSON.stringify({ at: new Date().toISOString(), items: meta }, null, 2), 'utf8');
     const sheetPath = path.join(outDir, `imagenes-hoja-${Date.now().toString(36)}.jpg`);
     await stitchContactSheet(reindexed, sheetPath, { cols: 3, cellW: 360, cellH: 240, labels: meta.map((m) => `#${m.idx}`) });
     return { sheetPath, items: meta };

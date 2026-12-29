@@ -75,6 +75,14 @@ fn query_arg(args: &Value) -> String {
     str_arg(args, "target")
 }
 
+/// Lista de teclas virtuales de un argumento (vacía si no viene).
+fn vks_arg(args: &Value, key: &str) -> Vec<u8> {
+    args.get(key)
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|x| x.as_u64().map(|n| n as u8)).collect())
+        .unwrap_or_default()
+}
+
 fn dispatch(cmd: &str, args: &Value) -> Value {
     match cmd {
         "ping" => {
@@ -212,21 +220,36 @@ fn dispatch(cmd: &str, args: &Value) -> Value {
             };
             let dbl = bool_arg(args, "double", false);
             let show_overlay = bool_arg(args, "overlay", true);
-            win32::mouse_click(x, y, &btn, dbl, show_overlay);
+            win32::mouse_click(x, y, &btn, dbl, &vks_arg(args, "mods"), show_overlay);
             json!({ "ok": true, "x": x, "y": y, "button": btn, "double": dbl })
         }
         "mouse_drag" => {
-            let x1 = int_arg(args, "x1", 0) as i32;
-            let y1 = int_arg(args, "y1", 0) as i32;
-            let x2 = int_arg(args, "x2", 0) as i32;
-            let y2 = int_arg(args, "y2", 0) as i32;
-            let show_overlay = bool_arg(args, "overlay", true);
-            win32::mouse_drag(x1, y1, x2, y2, show_overlay);
-            json!({ "ok": true, "from": [x1, y1], "to": [x2, y2] })
+            let from = (int_arg(args, "x1", 0) as i32, int_arg(args, "y1", 0) as i32);
+            let to = (int_arg(args, "x2", 0) as i32, int_arg(args, "y2", 0) as i32);
+            win32::mouse_path(&[from, to], "left", &[], 160, bool_arg(args, "overlay", true));
+            json!({ "ok": true, "from": from, "to": to })
+        }
+        "mouse_path" => {
+            let points: Vec<(i32, i32)> = args
+                .get("points")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|p| Some((p.get(0)?.as_i64()? as i32, p.get(1)?.as_i64()? as i32)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if points.len() < 2 {
+                return json!({ "ok": false, "error": "Faltan puntos (mínimo 2)" });
+            }
+            let button = str_arg(args, "button");
+            let duration = int_arg(args, "durationMs", 250).clamp(40, 8000) as u64;
+            win32::mouse_path(&points, &button, &vks_arg(args, "mods"), duration, bool_arg(args, "overlay", true));
+            json!({ "ok": true, "points": points.len(), "from": points[0], "to": points[points.len() - 1] })
         }
         "mouse_scroll" => {
             let delta = int_arg(args, "delta", -3) as i32;
-            win32::mouse_scroll(delta);
+            win32::mouse_scroll(delta, &vks_arg(args, "mods"));
             json!({ "ok": true, "delta": delta })
         }
         "key_type" => {
@@ -236,15 +259,7 @@ fn dispatch(cmd: &str, args: &Value) -> Value {
             json!({ "ok": true, "length": text.chars().count() })
         }
         "hotkey" => {
-            let vks: Vec<u8> = args
-                .get("vks")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|x| x.as_u64().map(|n| n as u8))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let vks = vks_arg(args, "vks");
             if vks.is_empty() {
                 json!({ "ok": false, "error": "Faltan vks" })
             } else {
@@ -407,7 +422,7 @@ fn dispatch(cmd: &str, args: &Value) -> Value {
                             if show_overlay {
                                 overlay::pulse(m.cx, m.cy, m.w, m.h, 280);
                             }
-                            win32::mouse_click(m.cx, m.cy, &btn, dbl, false);
+                            win32::mouse_click(m.cx, m.cy, &btn, dbl, &[], false);
                             json!({ "ok": true, "matched": m.text, "x": m.cx, "y": m.cy })
                         } else {
                             json!({ "ok": false, "notFound": true, "error": format!("No encontré el texto \"{query}\" en pantalla.") })

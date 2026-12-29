@@ -256,7 +256,7 @@ const progressTone = computed(() => {
 function ownerLabel(o) {
   return ({
     secret: 'Secret', inspector: 'Inspector', archi: 'Archi',
-    hunter: 'Hunter', office: 'Office', pixel: 'Pixel',
+    hunter: 'Hunter', office: 'Office', pixel: 'Pixel', modeler: 'Modeler', editor: 'Editor',
     watch: 'Watch', ask: 'Rápido', corvy: 'Corvy'
   })[o] || o;
 }

@@ -14,12 +14,13 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const DATA = path.join(__dirname, '..', '..', 'data');
 const REG = path.join(DATA, 'serve.json');
 const LOGS = path.join(DATA, 'serve-logs');
 const load = () => { try { return JSON.parse(fs.readFileSync(REG, 'utf8')); } catch { return {}; } };
-const save = (r) => fs.writeFileSync(REG, JSON.stringify(r, null, 2));
+const save = (r) => writeFileAtomic(REG, JSON.stringify(r, null, 2));
 
 async function responds(port) {
   for (const host of ['127.0.0.1', 'localhost']) {
@@ -117,9 +118,9 @@ function selftest() {
   const assert = require('assert');
   const os = require('os');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'serve-'));
-  fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ scripts: { dev: 'next dev -p 3001' } }));
+  writeFileAtomic(path.join(tmp, 'package.json'), JSON.stringify({ scripts: { dev: 'next dev -p 3001' } }));
   assert.deepStrictEqual(detect(tmp), { cmd: 'npm run dev', port: 3001 });
-  fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }));
+  writeFileAtomic(path.join(tmp, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }));
   assert.deepStrictEqual(detect(tmp), { cmd: 'npm run dev', port: 5173 });
   fs.rmSync(path.join(tmp, 'package.json'));
   fs.writeFileSync(path.join(tmp, 'index.html'), '<h1>x</h1>');

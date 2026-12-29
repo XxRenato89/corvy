@@ -26,6 +26,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync, execFileSync } = require('child_process');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const ROOT = path.join(__dirname, '..', '..');
 let DATA_DIR = path.join(ROOT, 'data');
@@ -36,7 +37,7 @@ const DEFAULTS = { enabled: true, hoursBefore: [1, 3], maxTokens: 200000, maxSou
 const TOPICS = ['diseño', 'backend', 'seguridad', 'frontend', 'datos', 'devops', 'general'];
 
 const readJson = (f, fb) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return fb; } };
-const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v, null, 2), 'utf8'); };
+const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); writeFileAtomic(f, JSON.stringify(v, null, 2), 'utf8'); };
 const appendJsonl = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, JSON.stringify(v) + '\n', 'utf8'); };
 const readJsonl = (f) => { try { return fs.readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();

@@ -17,6 +17,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const assert = require('assert');
 const { execFile } = require('child_process');
 const agy = require('./agy');
@@ -380,8 +381,8 @@ async function runTests() {
     // 1. Resolución de API key desde config y opencode sin tocar el entorno real
     const cfgFile = path.join(tmpDir, 'config.json');
     const authFile = path.join(tmpDir, 'auth.json');
-    fs.writeFileSync(cfgFile, JSON.stringify({ geminiApiKey: 'cfg-key-123' }));
-    fs.writeFileSync(authFile, JSON.stringify({ google: { key: 'oc-key-456' } }));
+    writeFileAtomic(cfgFile, JSON.stringify({ geminiApiKey: 'cfg-key-123' }));
+    writeFileAtomic(authFile, JSON.stringify({ google: { key: 'oc-key-456' } }));
 
     const prevGem = process.env.GEMINI_API_KEY;
     const prevGoo = process.env.GOOGLE_API_KEY;

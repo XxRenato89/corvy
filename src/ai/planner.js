@@ -13,6 +13,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const ROOT = path.join(__dirname, '..', '..');
 let MISSIONS_FILE = path.join(ROOT, 'data', 'missions.json');
@@ -20,7 +21,7 @@ let MISSIONS_FILE = path.join(ROOT, 'data', 'missions.json');
 const readJson = (f, fb) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return fb; } };
 const writeJson = (f, obj) => {
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, JSON.stringify(obj, null, 2), 'utf8');
+  writeFileAtomic(f, JSON.stringify(obj, null, 2), 'utf8');
 };
 
 // Señales 0-tokens de tarea compuesta multi-paso.
@@ -121,6 +122,8 @@ function inferOwner(text = '') {
   if (/\b(qa\b|e2e|end[- ]to[- ]end|links?\s+rotos|accesibilidad|wcag|validaci[oó]n\s+end)\b/i.test(t)) return 'inspector';
   if (/\b(base\s+de\s+datos|sql|supabase|postgres|sqlite|migraci[oó]n|esquema)\b/i.test(t)) return 'archi';
   if (/\b(optimiza\w*\s+im[aá]genes|webp|compresi[oó]n\s+de\s+im[aá]genes)\b/i.test(t)) return 'pixel';
+  if (/\b(blender|model(?:o|ar|ado|a)\s+(?:en\s+)?3d|impres(?:i[oó]n|ora)\s+3d|\.?(?:stl|glb|blend))\b/i.test(t)) return 'modeler';
+  if (/\b(edita\w*\s+(?:el\s+|la\s+|un\s+|una\s+|este\s+|esta\s+)?(?:video|foto|audio|clip)|photoshop|gimp|davinci|premiere|capcut|audacity)\b/i.test(t)) return 'editor';
   if (/\b(informe|excel|pdf|word|docx|pptx|entregable)\b/i.test(t)) return 'office';
   return 'corvy';
 }
@@ -348,7 +351,7 @@ function parsePlanJson(raw, fallbackGoal) {
     try { parsed = JSON.parse(block[0]); } catch {}
   }
   const rawSteps = Array.isArray(parsed?.steps) ? parsed.steps : [];
-  const validOwners = new Set(['secret', 'inspector', 'archi', 'hunter', 'office', 'pixel', 'watch', 'ask', 'corvy']);
+  const validOwners = new Set(['secret', 'inspector', 'archi', 'hunter', 'office', 'pixel', 'modeler', 'editor', 'watch', 'ask', 'corvy']);
   let steps = rawSteps.slice(0, MAX_TOTAL_STEPS).map((s, i) => {
     let owner = validOwners.has(String(s?.owner || '').toLowerCase()) ? String(s.owner).toLowerCase() : 'corvy';
     const title = cleanTitle(s?.title || `Paso ${i + 1}`, 84);
@@ -505,7 +508,7 @@ async function generatePlan(goal, { projectsDir = '', agentsDefs = null } = {}) 
     dirs.length ? `Proyectos (usa la ruta exacta en "projectDir", sin el repo; vacío si el pedido no es sobre uno): ${dirs.join(', ')}` : '',
     `Pedido: "${goal}"`,
     `Responde SOLO con JSON válido (sin markdown ni texto extra):`,
-    `{"title":"título de la tarea","projectDir":"ruta del proyecto o vacío","steps":[{"title":"verbo + acción concreta","owner":"secret|inspector|archi|hunter|office|pixel|watch|ask|corvy","prompt":"encargo autocontenido y ejecutable","needsApproval":false,"dependsOn":[],"epic":"","verify":["npm run build","http://localhost:5173","ruta/archivo.ext"]}]}`,
+    `{"title":"título de la tarea","projectDir":"ruta del proyecto o vacío","steps":[{"title":"verbo + acción concreta","owner":"secret|inspector|archi|hunter|office|pixel|modeler|editor|watch|ask|corvy","prompt":"encargo autocontenido y ejecutable","needsApproval":false,"dependsOn":[],"epic":"","verify":["npm run build","http://localhost:5173","ruta/archivo.ext"]}]}`,
     `"verify" = cómo se comprueba que el paso quedó TERMINADO: comandos de build o pruebas (npm run build, npm test), una URL local que debe responder 200, o archivos que deben existir. Usa build o pruebas SOLO en pasos que cambian código. Déjalo vacío en pasos de navegador, revisión, avisos o consultas, y si el paso no se puede comprobar así.`,
     `Reglas: ${TITLE_RULES} Los títulos de los pasos también: cortos, con verbo, sin copiar el dictado literal. El pedido suele venir dictado por voz: ignora muletillas y repeticiones. SIEMPRE genera al menos 2 pasos si el pedido implica varias acciones. dependsOn es un array de índices 1-based de pasos previos requeridos. Marca needsApproval:false en todo trabajo local, código, diseño, pruebas o capturas; solo true en git push o envío de correos/WhatsApp a terceros.`
   ].filter(Boolean).join('\n');
@@ -572,6 +575,8 @@ function ownerLabel(owner) {
     hunter: 'Hunter Corvy',
     office: 'Office Corvy',
     pixel: 'Pixel Corvy',
+    modeler: 'Modeler Corvy',
+    editor: 'Editor Corvy',
     watch: 'Watch Corvy',
     ask: 'Modelo rápido',
     corvy: 'Corvy'
@@ -618,7 +623,7 @@ function ensureBudget(mission, maxRecoveryCalls = DEFAULT_MAX_RECOVERY_CALLS) {
 // Diagnóstico barato (~150 tokens, solo modelo gratis/barato) cuando un paso se atasca tras el primer respaldo 0-tokens.
 async function diagnoseStuckStep(mission, step) {
   const ask = require('./ask');
-  const validOwners = new Set(['secret', 'inspector', 'archi', 'hunter', 'office', 'pixel', 'watch', 'ask', 'corvy']);
+  const validOwners = new Set(['secret', 'inspector', 'archi', 'hunter', 'office', 'pixel', 'modeler', 'editor', 'watch', 'ask', 'corvy']);
   const hist = (step.history || []).slice(-3).map((h) => `- [${h.owner}] ${h.error || h.output || 'sin avance'}`).join('\n');
   const prompt = [
     `Un paso del plan se atascó. Propón la solución más simple en JSON válido (sin texto extra).`,
@@ -933,7 +938,7 @@ function appendSteps(mission, items, { round = 0 } = {}) {
     if (mission.steps.length >= Math.max(MAX_TOTAL_STEPS, 25)) break;
     const item = typeof it === 'string' ? { titulo: titleFromGoal(it, 84), prompt: it } : it;
     idx += 1;
-    const st = makeStep({ idx, title: item.titulo || item.title, owner: item.owner && ['secret', 'inspector', 'archi', 'hunter', 'office', 'pixel', 'watch', 'ask', 'corvy'].includes(item.owner) ? item.owner : undefined, prompt: item.prompt, dependsOn: prev ? [prev] : [], verify: item.verify });
+    const st = makeStep({ idx, title: item.titulo || item.title, owner: item.owner && ['secret', 'inspector', 'archi', 'hunter', 'office', 'pixel', 'modeler', 'editor', 'watch', 'ask', 'corvy'].includes(item.owner) ? item.owner : undefined, prompt: item.prompt, dependsOn: prev ? [prev] : [], verify: item.verify });
     if (SENSITIVE_STEP_RE.test(`${st.title} ${st.prompt}`)) st.needsApproval = true;
     if (round) st.round = round;
     else if (activeRuns.has(mission.id)) st.queued = true; // "y ahora X" con el plan en marcha
@@ -1869,7 +1874,7 @@ async function selftest() {
 
     // 16. Carpeta del proyecto: una carpeta que agrupa proyectos no sirve; se usa el proyecto nombrado
     const pd = path.join(tmpDir, 'Proyectos');
-    const mk = (rel, pkg) => { fs.mkdirSync(path.join(pd, rel), { recursive: true }); fs.writeFileSync(path.join(pd, rel, 'package.json'), JSON.stringify(pkg)); };
+    const mk = (rel, pkg) => { fs.mkdirSync(path.join(pd, rel), { recursive: true }); writeFileAtomic(path.join(pd, rel, 'package.json'), JSON.stringify(pkg)); };
     mk('Grupo A/MiApp-Design', {});
     mk('Grupo A/Otra', { scripts: { build: 'x' } });
     mk('Grupo B/Tienda', { scripts: { 'api:test': 'x' } });

@@ -9,7 +9,7 @@ data/inbox.json
 # Memoria, historial y rutinas personales
 data/memory.md
 data/pcs.json
-data/otro-pc-chats.json
+data/remote-pc-chats.json
 data/history.jsonl
 data/chats/
 data/routines.json
@@ -27,6 +27,8 @@ data/pc-ui-refs.json
 data/missions.json
 data/gaming.json
 data/mini-auth.json
+data/remote-kits.json
+data/guard-taint.json
 data/mini-remote.json
 data/mini-remote-link.json
 data/mini-staging/
@@ -121,36 +123,38 @@ mobile/.claude/
 # Skills: solo se publican las genéricas de esta lista. Las que Corvy crea al aprender, las de tus proyectos
 # y Forja (trae material de terceros) quedan en tu PC. Para publicar una nueva, agrégala aquí con "!".
 workspace/.agents/skills/*
-!workspace/.agents/skills/aprender/
-!workspace/.agents/skills/interfaz/
-!workspace/.agents/skills/archivos/
-!workspace/.agents/skills/arquitectura-limpia/
+!workspace/.agents/skills/3d-modeling/
+!workspace/.agents/skills/creative-apps/
+!workspace/.agents/skills/learning/
+!workspace/.agents/skills/panel-ui/
+!workspace/.agents/skills/files/
+!workspace/.agents/skills/clean-architecture/
 !workspace/.agents/skills/claude/
 !workspace/.agents/skills/claude-rc/
-!workspace/.agents/skills/delegar/
-!workspace/.agents/skills/documentos/
+!workspace/.agents/skills/delegation/
+!workspace/.agents/skills/documents/
 !workspace/.agents/skills/expo/
 !workspace/.agents/skills/fastapi/
 !workspace/.agents/skills/git/
 !workspace/.agents/skills/github-actions/
-!workspace/.agents/skills/investigar/
-!workspace/.agents/skills/metodo-corby/
-!workspace/.agents/skills/metodo-de-trabajo/
-!workspace/.agents/skills/navegador/
+!workspace/.agents/skills/research/
+!workspace/.agents/skills/corvy-method/
+!workspace/.agents/skills/work-method/
+!workspace/.agents/skills/browser/
 !workspace/.agents/skills/scraping/
-!workspace/.agents/skills/entregables/
-!workspace/.agents/skills/imagenes/
-!workspace/.agents/skills/monitoreo/
-!workspace/.agents/skills/seguridad/
+!workspace/.agents/skills/deliverables/
+!workspace/.agents/skills/images/
+!workspace/.agents/skills/monitoring/
+!workspace/.agents/skills/security/
 !workspace/.agents/skills/qa-web/
-!workspace/.agents/skills/base-datos/
-!workspace/.agents/skills/agentes/
+!workspace/.agents/skills/databases/
+!workspace/.agents/skills/agents/
 !workspace/.agents/skills/pc/
-!workspace/.agents/skills/escritorio/
-!workspace/.agents/skills/proyecto-corvy/
-!workspace/.agents/skills/proyectos/
-!workspace/.agents/skills/presentaciones/
-!workspace/.agents/skills/diseno-interfaces/
+!workspace/.agents/skills/desktop/
+!workspace/.agents/skills/project-corvy/
+!workspace/.agents/skills/projects/
+!workspace/.agents/skills/presentations/
+!workspace/.agents/skills/interface-design/
 !workspace/.agents/skills/react-typescript/
 !workspace/.agents/skills/supabase/
 

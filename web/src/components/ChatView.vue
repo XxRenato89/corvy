@@ -905,7 +905,7 @@ Tengo **6 versiones** guardadas. La última (\`v6\`) usa la paleta cálida y la 
 \`\`\`css
 .hero { font-family: 'Instrument Serif'; }
 \`\`\`
-Más detalles en https://ejemplo.cl/mirador`, 'gemini-4-hydrogen-medium · code', ['read_file: Mirador/.designs/meta.json', 'run_command: node forja.js start', 'browser open http://127.0.0.1:4321']), { key: 'd2', seq: 0 }),
+Más detalles en https://ejemplo.cl/mirador`, 'gemini-4-hydrogen-medium · code', ['read_file: Mirador/.designs/meta.json', 'run_command: node forge.js start', 'browser open http://127.0.0.1:4321']), { key: 'd2', seq: 0 }),
     at(makeMsg('user', 'te paso el brief nuevo', '14:05', [], ['C:\\Proyectos\\Mirador\\brief-mirador.pdf']), { key: 'd3' }),
     at(makeMsg('bot', `Leí el brief. Antes de seguir:
 [PREGUNTA] ¿Qué dirección seguimos? | (Recomendado) Editorial cálida | Minimal oscuro | Mantener la actual

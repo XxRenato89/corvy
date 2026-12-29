@@ -5,7 +5,7 @@
  * instala Git y Node con winget si faltan, clona el repositorio de este Corvy, corre "npm run instalar",
  * espera a que Corvy arranque y avisa de vuelta con su enlace de vinculación (IP de Tailscale + token).
  * Con ese aviso el PC queda en la lista de PC (src/server/pcs.js) y se le pueden pasar pedidos
- * (src/pc/otro-pc.js). Desde ahí se actualiza solo con cada push a main (src/server/auto-update.js).
+ * (src/pc/remote-pc.js). Desde ahí se actualiza solo con cada push a main (src/server/auto-update.js).
  *
  * El aviso de vuelta usa el token de agente que el Mini-Corvy ya tiene y un código de un solo uso.
  * Autotest: node src/server/corvy-install.js test

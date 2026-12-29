@@ -6,6 +6,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const ACTIVITY_PATH = path.join(DATA_DIR, 'activity.json');
@@ -30,7 +31,7 @@ function tick(gaming, now = new Date(), data = null) {
   if (!data) {
     // 60 días bastan para comparar semanas.
     for (const key of Object.keys(all)) if (Date.parse(key) < now.getTime() - 60 * 86400000) delete all[key];
-    fs.writeFileSync(ACTIVITY_PATH, JSON.stringify(all), 'utf8');
+    writeFileAtomic(ACTIVITY_PATH, JSON.stringify(all), 'utf8');
   }
   return all;
 }

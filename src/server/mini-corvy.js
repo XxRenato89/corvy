@@ -13,6 +13,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const miniAgent = require('../../mini-corvy/mini-agent');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -51,7 +52,7 @@ function loadOrCreateRemoteConfig(dataDir = DEFAULT_DATA_DIR, overrides = {}) {
   if (overrides.persist !== false) {
     try {
       fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(filePath, JSON.stringify({
+      writeFileAtomic(filePath, JSON.stringify({
         remoteToken: cfg.remoteToken,
         ...(cfg.extToken ? { extToken: cfg.extToken } : {}),
         host: cfg.host,

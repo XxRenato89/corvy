@@ -18,6 +18,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const FILE = path.join(__dirname, '..', '..', 'data', 'model-ladder.json');
 
@@ -111,7 +112,7 @@ function load() {
 }
 function save(ladder) {
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify(ladder, null, 2), 'utf8');
+  writeFileAtomic(FILE, JSON.stringify(ladder, null, 2), 'utf8');
   return load();
 }
 

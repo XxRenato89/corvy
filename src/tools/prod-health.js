@@ -7,6 +7,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const ROOT = path.join(__dirname, '..', '..');
 const CFG_FILE = path.join(ROOT, 'data', 'prod-health.json');
@@ -15,7 +16,7 @@ const STATE_FILE = path.join(ROOT, 'data', 'prod-health-state.json');
 const readJson = (f, fb) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return fb; } };
 const writeJson = (f, obj) => {
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, JSON.stringify(obj, null, 2), 'utf8');
+  writeFileAtomic(f, JSON.stringify(obj, null, 2), 'utf8');
 };
 
 function defaultConfig() {

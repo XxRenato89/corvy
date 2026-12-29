@@ -7,6 +7,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const pcDaemon = require('../pc/pc-daemon');
 const pcCache = require('../pc/pc-cache');
 const launcher = require('../pc/launcher');
@@ -391,7 +392,7 @@ function readJsonSafe(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
 function writeJsonSafe(file, value) {
-  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value, null, 2), 'utf8'); } catch {}
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); writeFileAtomic(file, JSON.stringify(value, null, 2), 'utf8'); } catch {}
 }
 // JSONL con tope de tamaño: al pasar ~512 KB conserva la mitad más reciente.
 function appendJsonl(name, obj) {

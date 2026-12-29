@@ -15,6 +15,7 @@ const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { writeFileAtomic } = require('../lib/atomic-write');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const SETTINGS_FILE = path.join(DATA_DIR, 'llm-providers.json');
@@ -79,7 +80,7 @@ function readSettings() {
 function saveSettings(patch) {
   const next = { ...readSettings(), ...patch };
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(next, null, 2), 'utf8');
+  writeFileAtomic(SETTINGS_FILE, JSON.stringify(next, null, 2), 'utf8');
   return next;
 }
 function configuredModels() {
@@ -104,7 +105,7 @@ function recordHealth(r) {
   health[r.model] = { ok: !!r.ok, ms: r.ms, at: Date.now(), ...(r.ok ? {} : { error: String(r.error || '').slice(0, 160) }) };
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(HEALTH_FILE, JSON.stringify(health, null, 2), 'utf8');
+    writeFileAtomic(HEALTH_FILE, JSON.stringify(health, null, 2), 'utf8');
   } catch {}
 }
 const failingNow = (h, now) => !!h && !h.ok && now - h.at < BAD_FOR_MS;
@@ -142,7 +143,7 @@ function setKey(providerId, key) {
   const auth = readJson(AUTH_FILE, {});
   auth[id] = { type: 'api', key: k };
   fs.mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
-  fs.writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2), { encoding: 'utf8', mode: 0o600 });
+  writeFileAtomic(AUTH_FILE, JSON.stringify(auth, null, 2), { encoding: 'utf8', mode: 0o600 });
   if (!PROVIDERS.some((p) => p.id === id)) saveSettings({ extraProviders: [...new Set([...readSettings().extraProviders, id])] });
   modelsCache = { at: 0, list: [] };
 }
@@ -150,7 +151,7 @@ function removeKey(providerId) {
   const id = String(providerId || '').trim().toLowerCase();
   const auth = readJson(AUTH_FILE, {});
   delete auth[id];
-  fs.writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2), { encoding: 'utf8', mode: 0o600 });
+  writeFileAtomic(AUTH_FILE, JSON.stringify(auth, null, 2), { encoding: 'utf8', mode: 0o600 });
   modelsCache = { at: 0, list: [] };
 }
 
@@ -182,7 +183,11 @@ function stop(chatId) {
   return true;
 }
 
-function run(model, prompt, { cwd, timeoutMs = 10 * 60 * 1000, idleMs = IDLE_MS, chatId = null } = {}) {
+// La misma guardia que usa agy, como plugin de opencode.
+const GUARD_PLUGIN = require('url').pathToFileURL(path.join(__dirname, 'opencode-guard.mjs')).href;
+
+/** `userOrder`: lo que escribió el usuario; autoriza lo delicado (ver guard.js). Sin él se deduce del prompt. */
+function run(model, prompt, { cwd, timeoutMs = 10 * 60 * 1000, idleMs = IDLE_MS, chatId = null, userOrder = null } = {}) {
   const started = Date.now();
   // Prompts largos van en un archivo adjunto: la línea de comandos de Windows corta cerca de 32 mil caracteres.
   let tmp = null;
@@ -205,7 +210,8 @@ function run(model, prompt, { cwd, timeoutMs = 10 * 60 * 1000, idleMs = IDLE_MS,
      * Más rápido y liviano: sin las skills de ~/.claude (Corvy ya da sus instrucciones; eran ~10 mil tokens
      * por llamada) y sin la copia git de la carpeta que opencode saca para deshacer (lenta en proyectos grandes).
      */
-    const env = { ...process.env, ...require('../projects/git-auth').gitEnv(), OPENCODE_DISABLE_CLAUDE_CODE: '1', OPENCODE_CONFIG_CONTENT: JSON.stringify({ snapshot: false }) };
+    const env = { ...process.env, ...require('../projects/git-auth').gitEnv(), OPENCODE_DISABLE_CLAUDE_CODE: '1', OPENCODE_CONFIG_CONTENT: JSON.stringify({ snapshot: false, plugin: [GUARD_PLUGIN] }),
+      CORVY_AGENT: '1', CORVY_USER_ORDER: (userOrder ?? require('./guard').userOrder(prompt)).slice(0, 4000) };
     // OpenRouter sin crédito cargado rechaza los 32 mil tokens de respuesta que pide opencode por defecto
     // ("requires more credits, or fewer max_tokens"); con 6 mil responde y alcanza para lo que pide Corvy.
     if (model.startsWith('openrouter/')) env.OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX = '6000';

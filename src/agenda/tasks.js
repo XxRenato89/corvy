@@ -5,6 +5,7 @@
  * Autotest: node src/tasks.js
  */
 const fs = require('fs');
+const { writeFileAtomic } = require('../lib/atomic-write');
 const LOCALE = require('../locale');
 const path = require('path');
 
@@ -79,7 +80,7 @@ function matchIntent(text, now = new Date()) {
 }
 
 const load = () => { try { const l = JSON.parse(fs.readFileSync(TASKS_PATH, 'utf8')); return Array.isArray(l) ? l : []; } catch { return []; } };
-const save = (list) => fs.writeFileSync(TASKS_PATH, JSON.stringify(list, null, 2), 'utf8');
+const save = (list) => writeFileAtomic(TASKS_PATH, JSON.stringify(list, null, 2), 'utf8');
 const open = (list = load()) => list.filter((x) => !x.done).sort((a, b) => (a.due || '9') .localeCompare(b.due || '9'));
 
 function add(text, due = null) {
