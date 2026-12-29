@@ -2,6 +2,10 @@
 
 ## Sin publicar
 
+- **Revisa mirando:** toda pieza 3D o presentación nueva pasa por una revisión que piensa cómo se usa y abre las imágenes. Si no las abrió, se le exige una vez más o te avisa (`src/ai/self-review.js`).
+- **Láminas sin texto tapado:** títulos, cifras y viñetas se achican hasta caber, entran cuatro cifras y avisa lo que no cabe (`src/documents/slide-fit.js`).
+- **Fuentes con enlace real:** cambia los enlaces de paso del buscador por la página verdadera y avisa si una fuente de una lámina lleva solo a la portada o no existe (`src/ai/source-links.js`).
+- **Arreglado:** con nombres de modelo largos, el botón de enviar del chat saltaba a otra línea.
 - **Deshacer un pedido completo:** cada respuesta que cambió archivos trae «Deshacer este pedido», y se puede rehacer. Lo que cambió después no se toca sin preguntar (`src/ai/checkpoint.js`).
 - **Línea de tiempo:** en el chat y en la barra de actividad se ve paso a paso lo que hace: comandos, capturas, archivos, modelo, tokens y tiempo, con botón para detener (`src/ai/request-log.js`).
 - **La pantalla del PC en el celular:** uno o ambos monitores en vivo; tocar hace clic en el PC. También arrastra, desplaza, amplía, escribe y tiene acciones rápidas, incluidas las tuyas (`src/pc/remote-control.js`).

@@ -5,6 +5,7 @@ const recipes = require('../../../ai/recipes');
 const planner = require('../../../ai/planner');
 const selfReview = require('../../../ai/self-review');
 const { cleanChatText } = require('../../reply-text');
+const { brokenLinks } = require('../../../ai/source-links');
 const { getForegroundContext } = require('../../panel/system');
 const { pushChatDone } = require('../../panel/chat-push');
 const { isLocalDesktop } = require('../../panel/auth');
@@ -135,10 +136,22 @@ module.exports = (ctx) => {
           request.note('Reviso mi propio trabajo antes de entregar');
           const prompt2 = buildChatPrompt(promptText, [], chatId);
           prompt2.message = selfReview.reviewPrompt({ request: promptText, reply: firstReply, gap });
-          const reviewed = await executeWithEngine(job.engine || engine, prompt2, PROYECTOS_DIR, execHooks).catch(() => '');
+          const before = tracker.log.length;
+          let reviewed = await executeWithEngine(job.engine || engine, prompt2, PROYECTOS_DIR, execHooks).catch(() => '');
+          // Dijo que revisó sin mirar: se le pide una sola vez más y, si tampoco mira, el usuario lo sabe.
+          if (!job.stopped && reviewed && !selfReview.lookedAgain(tracker, gap, before)) {
+            const prompt3 = { ...prompt2, message: selfReview.LOOK_AGAIN + prompt2.message };
+            reviewed = await executeWithEngine(job.engine || engine, prompt3, PROYECTOS_DIR, execHooks).catch(() => '') || reviewed;
+            if (!selfReview.lookedAgain(tracker, gap, before)) reviewed += '\n\nOjo: no alcancé a mirar el resultado final; dale un vistazo antes de usarlo.';
+          }
           // Si la revisión falla o se corta, vale la primera respuesta, avisando que quedó sin comprobar.
           const usable = reviewed && !/^(?:Error\b|No pude completar|Listo\.$|Lo detuve a los)/i.test(reviewed.trim());
           firstReply = usable ? reviewed : `${firstReply}\n\nNo alcancé a comprobar el resultado.`;
+        }
+        // Buscó en internet: los enlaces que cita tienen que existir.
+        if (!job.stopped && tracker.log.some((e) => e.type === 'web')) {
+          const broken = await brokenLinks(firstReply).catch(() => []);
+          if (broken.length) firstReply += `\n\nOjo: ${broken.length === 1 ? 'este enlace no existe' : 'estos enlaces no existen'} y no sirve de respaldo:\n${broken.map((l) => `- ${l}`).join('\n')}`;
         }
         return firstReply;
       },

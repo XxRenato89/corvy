@@ -522,20 +522,21 @@
           <X class="size-4" aria-hidden="true" />
         </Button>
       </div>
-      <div class="relative flex flex-wrap items-center gap-0.5 @lg/thread:gap-1 min-w-0 border-t border-border pt-1">
+      <div class="relative flex items-center gap-0.5 @lg/thread:gap-1 min-w-0 border-t border-border pt-1">
         <!-- Modelo: Automático deja que Corvy elija (su orquestador); los demás fuerzan uno para el próximo mensaje -->
-        <div class="min-w-0">
+        <!-- Ancho fijo: un nombre largo se recorta en vez de empujar los demás botones a otra línea -->
+        <div class="min-w-0 @min-[24rem]/thread:w-46">
           <button
             ref="modelTrigger"
             type="button"
-            class="inline-flex items-center justify-center gap-1.5 min-h-11 min-w-11 px-2 rounded-lg border border-border bg-surface-2 text-sm font-medium text-subtle cursor-pointer hover:border-border-strong"
+            class="w-full inline-flex items-center justify-center gap-1.5 min-h-11 min-w-11 px-2 rounded-lg border border-border bg-surface-2 text-sm font-medium text-subtle cursor-pointer hover:border-border-strong"
             :aria-expanded="modelOpen"
             :aria-label="`Elegir modelo (${currentModel.label})`"
             :title="`Modelo: ${currentModel.label}`"
             @click="modelOpen = !modelOpen; targetOpen = false"
           >
             <span class="grid place-items-center w-5 h-5 shrink-0 rounded-[5px] text-[11px] font-bold" :class="currentModel.tone">{{ currentModel.symbol }}</span>
-            <span class="hidden @min-[24rem]/thread:inline max-w-28 @2xl/thread:max-w-40 truncate">{{ currentModel.label }}</span>
+            <span class="hidden @min-[24rem]/thread:block flex-1 min-w-0 text-left truncate">{{ currentModel.label }}</span>
             <ChevronDown class="hidden @min-[24rem]/thread:inline size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </button>
           <div v-if="modelOpen" class="absolute left-0 bottom-full mb-1 z-30 w-80 max-w-full max-h-[min(20rem,40dvh)] overflow-y-auto overscroll-contain p-2 rounded-xl border border-border bg-surface shadow-xl" role="group" aria-label="Elige tu modelo">
@@ -561,7 +562,7 @@
           </div>
         </div>
         <!-- Equipo: Este PC o un nodo remoto de Mini-Corvy -->
-        <div class="min-w-0">
+        <div class="shrink-0">
           <button
             ref="targetTrigger"
             type="button"
@@ -636,7 +637,7 @@
         </Button>
         <button
           type="button"
-          class="inline-flex items-center justify-center gap-1.5 min-h-11 min-w-11 px-2 rounded-lg border-0 text-sm cursor-pointer transition-colors"
+          class="shrink-0 inline-flex items-center justify-center gap-1.5 min-h-11 min-w-11 px-2 rounded-lg border-0 text-sm whitespace-nowrap cursor-pointer transition-colors"
           :class="webSearch ? 'bg-soft text-primary font-medium' : 'bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground'"
           :aria-pressed="webSearch"
           aria-label="Buscar en la web"

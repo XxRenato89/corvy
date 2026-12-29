@@ -28,6 +28,8 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { writeFileAtomic } = require('../lib/atomic-write');
 const paths = require('../paths');
+const { EM, lineCount, blockHeight, fitOneLine, fitBlock } = require('./slide-fit');
+const { resolveInObject, brokenLinks } = require('../ai/source-links');
 
 const PDF_CACHE_DIR = path.join(paths.DATA_DIR, 'doccache', 'pdf');
 
@@ -323,6 +325,7 @@ ${bodyParts.join('\n')}
 }
 
 async function createDocx(spec, outPath) {
+  spec = await resolveInObject(spec);
   const ext = path.extname(outPath).toLowerCase().replace(/^\./, '') || 'docx';
   const targetFmt = ['docx', 'odt', 'pdf', 'rtf'].includes(ext) ? ext : 'docx';
   const workDir = makeTempDir('corvy-lo-doc-');
@@ -437,6 +440,7 @@ function buildFods(spec) {
 }
 
 async function createXlsx(spec, outPath) {
+  spec = await resolveInObject(spec);
   const ext = path.extname(outPath).toLowerCase().replace(/^\./, '') || 'xlsx';
   const targetFmt = ['xlsx', 'ods', 'pdf', 'csv'].includes(ext) ? ext : 'xlsx';
   const workDir = makeTempDir('corvy-lo-xls-');
@@ -475,7 +479,8 @@ const DEFAULT_THEME = {
 };
 
 // Escala tipográfica (rúbrica de la skill "presentaciones": cuerpo >= 18 pt, títulos ~2x el cuerpo).
-const TYPE = { cover: 44, title: 32, sub: 20, colTitle: 20, body: 18, bodySm: 16, meta: 12, th: 16, td: 14, quote: 30, stat: 60, statLabel: 18, section: 40 };
+const TYPE = { cover: 44, title: 32, titleLong: 20, sub: 20, colTitle: 20, body: 18, bodySm: 16, bodyXs: 14, meta: 12, th: 16, td: 14, quote: 30, stat: 60, statLabel: 18, section: 40 };
+const TITLE_SIZES = [TYPE.title, 28, 24];
 
 function hexToRgb(hex) {
   const m = String(hex || '').trim().replace('#', '');
@@ -510,6 +515,9 @@ function slideWordCount(s) {
   return n;
 }
 
+// Dirección sin ruta: https://www.acera.cl o (acera.cl).
+const HOME_URL_RE = /(?:https?:\/\/|\bwww\.|\()[\w.-]+\.[a-z]{2,}\/?(?=[\s),;]|\.(?!\w)|$)/i;
+
 /**
  * Revisión determinista (0 tokens) de un spec antes de construir: densidad, viñetas, contraste e imágenes.
  * Devuelve [{ slide, severity, kind, detail, fix }].
@@ -531,6 +539,11 @@ function lintSpec(spec, { maxWords = 60, maxBullets = 6, maxBulletWords = 12 } =
     if (long) issues.push({ slide: n, severity: 'low', kind: 'long_bullet', detail: `${long} viñeta(s) de más de ${maxBulletWords} palabras.`, fix: 'Acorta a una idea por viñeta.' });
     if (s.image?.path && !fs.existsSync(s.image.path)) issues.push({ slide: n, severity: 'high', kind: 'missing_image', detail: `No existe la imagen ${s.image.path}.`, fix: 'Corrige la ruta o quita la imagen.' });
     if (s.table && (s.table.rows || []).length > 8) issues.push({ slide: n, severity: 'medium', kind: 'long_table', detail: `Tabla de ${(s.table.rows || []).length} filas.`, fix: 'Muestra solo lo clave o usa un gráfico.' });
+    buildSlideXml(s, i, spec.slides.length, theme, issues);
+    if (/fuente|referencia|bibliograf/i.test(s.title || '')) {
+      const home = [...(s.bullets || []), ...(s.paragraphs || [])].filter((b) => HOME_URL_RE.test(b)).length;
+      if (home) issues.push({ slide: n, severity: 'high', kind: 'vague_source', detail: `${home} fuente(s) apuntan a la portada del sitio y no a la página del dato.`, fix: 'Pon la dirección exacta que abriste o encontraste al buscar. Si no la encuentras, deja la portada; nunca armes una dirección de memoria.' });
+    }
   });
   return issues;
 }
@@ -568,8 +581,8 @@ const textFrame = (x, y, w, h, paras) => `<draw:frame draw:style-name="gr_text" 
 const para = (pStyle, tStyle, text) => `<text:p text:style-name="${pStyle}"><text:span text:style-name="${tStyle}">${escXml(text)}</text:span></text:p>`;
 const rect = (style, x, y, w, h) => `<draw:rect draw:style-name="${style}" svg:width="${w.toFixed(2)}cm" svg:height="${h.toFixed(2)}cm" svg:x="${x.toFixed(2)}cm" svg:y="${y.toFixed(2)}cm"/>`;
 
-function bulletParas(s, small) {
-  const t = small ? 'T_body_sm' : 'T_body';
+function bulletParas(s, small, style = '') {
+  const t = style || (small ? 'T_body_sm' : 'T_body');
   const ps = [];
   for (const p of s.paragraphs || []) ps.push(para('P_body', t, p));
   for (const b of s.bullets || []) ps.push(para('P_body', t, `•  ${b}`));
@@ -589,11 +602,34 @@ function inferLayout(slide, idx) {
   return 'bullets';
 }
 
-function buildSlideXml(slide, idx, total, theme) {
+const BODY_STYLE = { [TYPE.body]: 'T_body', [TYPE.bodySm]: 'T_body_sm', [TYPE.bodyXs]: 'T_body_xs' };
+const STAT_SIZES = [TYPE.stat, 40, 32, 26, 22];
+const MAX_ITEMS = { stats: 4, columns: 3, items: 5 };
+
+/** issues (opcional) recibe lo que no cabe o quedaría fuera de la lámina. */
+function buildSlideXml(slide, idx, total, theme, issues = []) {
   const pageName = `slide_${idx + 1}`;
   const layout = inferLayout(slide, idx);
   const frames = [];
   const small = slideWordCount(slide) > 45 || (slide.bullets || []).length > 5;
+  const warn = (kind, detail, fix) => issues.push({ slide: idx + 1, severity: 'high', kind, detail, fix });
+  for (const [key, layoutName] of [['stats', 'stat'], ['columns', 'columns'], ['items', 'timeline']]) {
+    const extra = layout === layoutName ? (slide[key] || []).length - MAX_ITEMS[key] : 0;
+    if (extra > 0) warn('dropped', `${extra} elemento(s) de "${key}" no se muestran (máx. ${MAX_ITEMS[key]}).`, 'Pásalos a otra lámina.');
+  }
+  // Las columnas de una lámina comparten el tamaño más chico que necesite alguna.
+  const sharedStyle = (cols, w, h) => {
+    const styles = cols.map((c) => bodyStyle(c.bullets || [], w, h, { heading: c.title }));
+    return ['T_body_xs', 'T_body_sm', 'T_body'].find((s) => styles.includes(s));
+  };
+  // Estilo de cuerpo más grande con el que título y viñetas caben en la caja.
+  const bodyStyle = (texts, w, h, { heading = '', onlySmall = small } = {}) => {
+    const sizes = [TYPE.body, TYPE.bodySm, TYPE.bodyXs].slice(onlySmall ? 1 : 0);
+    const paras = (pt) => [...(heading ? [{ text: heading, pt: TYPE.colTitle, em: EM.text, after: 0.3 }] : []), ...texts.map((t) => ({ text: `•  ${t}`, pt, spacing: 1.25, after: 0.3 }))];
+    const pt = fitBlock(paras, sizes, w, h);
+    if (!pt) warn('text_overflow', `El texto${heading ? ` de "${heading}"` : ''} no cabe en su caja.`, 'Recorta texto o divide la lámina.');
+    return BODY_STYLE[pt || TYPE.bodyXs];
+  };
 
   // Barra de acento superior (en portada y sección va a la izquierda, más gruesa).
   if (layout === 'cover' || layout === 'section') frames.push(rect('gr_accent', 0, 0, 0.5, SLIDE_H));
@@ -608,34 +644,44 @@ function buildSlideXml(slide, idx, total, theme) {
     frames.push(textFrame(MARGIN, 5.4, CONTENT_W, 3.2, para('P_cover_title', 'T_section', slide.title || '')));
     if (slide.subtitle) frames.push(textFrame(MARGIN, 8.7, CONTENT_W - 2, 2.0, para('P_sub', 'T_sub', slide.subtitle)));
   } else {
-    frames.push(textFrame(MARGIN, 0.8, CONTENT_W, 1.9, para('P_title', 'T_title', slide.title || '')));
+    // Un título largo se achica hasta caber en una línea; si ni así, va en dos líneas más chicas.
+    const title = String(slide.title || '');
+    const titlePt = fitOneLine([title], TITLE_SIZES, CONTENT_W);
+    if (!titlePt && lineCount(title, TYPE.titleLong, CONTENT_W) > 2) warn('text_overflow', 'El título ocupa más de dos líneas.', 'Acorta el título.');
+    frames.push(textFrame(MARGIN, 0.8, CONTENT_W, 1.9, para('P_title', titlePt === TYPE.title ? 'T_title' : `T_title_${titlePt || TYPE.titleLong}`, title)));
     let y = 2.9;
-    if (slide.subtitle) { frames.push(textFrame(MARGIN, 2.6, CONTENT_W, 1.1, para('P_sub', 'T_sub', slide.subtitle))); y = 3.9; }
+    if (slide.subtitle) {
+      const subY = titlePt ? 2.6 : 2.9;
+      frames.push(textFrame(MARGIN, subY, CONTENT_W, 1.1, para('P_sub', 'T_sub', slide.subtitle)));
+      y = subY + 1.3;
+    }
     const bottom = 12.9;
     const h = bottom - y;
 
     if (layout === 'columns') {
-      const cols = (slide.columns || []).slice(0, 3);
+      const cols = (slide.columns || []).slice(0, MAX_ITEMS.columns);
       const gap = 0.7;
       const colW = (CONTENT_W - gap * (cols.length - 1)) / Math.max(1, cols.length);
+      const style = sharedStyle(cols, colW - 0.8, h - 0.8);
       cols.forEach((col, ci) => {
         const x = MARGIN + ci * (colW + gap);
         frames.push(rect('gr_card', x, y, colW, h));
         const ps = [];
         if (col.title) ps.push(para('P_col_title', 'T_col_title', col.title));
-        for (const b of col.bullets || []) ps.push(para('P_body', small ? 'T_body_sm' : 'T_body', `•  ${b}`));
+        for (const b of col.bullets || []) ps.push(para('P_body', style, `•  ${b}`));
         frames.push(textFrame(x + 0.4, y + 0.4, colW - 0.8, h - 0.8, ps.join('')));
       });
     } else if (layout === 'comparison') {
       const gap = 0.9;
       const colW = (CONTENT_W - gap) / 2;
+      const style = sharedStyle([slide.left || {}, slide.right || {}], colW - 0.8, h - 0.8);
       ['left', 'right'].forEach((side, ci) => {
         const col = slide[side] || {};
         const x = MARGIN + ci * (colW + gap);
         frames.push(rect(ci === 0 ? 'gr_card' : 'gr_card_accent', x, y, colW, h));
         const ps = [];
         if (col.title) ps.push(para('P_col_title', ci === 0 ? 'T_col_title_muted' : 'T_col_title', col.title));
-        for (const b of col.bullets || []) ps.push(para('P_body', small ? 'T_body_sm' : 'T_body', `•  ${b}`));
+        for (const b of col.bullets || []) ps.push(para('P_body', style, `•  ${b}`));
         frames.push(textFrame(x + 0.4, y + 0.4, colW - 0.8, h - 0.8, ps.join('')));
       });
     } else if (layout === 'table' && slide.table) {
@@ -657,19 +703,31 @@ function buildSlideXml(slide, idx, total, theme) {
       frames.push(textFrame(MARGIN + 2.0, y + 0.8, CONTENT_W - 3.6, h - 2.8, para('P_quote', 'T_quote', slide.quote || '')));
       if (slide.author) frames.push(textFrame(MARGIN + 2.0, bottom - 1.8, CONTENT_W - 3.2, 1.2, para('P_meta', 'T_sub', `— ${slide.author}`)));
     } else if (layout === 'stat') {
-      const stats = (slide.stats || []).slice(0, 3);
+      const stats = (slide.stats || []).slice(0, MAX_ITEMS.stats);
+      // Hasta tres en fila; cuatro van en cuadrícula de 2x2, porque en fila quedan muy angostas.
+      const grid = stats.length === 4;
+      const perRow = grid ? 2 : Math.max(1, stats.length);
       const gap = 0.8;
-      const colW = (CONTENT_W - gap * (stats.length - 1)) / Math.max(1, stats.length);
+      const colW = (CONTENT_W - gap * (perRow - 1)) / perRow;
+      const cardH = grid ? (h - 0.6) / 2 : h - 1.4;
+      const top = grid ? y : y + 0.6;
+      const [valueY, valueH, labelY] = grid ? [0.3, 2.3, 2.6] : [0.6, 3.2, 4.0];
+      // Todas las cifras de la lámina van al mismo tamaño: el mayor con el que ninguna se corta en dos líneas.
+      const values = stats.map((st) => String(st.value ?? ''));
+      const statPt = fitOneLine(values, grid ? STAT_SIZES.slice(1) : STAT_SIZES, colW - 0.8, EM.number);
+      if (!statPt) warn('text_overflow', 'Una cifra destacada no cabe en una línea.', 'Deja solo el número y pasa el resto a la etiqueta.');
       stats.forEach((st, ci) => {
-        const x = MARGIN + ci * (colW + gap);
-        frames.push(rect('gr_card', x, y + 0.6, colW, h - 1.4));
-        const val = String(st.value ?? '');
-        frames.push(textFrame(x + 0.4, y + 1.2, colW - 0.8, 3.2, para('P_center', val.length > 6 || (stats.length === 3 && val.length > 4) ? 'T_stat_sm' : 'T_stat', val)));
-        frames.push(textFrame(x + 0.4, y + 4.6, colW - 0.8, h - 5.6, para('P_center', 'T_stat_label', st.label || '')));
+        const x = MARGIN + (ci % perRow) * (colW + gap);
+        const cardY = top + Math.floor(ci / perRow) * (cardH + 0.6);
+        const labelH = cardH - labelY - 0.2;
+        if (blockHeight([{ text: st.label || '', pt: TYPE.statLabel }], colW - 0.8) > labelH) warn('text_overflow', `La etiqueta de "${values[ci]}" no cabe.`, 'Acórtala.');
+        frames.push(rect('gr_card', x, cardY, colW, cardH));
+        frames.push(textFrame(x + 0.4, cardY + valueY, colW - 0.8, valueH, para('P_center', `T_stat_${statPt || STAT_SIZES[STAT_SIZES.length - 1]}`, values[ci])));
+        frames.push(textFrame(x + 0.4, cardY + labelY, colW - 0.8, labelH, para('P_center', 'T_stat_label', st.label || '')));
       });
       if (slide.bullets?.length && stats.length < 3) frames.push(textFrame(MARGIN, bottom - 1.6, CONTENT_W, 1.4, bulletParas({ bullets: slide.bullets.slice(0, 1) }, true)));
     } else if (layout === 'timeline') {
-      const items = (slide.items || []).slice(0, 5);
+      const items = (slide.items || []).slice(0, MAX_ITEMS.items);
       const lineY = y + 2.0;
       frames.push(rect('gr_accent', MARGIN, lineY, CONTENT_W, 0.08));
       const colW = CONTENT_W / Math.max(1, items.length);
@@ -693,12 +751,17 @@ function buildSlideXml(slide, idx, total, theme) {
         const imgX = pos === 'left' ? MARGIN : MARGIN + textW + 0.8;
         const textX = pos === 'left' ? MARGIN + imgW + 0.8 : MARGIN;
         frames.push(imageFrame(slide.image, { x: imgX, y, w: imgW, h }));
-        frames.push(textFrame(textX, y, textW, h, bulletParas(slide, true)));
+        frames.push(textFrame(textX, y, textW, h, bulletParas(slide, true, bodyStyle([...(slide.paragraphs || []), ...(slide.bullets || [])], textW, h, { onlySmall: true }))));
       }
     } else if (slide.bullets?.length || slide.paragraphs?.length) {
-      frames.push(textFrame(MARGIN, y, CONTENT_W, h, bulletParas(slide, small)));
+      frames.push(textFrame(MARGIN, y, CONTENT_W, h, bulletParas(slide, small, bodyStyle([...(slide.paragraphs || []), ...(slide.bullets || [])], CONTENT_W, h))));
     }
 
+    if (slide.source) {
+      const credit = `Fuente: ${slide.source}`;
+      if (lineCount(credit, TYPE.meta, CONTENT_W - 3.2) > 1) warn('text_overflow', 'La fuente al pie no cabe en una línea.', 'Deja institución y año; el enlace va en la lámina de fuentes.');
+      frames.push(textFrame(MARGIN, 13.25, CONTENT_W - 3.2, 0.7, para('P_meta', 'T_meta', credit)));
+    }
     frames.push(textFrame(SLIDE_W - MARGIN - 3, 13.25, 3.0, 0.7, para('P_num', 'T_meta', `${idx + 1} / ${total}`)));
   }
 
@@ -757,8 +820,9 @@ function buildDeckStyles(theme, tableColCounts = []) {
     ${tp('T_td', TYPE.td, theme.text)}
     ${tp('T_quote', TYPE.quote, theme.text, ' fo:font-style="italic"')}
     ${tp('T_quote_mark', 96, theme.accent, ' fo:font-weight="bold"')}
-    ${tp('T_stat', TYPE.stat, theme.accent, ' fo:font-weight="bold"')}
-    ${tp('T_stat_sm', 40, theme.accent, ' fo:font-weight="bold"')}
+    ${STAT_SIZES.map((pt) => tp(`T_stat_${pt}`, pt, theme.accent, ' fo:font-weight="bold"')).join('\n    ')}
+    ${[...TITLE_SIZES.slice(1), TYPE.titleLong].map((pt) => tp(`T_title_${pt}`, pt, theme.text, ' fo:font-weight="bold"')).join('\n    ')}
+    ${tp('T_body_xs', TYPE.bodyXs, theme.text)}
     ${tp('T_stat_label', TYPE.statLabel, theme.text)}`;
 }
 
@@ -818,7 +882,7 @@ async function createPptx(spec, outPath) {
   const workDir = makeTempDir('corvy-lo-ppt-');
   try {
     const fodpPath = path.join(workDir, 'deck.fodp');
-    fs.writeFileSync(fodpPath, buildFodp(spec), 'utf8');
+    fs.writeFileSync(fodpPath, buildFodp(await resolveInObject(spec)), 'utf8');
     return await convert(fodpPath, targetFmt, { outPath, overwrite: true });
   } finally {
     rmSafe(workDir);
@@ -1096,6 +1160,7 @@ async function verifyVisual(inputPath, { render: doRender = false } = {}) {
   if (MOJIBAKE_RE.test(text)) {
     issues.push({ severity: 'high', kind: 'mojibake', detail: 'Se detectaron tildes o caracteres rotos (encoding UTF-8/mojibake).' });
   }
+  for (const link of await brokenLinks(text)) issues.push({ severity: 'high', kind: 'broken_link', detail: `Este enlace no existe: ${link}`, fix: LINK_FIX });
   const words = text.split(/\s+/).filter(Boolean).length;
   if (words < 5) {
     issues.push({ severity: 'high', kind: 'empty', detail: 'El documento casi no tiene texto extraíble.' });
@@ -1469,6 +1534,9 @@ module.exports = {
 // CLI y selftest
 // ============================================================================
 
+const LINK_FIX = 'Cámbialo por una dirección que hayas abierto o que venga tal cual en la búsqueda, o deja solo la portada del sitio. No armes direcciones de memoria.';
+const printBrokenLinks = async (spec) => { for (const link of await brokenLinks(JSON.stringify(spec).replace(/\\[nrt]/g, ' '))) console.log(`REVISAR: este enlace no existe: ${link} ${LINK_FIX}`); };
+
 function parseFlags(argv) {
   const pos = [];
   const flags = {};
@@ -1499,6 +1567,18 @@ async function selftest() {
   assert.ok(contrastRatio('#ffffff', '#000000') > 20 && contrastRatio('#999999', '#ffffff') < 4.5, 'contraste WCAG');
   const lint = lintSpec({ theme: { text: '#999999', bg: '#ffffff' }, slides: [{ title: 'x', bullets: Array.from({ length: 8 }, (_, i) => `punto ${i} con varias palabras de relleno aquí`) }] });
   assert.ok(lint.some((i) => i.kind === 'contrast') && lint.some((i) => i.kind === 'too_many_bullets') && lint.some((i) => i.kind === 'dense_slide'), 'lint detecta contraste, viñetas y densidad');
+  const fits = lintSpec({ slides: [
+    { title: 'Desafíos actuales y el rol del almacenamiento', left: { title: 'A', bullets: ['uno'] }, right: { title: 'B', bullets: ['dos'] } },
+    { title: 'Cifras', stats: ['> 13 GW', '21% - 24,5%', '~61%', '> 2.800'].map((value) => ({ value, label: 'kWh/m² al año' })) }
+  ] });
+  assert.deepStrictEqual(fits, [], 'título largo y cuatro cifras caben achicando la letra');
+  const sources = (b) => lintSpec({ slides: [{ title: 'Fuentes', bullets: [b] }] }).some((i) => i.kind === 'vague_source');
+  assert.ok(sources('ACERA: https://www.acera.cl') && sources('ACERA (acera.cl): datos') && !sources('ACERA: https://www.acera.cl/estadisticas/ 2026'), 'avisa fuentes que solo llevan a la portada');
+  const over = lintSpec({ slides: [
+    { title: 'x', columns: [{ title: 'A', bullets: Array(9).fill('texto bastante largo que ocupa varias líneas de una columna angosta') }, { title: 'B' }, { title: 'C' }] },
+    { title: 'y', stats: Array(5).fill({ value: '1', label: 'a' }) }
+  ] }).map((i) => i.kind);
+  assert.ok(over.includes('text_overflow') && over.includes('dropped'), 'avisa lo que no cabe y lo que quedaría fuera');
   const fodp = buildFodp({ title: 'T', slides: [{ title: 'A', bullets: ['b'] }] });
   assert.ok(/<office:automatic-styles>[\s\S]*style:name="T_title"[\s\S]*<\/office:automatic-styles>/.test(fodp), 'estilos de lámina en automatic-styles (los comunes se pierden al exportar a PPTX)');
   assert.ok(/style:name="gr_card" style:family="graphic" style:parent-style-name="standard"/.test(fodp), 'gráficos heredan de standard (si no, PPTX pierde el relleno)');
@@ -1604,12 +1684,16 @@ if (require.main === module) {
       else if (flags.md) spec = { markdown: fs.readFileSync(flags.md, 'utf8') };
       else spec = readJsonArg(flags.spec);
       if (!flags.out) throw new Error('Falta --out "<ruta.docx>"');
-      return console.log(await createDocx(spec, flags.out));
+      console.log(await createDocx(spec, flags.out));
+      return printBrokenLinks(spec);
     }
     if (cmd === 'create-pptx') {
       const spec = readJsonArg(flags.spec);
       if (!flags.out) throw new Error('Falta --out "<ruta.pptx>"');
-      return console.log(await createPptx(spec, flags.out));
+      console.log(await createPptx(spec, flags.out));
+      for (const i of lintSpec(spec).filter((x) => x.severity === 'high')) console.log(`REVISAR lámina ${i.slide}: ${i.detail} ${i.fix || ''}`);
+      await printBrokenLinks(spec);
+      return;
     }
     if (cmd === 'create-xlsx') {
       const spec = readJsonArg(flags.spec);

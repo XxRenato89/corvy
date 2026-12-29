@@ -34,6 +34,7 @@ pintar(mesa, "#8a5a33", rugosidad=0.6)
 - No guardes, exportes ni renderices dentro del script: lo hace `run`.
 
 ## Que quede bien
+- Antes del script, escribe en una línea cómo se usa: qué se apoya dónde y hacia dónde empuja el peso. Al terminar, compruébalo en la vista de lado. En un soporte, el respaldo se inclina alejándose del tope y el objeto descansa entre los dos.
 - Medidas reales. Una taza mide 9 cm de alto, una puerta 200 cm.
 - Arma lo complejo por partes y mira las vistas en cada etapa. No escribas 300 líneas de una vez.
 - Las piezas que se tocan se superponen un poco: si solo se rozan se ve una rendija.
