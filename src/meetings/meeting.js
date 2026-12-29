@@ -13,6 +13,8 @@ const { spawn, execFile } = require('child_process');
 
 const FFMPEG_BIN = require('../paths').ffmpeg();
 const CSC_BIN = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+const { WHISPER_ENV } = require('../paths');
+const { pythonCommand } = require('../lib/python');
 const WHISPER_PY = require('../paths').whisperPython();
 const TRANSCRIBE_SCRIPT = path.join(__dirname, 'transcribe-meeting.py');
 const WASAPI_CS = path.join(__dirname, 'wasapi-rec.cs');
@@ -329,7 +331,8 @@ function createMeetingManager({
       onStep?.('Transcribiendo reunión con Whisper');
       const workers = isLightFn() ? '2' : '4';
       await new Promise((resolve, reject) => {
-        const py = spawn(WHISPER_PY, [TRANSCRIBE_SCRIPT, wavToUse, transcriptPath, tempJson, workers], {
+        const { bin, args } = pythonCommand(TRANSCRIBE_SCRIPT, [wavToUse, transcriptPath, tempJson, workers], { ...WHISPER_ENV, python: WHISPER_PY });
+        const py = spawn(bin, args, {
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe']
         });

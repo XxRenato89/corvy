@@ -127,6 +127,8 @@ mobile/.claude/
 workspace/.agents/skills/*
 !workspace/.agents/skills/3d-modeling/
 !workspace/.agents/skills/creative-apps/
+!workspace/.agents/skills/video-editing/
+!workspace/.agents/skills/promo-video/
 !workspace/.agents/skills/learning/
 !workspace/.agents/skills/panel-ui/
 !workspace/.agents/skills/files/
@@ -183,6 +185,7 @@ plan.json
 
 # Voz local: modelos, entorno Python y huella vocal
 data/voice/
+data/models/
 
 # Seguridad, atajos y aprendizaje (datos personales de cada PC)
 data/sessions.json

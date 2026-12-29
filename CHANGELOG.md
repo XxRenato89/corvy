@@ -2,6 +2,12 @@
 
 ## Sin publicar
 
+- **Videos promocionales 3D desde una idea:** Corvy escribe un guion corto y su PC hace los objetos, la voz, la música, los textos y el montaje, sin gastar tokens. Al corregir solo se dibuja la escena que cambió (`src/promo/`, skill `promo-video`).
+- **Edita video de una vez:** recorta, pasa a vertical, pone texto, subtítulos automáticos y música, une clips, hace GIF y baja el peso (`src/media/video.js`, skill `video-editing`).
+- **PDF:** une, quita, numera, divide, gira, comprime, firma con imagen, marca y protege (`src/documents/pdf.js`).
+- **Cartas en serie:** de una plantilla y una lista, un Word por persona y un PDF con todas (`src/documents/letters.js`).
+- **Quita fondos y crea QR** en este PC, sin subir nada (`src/media/cutout.js`, `src/tools/qr.js`).
+- **Arreglado:** generar imágenes fallaba sin cupo en la clave; ahora usa la cuenta de agy. Los Word ya no salen con recuadros en los títulos. Transcribir reuniones funciona aunque falte `faster-whisper` (se consigue solo con `uv`).
 - **Revisa mirando:** toda pieza 3D o presentación nueva pasa por una revisión que piensa cómo se usa y abre las imágenes. Si no las abrió, se le exige una vez más o te avisa (`src/ai/self-review.js`).
 - **Láminas sin texto tapado:** títulos, cifras y viñetas se achican hasta caber, entran cuatro cifras y avisa lo que no cabe (`src/documents/slide-fit.js`).
 - **Fuentes con enlace real:** cambia los enlaces de paso del buscador por la página verdadera y avisa si una fuente de una lámina lleva solo a la portada o no existe (`src/ai/source-links.js`).

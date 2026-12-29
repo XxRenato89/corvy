@@ -69,6 +69,8 @@ function browserExe(order = ['brave', 'chrome', 'edge']) {
 const backupDir = () => config().backupDir || onDrives('Respaldos Corvy', 'Proyectos') || path.join(os.homedir(), 'Respaldos Corvy');
 const dbSnapDir = () => config().dbSnapDir || onDrives('Respaldos', 'db') || path.join(os.homedir(), 'Documents', 'Corvy-DB-Snaps');
 const gpuProfilesDir = () => config().gpuProfilesDir || onDrives('Backup') || path.join(DATA_DIR, 'gpu-profiles');
+// Librerías de transcripción, para que src/lib/python.js las consiga si el Python de arriba no las tiene.
+const WHISPER_ENV = { deps: ['faster-whisper==1.2.1', 'numpy==2.2.6'], modules: ['faster_whisper'] };
 const whisperPython = () => config().whisperPython || process.env.CORVY_WHISPER_PY
   || firstExisting([path.join(os.homedir(), '.graphify-venv', 'Scripts', 'python.exe')]) || 'python';
 
@@ -110,7 +112,7 @@ function libreofficePython() {
 }
 
 module.exports = {
-  ROOT, DATA_DIR, projectsDir, backupDir, dbSnapDir, gpuProfilesDir, whisperPython, ffmpeg, libreoffice, libreofficePython,
+  ROOT, DATA_DIR, projectsDir, backupDir, dbSnapDir, gpuProfilesDir, whisperPython, WHISPER_ENV, ffmpeg, libreoffice, libreofficePython,
   programs, drives, onDrives, browserExe
 };
 

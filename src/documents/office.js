@@ -246,12 +246,10 @@ function buildDocHtml(spec) {
   const bodyParts = [];
 
   if (spec.title) {
-    bodyParts.push(`<div class="cover-block">`);
     bodyParts.push(`<h1 class="doc-title">${escHtml(spec.title)}</h1>`);
     if (spec.subtitle) bodyParts.push(`<p class="doc-subtitle">${escHtml(spec.subtitle)}</p>`);
     const meta = [spec.author, spec.date].filter(Boolean).map(escHtml).join(' · ');
     if (meta) bodyParts.push(`<p class="doc-meta">${meta}</p>`);
-    bodyParts.push(`</div>`);
   }
 
   if (spec.html) {
@@ -280,7 +278,7 @@ function buildDocHtml(spec) {
     }
     if (sec.table) {
       const { headers = [], rows = [] } = sec.table;
-      bodyParts.push('<table>');
+      bodyParts.push('<table width="100%" cellpadding="6" cellspacing="0">');
       if (headers.length) {
         bodyParts.push('<thead><tr>' + headers.map((h) => `<th>${escHtml(h)}</th>`).join('') + '</tr></thead>');
       }
@@ -300,12 +298,12 @@ function buildDocHtml(spec) {
 <style>
   @page { size: letter; margin: 2.2cm; }
   body { font-family: ${font}; font-size: 11pt; line-height: 1.5; color: #1f2937; }
-  .cover-block { border-bottom: 2px solid ${accent}; padding-bottom: 12px; margin-bottom: 18px; }
-  .doc-title { font-size: 22pt; color: #0f172a; margin: 0 0 6px 0; }
+  h1.doc-title { font-size: 22pt; color: #0f172a; margin: 0 0 6px 0; }
   .doc-subtitle { font-size: 13pt; color: #475569; margin: 0 0 6px 0; }
   .doc-meta { font-size: 9.5pt; color: #64748b; margin: 0; }
+  h1, h2, h3, h4, p, li, td, th { font-family: ${font}; border: none; padding: 0; text-indent: 0; }
   h1 { font-size: 18pt; color: ${accent}; margin: 18px 0 8px 0; }
-  h2 { font-size: 14pt; color: ${accent}; margin: 16px 0 6px 0; border-bottom: 1px solid #e2e8f0; padding-bottom: 3px; }
+  h2 { font-size: 14pt; color: ${accent}; margin: 16px 0 6px 0; }
   h3 { font-size: 12pt; color: #1e293b; margin: 12px 0 4px 0; }
   p { margin: 0 0 8px 0; }
   ul, ol { margin: 4px 0 10px 0; padding-left: 22px; }
