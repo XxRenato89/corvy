@@ -472,7 +472,7 @@ async function decideWithAI({ chatName, messages, chatCfg, projectContext, media
   const agents = require('../ai/agents');
   const recent = messages.slice(-8).map((m) => `${m.from}: ${m.text || (m.hasAudio ? '[audio]' : m.hasVideo ? '[video]' : m.hasImage ? '[imagen]' : '')}`).join('\n');
   const mem = prevHistory.slice(-4).map((h) => `[${h.dir}] ${h.text}`).join('\n');
-  const specList = agents.loadDefs().map((d) => `${d.name} (${d.title})`).join(', ');
+  const specList = agents.loadDefs().filter((d) => !d.mcp).map((d) => `${d.name} (${d.title})`).join(', ');
 
   const prompt = [
     `Eres Corvy, el asistente personal de ${ownerName}. Estás revisando automáticamente el chat de WhatsApp "${chatName}".`,
@@ -726,7 +726,7 @@ async function processSingleChat(item, { browserBridge, notify, projectsDir, own
         try {
           const agents = require('../ai/agents');
           const def = agents.findDef(finalDecision.agent);
-          if (def) {
+          if (def && !def.mcp) { // un mensaje de WhatsApp nunca llega a las cuentas conectadas (Drive)
             const specRes = await agents.runAgent(def.name, `${finalDecision.task}\n\nResponde en máx 4 líneas aptas para WhatsApp, sin rutas locales ni secretos.`, proj.dir || projectsDir);
             if (specRes?.ok && specRes.text) {
               const replyText = specRes.text.replace(/\n*(Hecho|No pude):[\s\S]*$/i, '').trim().slice(0, 700);

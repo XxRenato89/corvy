@@ -3078,6 +3078,10 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       return sendJson(res, 200, { ok: true, ...serializeJob(job) });
     }
 
+    if (req.method === 'POST' && pathname === '/api/chat/warm') {
+      agy.touch();
+      return sendJson(res, 200, { ok: true });
+    }
     if (req.method === 'GET' && pathname === '/api/chat/jobs') {
       pruneJobs();
       const ids = new Set((urlObj.searchParams.get('ids') || '').split(',').map((s) => s.trim()).filter(Boolean));

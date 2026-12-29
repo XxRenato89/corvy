@@ -9,7 +9,7 @@
  *
  * Modelo: por defecto la escalera de agy (Gemini, Claude). Si no hay cuota, pasa a los modelos de opencode
  * (p. ej. opencode/big-pickle) con las mismas instrucciones. --modelo fuerza uno de opencode.
- * Definiciones: agents/<slug>.md (frontmatter: name, title, aliases, description, task, tools).
+ * Definiciones: agents/<slug>.md (frontmatter: name, title, aliases, description, task, tools, mcp: true si usa conectores).
  */
 const fs = require('fs');
 const path = require('path');
@@ -29,7 +29,7 @@ function parseDef(text) {
   const list = (v) => (v || '').replace(/^\[|\]$/g, '').split(',').map((s) => s.trim()).filter(Boolean);
   return {
     name: meta.name, title: meta.title || meta.name, aliases: list(meta.aliases),
-    description: meta.description || '', task: meta.task || 'code', tools: list(meta.tools), body: m[2].trim(),
+    description: meta.description || '', task: meta.task || 'code', tools: list(meta.tools), mcp: meta.mcp === 'true', body: m[2].trim(),
   };
 }
 
@@ -53,7 +53,7 @@ const instructions = (def) => [`Eres ${def.title}, especialista del equipo de Co
 // Escribe el archivo de agy solo si cambió (agy relee el agente en cada arranque en frío).
 function install(def, agentPath) {
   const name = `corvy-${def.name}`;
-  const body = ['---', `name: ${name}`, `description: ${def.title}: ${def.description}`, `tools: [${def.tools.join(', ')}]`, ...require('./agy').AGENT_SCOPE, '---', '', instructions(def), ''].join('\n');
+  const body = ['---', `name: ${name}`, `description: ${def.title}: ${def.description}`, `tools: [${def.tools.join(', ')}]`, ...require('./agy').agentScope(def.mcp), '---', '', instructions(def), ''].join('\n');
   const file = agentPath(name);
   let prev = '';
   try { prev = fs.readFileSync(file, 'utf8'); } catch {}

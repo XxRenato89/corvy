@@ -46,16 +46,17 @@ const AGENT_TOOLS = [
 ];
 
 // Qué hereda el agente. repo_and_org: solo lo de workspace/.agents (skills de Corvy y la guardia de hooks.json), sin los
-// complementos de Antigravity del usuario, que sumaban ~9 mil tokens en cada paso. inheritMcp conserva Google Drive.
+// complementos de Antigravity del usuario, que sumaban ~9 mil tokens en cada paso. Sin MCP: conectar Google Drive demoraba ~5 s cada arranque
+// y casi nunca se usa; lo tiene solo el especialista agents/drive.md (mcp: true).
 // No cambiar por inheritCustomizations: false: también baja los tokens, pero apaga la guardia (probado el 2026-12-28).
-const AGENT_SCOPE = ['inheritScopes: repo_and_org', 'inheritMcp: true'];
+const agentScope = (mcp = false) => ['inheritScopes: repo_and_org', `inheritMcp: ${mcp}`];
 
 const agentBody = (instructions) => [
   '---',
   `name: ${AGENT_NAME}`,
   'description: Asistente personal Corvy con acceso completo a herramientas, navegador, imágenes, correo, proyectos y hardware del PC.',
   `tools: [${AGENT_TOOLS.join(', ')}]`,
-  ...AGENT_SCOPE,
+  ...agentScope(),
   '---',
   '',
   String(instructions || '').trim(),
@@ -76,7 +77,8 @@ const agentArgs = (name = AGENT_NAME) => (fs.existsSync(agentPath(name)) ? ['--a
 
 // Cada sesión tibia ocupa ~225 MB: pocas y por poco tiempo.
 const SESSION_IDLE_MS = 10 * 60 * 1000;
-const MAX_WARM = 2;
+const SPARE_IDLE_MS = 3 * 60 * 60 * 1000; // sin pedidos en 3 h (de noche), la de reserva también se cierra
+const MAX_WARM = 3; // dos conversaciones y una de reserva (~225 MB cada una)
 
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 
@@ -286,56 +288,89 @@ function runCold(model, prompt, { cwd, addDirs = [], onDelta, onTool, chatId = n
   });
 }
 
-const pool = new Map(); // model -> WarmSession
+/*
+ * Sesiones tibias: una por conversación y una de reserva, ya arrancada y sin chat. Abrir agy demora 5 a 10 s; con la de
+ * reserva lista, un chat nuevo, volver a otro chat o escribir tras una pausa responde en ~2 s.
+ */
+const pool = [];
+let spareModel = ''; // modelo de la sesión de reserva: el de la última charla
+let lastRequest = Date.now();
 
-function getWarm(model, cwd, addDirs, chatId = null) {
-  let s = pool.get(model);
-  const mismatch = s && chatId && s.chatId && s.chatId !== chatId;
-  if (s && (!s.alive || s.retire || s.turns >= sessionMaxTurns || mismatch)) {
-    if (s.busy) return null;
-    s.kill(); pool.delete(model); s = null;
-  }
-  if (!s) {
-    // Al tope: cierra la sesión ociosa usada hace más tiempo; si todas trabajan, este pedido va en frío.
-    if (pool.size >= MAX_WARM) {
-      const idle = [...pool.entries()].filter(([, x]) => !x.busy).sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
-      if (!idle) return null;
-      idle[1].kill(); pool.delete(idle[0]);
-    }
-    s = new WarmSession(model, cwd, addDirs);
-    pool.set(model, s);
-  }
-  return s.busy ? null : s;
+const spent = (s) => !s.alive || s.retire || s.turns >= sessionMaxTurns;
+const isSpare = (s) => !s.chatId && !s.turns;
+
+/** La sesión de este chat o, si no tiene, la de reserva. Nunca la de otro chat. */
+function pickSession(list, model, chatId) {
+  const free = list.filter((s) => s.model === model && !s.busy && !spent(s));
+  return free.filter((s) => !isSpare(s) && (s.chatId || null) === (chatId || null)).sort((a, b) => b.lastUsed - a.lastUsed)[0]
+    || free.find(isSpare) || null;
 }
+
+/** A quién cerrar para hacer lugar: la conversación ociosa más antigua; la de reserva, solo si no queda otra. */
+function pickVictim(list) {
+  return list.filter((s) => !s.busy).sort((a, b) => (isSpare(a) - isSpare(b)) || (a.lastUsed - b.lastUsed))[0] || null;
+}
+
+function closeSession(s) {
+  const i = pool.indexOf(s);
+  if (i >= 0) pool.splice(i, 1);
+  s.kill();
+}
+
+function openSession(model, cwd, addDirs) {
+  for (const s of pool.filter((x) => !x.busy && spent(x))) closeSession(s);
+  if (pool.length >= MAX_WARM) {
+    const old = pickVictim(pool);
+    if (!old) return null; // todas trabajan: este pedido va en frío
+    closeSession(old);
+  }
+  const s = new WarmSession(model, cwd, addDirs);
+  pool.push(s);
+  return s;
+}
+
+const getWarm = (model, cwd, addDirs, chatId = null) => pickSession(pool, model, chatId) || openSession(model, cwd, addDirs);
 
 // Modo liviano: cierra las sesiones tibias que no están trabajando (las ocupadas terminan su pedido).
 let keepWarm = () => true;
 const setKeepWarm = (fn) => { keepWarm = fn; };
 
-// Una sesión gastada se cambia apenas termina de responder, no cuando llega el mensaje siguiente (que esperaría el arranque).
-function renewIfSpent(model, session, cwd, addDirs) {
-  if (pool.get(model) !== session || session.busy || !(session.retire || session.turns >= sessionMaxTurns)) return;
-  session.kill();
-  pool.delete(model);
-  if (keepWarm()) prewarm(model, cwd, addDirs);
+let spareArgs = null; // { cwd, addDirs } con que se abre la de reserva
+
+// Deja lista la de reserva. Se llama al terminar un pedido, no durante: arrancar otra le quitaría CPU al que corre.
+function ensureSpare(asked = false) {
+  if (!spareModel || !spareArgs || !(asked || keepWarm())) return;
+  if (pool.some((s) => s.model === spareModel && s.alive && isSpare(s))) return;
+  for (const s of pool.filter((x) => isSpare(x) && !x.busy)) closeSession(s); // era de otro modelo
+  openSession(spareModel, spareArgs.cwd, spareArgs.addDirs);
 }
 
 function dropIdle() {
-  for (const [model, s] of pool) {
-    if (!s.busy) { s.kill(); pool.delete(model); }
-  }
+  for (const s of pool.filter((x) => !x.busy)) closeSession(s);
 }
 
 function prewarm(model, cwd, addDirs) {
   if (!model || /^watch:/.test(model)) return;
-  getWarm(model, cwd, addDirs);
+  spareModel = model;
+  spareArgs = { cwd, addDirs };
+  if (Date.now() - lastRequest < SPARE_IDLE_MS) ensureSpare();
 }
 
-// Cierra sesiones ociosas para no dejar procesos colgados toda la noche.
+// El usuario empezó a escribir: se abre aunque esté jugando, porque el mensaje la abriría igual unos segundos después.
+function touch() {
+  lastRequest = Date.now();
+  ensureSpare(true);
+}
+
+// Cierra sesiones ociosas para no dejar procesos colgados toda la noche. La de reserva se renueva cada hora mientras haya uso.
 setInterval(() => {
-  for (const [model, s] of pool) {
-    if (!s.busy && Date.now() - s.lastUsed > SESSION_IDLE_MS) { s.kill(); pool.delete(model); }
+  const now = Date.now();
+  const active = now - lastRequest < SPARE_IDLE_MS;
+  for (const s of pool.filter((x) => !x.busy)) {
+    const limit = isSpare(s) && active && keepWarm() ? 60 * 60 * 1000 : SESSION_IDLE_MS;
+    if (!s.alive || now - s.lastUsed > limit) closeSession(s);
   }
+  if (active) ensureSpare();
 }, 60000).unref();
 
 const SNAPSHOT_SKIP = new Set(['node_modules', '.git', '.expo', 'dist', 'build', '.next', '.venv', '__pycache__', 'android', 'ios']);
@@ -374,6 +409,7 @@ async function run(model, { preamble = '', message, chatId = null, getDelta = nu
   const addDirs = [...new Set([...askedDirs, ...(hasProjectDir ? [askedCwd] : [])])];
   const snap = hasProjectDir ? workspaceSnapshot(askedCwd) : '';
   const fullPreamble = [preamble, snap].filter(Boolean).join('\n\n');
+  lastRequest = Date.now();
   const session = warm && !agent ? getWarm(model, cwd, addDirs, chatId) : null;
   let r;
   if (session) {
@@ -391,7 +427,9 @@ async function run(model, { preamble = '', message, chatId = null, getDelta = nu
     // Si la sesión murió sin responder nada, reintenta en frío una vez (salvo que la detuviera el usuario).
     if (!r.ok && !r.text && !session.alive && !session.stopped) r = await runCold(model, [fullPreamble, message].filter(Boolean).join('\n\n'), { cwd, addDirs, onDelta, onTool, chatId });
     else r.warm = true;
-    renewIfSpent(model, session, cwd, askedDirs);
+    if (task === 'chat') { spareModel = model; spareArgs = { cwd, addDirs: askedDirs }; }
+    if (!session.busy && spent(session)) closeSession(session);
+    ensureSpare();
   } else {
     r = await runCold(model, [fullPreamble, message].filter(Boolean).join('\n\n'), { cwd, addDirs, onDelta, onTool, chatId, agent });
   }
@@ -409,15 +447,14 @@ async function run(model, { preamble = '', message, chatId = null, getDelta = nu
 }
 
 function markSessionSeq(model, chatId, seq) {
-  const s = pool.get(model);
-  if (s && chatId && s.chatId === chatId && Number(seq) > s.lastSeq) s.lastSeq = Number(seq);
+  if (!chatId) return;
+  const s = pool.filter((x) => x.model === model && x.chatId === chatId).sort((a, b) => b.lastUsed - a.lastUsed)[0];
+  if (s && Number(seq) > s.lastSeq) s.lastSeq = Number(seq);
 }
 
 function dropChatSessions(chatId) {
   if (!chatId) return;
-  for (const [model, s] of pool) {
-    if (s.chatId === chatId && !s.busy) { s.kill(); pool.delete(model); }
-  }
+  for (const s of pool.filter((x) => x.chatId === chatId && !x.busy)) closeSession(s);
 }
 
 // Detiene lo que corre en un chat, incluidos los comandos que lanzó el modelo.
@@ -425,11 +462,10 @@ function stopChat(chatId) {
   if (!chatId) return false;
   const killTree = (pid) => execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
   let stopped = false;
-  for (const [model, s] of pool) {
-    if (s.chatId !== chatId || !s.busy) continue;
+  for (const s of pool.filter((x) => x.chatId === chatId && x.busy)) {
     s.stopped = true;
     killTree(s.proc.pid);
-    pool.delete(model);
+    pool.splice(pool.indexOf(s), 1);
     stopped = true;
   }
   const cold = coldRuns.get(chatId);
@@ -438,10 +474,10 @@ function stopChat(chatId) {
 }
 
 function poolInfo() {
-  return [...pool.values()].map((s) => ({ model: s.model, busy: s.busy, turns: s.turns, alive: s.alive }));
+  return pool.map((s) => ({ model: s.model, busy: s.busy, turns: s.turns, alive: s.alive }));
 }
 
-function shutdown() { for (const s of pool.values()) s.kill(); pool.clear(); }
+function shutdown() { for (const s of pool.splice(0)) s.kill(); }
 
 // ---------------------------------------------------------------------------
 // 3. ESTADÍSTICAS DE USO (todas las conversaciones de Antigravity: CLI + IDE)
@@ -822,7 +858,7 @@ function discoverSkills(dirs = []) {
 module.exports = {
   lowQuotaAlerts, dropIdle, parseSkillFile, discoverSkills,
   AGY_BIN, MODELS_PATH, splitLabel, parseModelList, mergeCatalog, loadCatalog, refreshModels, catalogView,
-  run, prewarm, setKeepWarm, poolInfo, shutdown, markSessionSeq, dropChatSessions, stopChat, usageStats, usageByWeek, weekBuckets, fetchQuota, parseQuotaJson, corvySpentToday, setSessionMaxTurns, writeAgent, AGENT_SCOPE, AGENT_PATH, agentPath
+  run, prewarm, setKeepWarm, poolInfo, shutdown, markSessionSeq, dropChatSessions, stopChat, usageStats, usageByWeek, weekBuckets, fetchQuota, parseQuotaJson, corvySpentToday, setSessionMaxTurns, writeAgent, agentScope, touch, AGENT_PATH, agentPath
 };
 
 if (require.main === module) {
@@ -899,6 +935,18 @@ if (require.main === module) {
   // Uso por semana: jueves 2026-11-26 cae en esta semana (lunes 23), el viernes 20 en la anterior.
   const wkNow = new Date(2026, 10, 26, 12).getTime();
   const wk = weekBuckets([{ t: new Date(2026, 10, 26, 9).toISOString(), in: 10, out: 5 }, { t: new Date(2026, 10, 20, 9).toISOString(), in: 1 }, { t: new Date(2026, 10, 1).toISOString() }], wkNow);
+  // Sesiones: cada chat la suya; si no tiene, la de reserva; nunca la de otro chat.
+  const ses = (o) => ({ model: 'm', alive: true, busy: false, retire: false, turns: 0, chatId: null, lastUsed: 0, ...o });
+  const [sa, sb, sr] = [ses({ chatId: 'a', turns: 2, lastUsed: 5 }), ses({ chatId: 'b', turns: 1, lastUsed: 9 }), ses({ lastUsed: 1 })];
+  assert.strictEqual(pickSession([sa, sb, sr], 'm', 'a'), sa);
+  assert.strictEqual(pickSession([sa, sb, sr], 'm', 'c'), sr);
+  assert.strictEqual(pickSession([sa, sb], 'm', 'c'), null);
+  assert.strictEqual(pickSession([sa, sb, sr], 'm', null), sr, 'una rutina no entra en la conversación de un chat');
+  assert.strictEqual(pickSession([{ ...sa, busy: true }, sr], 'm', 'a'), sr);
+  assert.strictEqual(pickSession([{ ...sa, retire: true }, sr], 'm', 'a'), sr);
+  assert.strictEqual(pickSession([sr], 'otro', 'a'), null);
+  assert.strictEqual(pickVictim([sa, sb, sr]), sa, 'la de reserva se cierra al final');
+  assert.strictEqual(pickVictim([{ ...sa, busy: true }]), null);
   const head = agentBody('hola').split('---')[1];
   assert.ok(/^inheritScopes: repo_and_org$/m.test(head) && !/inheritCustomizations/.test(head), 'sin complementos ajenos y con la guardia');
   assert.deepStrictEqual([wk.thisWeek[3].calls, wk.thisWeek[3].tokens, wk.lastWeek[4].calls], [1, 15, 1]);

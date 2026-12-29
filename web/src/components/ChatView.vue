@@ -514,7 +514,7 @@
         class="flex-1 min-w-0 min-h-10 @lg/thread:min-h-14 max-h-[min(10rem,26dvh)] px-2 py-2 border-0 bg-transparent text-foreground text-base leading-normal outline-none resize-none overflow-y-auto placeholder:text-muted-foreground"
         :placeholder="recording ? 'Escuchando… toca el micrófono al terminar' : transcribing ? 'Transcribiendo…' : '¿Qué tienes en mente?'"
         aria-label="Mensaje para Corvy"
-        @input="autoGrow"
+        @input="autoGrow(); warmUp()"
         @keydown.enter="onEnterKey"
       ></textarea>
         <Button v-if="draft" variant="ghost" size="iconSm" type="button" class="size-11 shrink-0 text-muted-foreground" aria-label="Borrar texto" title="Borrar" @click="clearDraft">
@@ -1013,6 +1013,14 @@ function saveDraft(id, text) {
     if (text.trim()) localStorage.setItem(draftKey(id), text);
     else localStorage.removeItem(draftKey(id));
   } catch {}
+}
+
+// Al empezar a escribir, Corvy abre su sesión: cuando llega el mensaje ya está lista.
+let warmedAt = 0;
+function warmUp() {
+  if (Date.now() - warmedAt < 60000) return;
+  warmedAt = Date.now();
+  api('/api/chat/warm', { method: 'POST' }).catch(() => {});
 }
 
 function autoGrow() {
