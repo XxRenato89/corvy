@@ -2,7 +2,7 @@
 /**
  * Corvy — CLI rápido para que la IA controle la extensión de navegador conectada a corvyOS.
  * Uso: node src/browser-ctl.js <acción> [args...]
- *   status | tabs | open <url> | focus <tabId> | close <tabId>
+ *   status | tabs | open <url> | focus <tabId> | close <tabId> | text [--find palabra] [--max N] (leer la página)
  *   snapshot [tabId] | click <refOrText> [tabId] | type <ref> <texto> [--enter] [--keep]
  *   select <ref> <valor> | scroll <down|up|top|bottom> [px] [tabId] | key <Enter|Escape|...> [ref]
  *   download <refOrUrl> [tabId] | screenshot [tabId] | vista <url|archivo.html> [--anchos 390,1280] | back | forward | reload
@@ -170,7 +170,7 @@ function actionParams(cmd, args) {
   if (cmd === 'click') {
     const target = args[1] || '';
     const tabId = parseTabArg(args[2]);
-    const params = /^[cw]\d+$/.test(target) ? { ref: target, tabId } : { text: target, tabId };
+    const params = /^[cw]\d+$/.test(target) ? { ref: target, tabId } : looksCss(target) ? { selector: target, tabId } : { text: target, tabId };
     if (args.includes('--confirm')) params.confirmed = true;
     return params;
   }
@@ -182,7 +182,7 @@ function actionParams(cmd, args) {
     if (nonFlags.length > 2 && parseTabArg(nonFlags[0]) && /^[cw]\d+$/.test(nonFlags[1])) tabId = parseTabArg(nonFlags.shift());
     const ref = nonFlags.shift() || '';
     if (!tabId && nonFlags.length > 1 && parseTabArg(nonFlags[nonFlags.length - 1])) tabId = parseTabArg(nonFlags.pop());
-    return { ref, text: nonFlags.join(' '), tabId, pressEnter: flags.has('--enter'), clear: !flags.has('--keep'), confirmed: flags.has('--confirm') };
+    return { ...(looksCss(ref) ? { selector: ref } : { ref }), text: nonFlags.join(' '), tabId, pressEnter: flags.has('--enter'), clear: !flags.has('--keep'), confirmed: flags.has('--confirm') };
   }
   if (cmd === 'select') return { ref: args[1], value: args[2], tabId: parseTabArg(args[3]) };
   if (cmd === 'scroll') return { direction: args[1] || 'down', amount: Number(args[2]) || 600, tabId: parseTabArg(args[3]) };
@@ -258,13 +258,23 @@ function pageText(raw, { max = 4000, find = '' } = {}) {
   return text.length > max ? `${text.slice(0, max)}\n… (cortado: ${text.length - max} letras más; usa --find "palabra" o --max N)` : text || '(sin texto visible)';
 }
 
+// Nombres que los modelos usan por costumbre -> el comando real. Antes cada uno costaba una vuelta perdida.
+const ALIASES = { switch: 'focus', 'focus-tab': 'focus', 'switch-tab': 'focus', tab: 'focus', list: 'tabs', 'list-tabs': 'tabs', 'close-tab': 'close', 'wa-read': 'wa-chat', 'wa-open': 'wa-chat', navigate: 'open', goto: 'open', press: 'key', refresh: 'reload', help: 'help', '--help': 'help', '-h': 'help' };
+const usage = () => fs.readFileSync(__filename, 'utf8').split('*/')[0].split('\n').filter((l) => /^ \*   /.test(l)).map((l) => l.slice(5)).join('\n');
+
+const looksCss = (s) => /^[#.][a-z_][\w-]*([\s.#[:>]|$)|^\[[\w-]+([~|^$*]?=|\]$)|^(input|button|a|textarea|select|div|span|form|label|li|h[1-6])([.#[:][^\s]|\s*>)/i.test(String(s || ''));
+
 // Pantallas de inicio de sesión, 2FA o verificación (por la URL): ahí Corvy no puede seguir solo.
 const LOGIN_URL_RE = /\/(login|signin|sign-in|sign_in|auth|oauth|sso|2fa|mfa|two-factor|challenge|checkpoint|verify|verification)\b|accounts\.google\.com\/(v3\/)?signin|[?&](next|redirect_to|return_to|continue)=/i;
 const isLoginUrl = (url) => LOGIN_URL_RE.test(String(url || ''));
 
 async function main() {
   const args = CLI_ARGS;
-  const cmd = (args[0] || 'status').toLowerCase();
+  const typed = (args[0] || 'status').toLowerCase();
+  // find "palabra" = text --find "palabra"
+  if (typed === 'find' && args[1]) args.splice(0, 2, 'text', '--find', args[1]);
+  const cmd = typed === 'find' ? 'text' : ALIASES[typed] || typed;
+  if (cmd === 'help') { console.log(usage()); return; }
 
   if (cmd === 'selftest') {
     const assert = require('assert');
@@ -282,6 +292,11 @@ async function main() {
     assert.strictEqual(pageText('Uno\n\nLa Garantía es 5 UF\nTres\nCuatro', { find: 'garantia' }), 'Uno\nLa Garantía es 5 UF\nTres');
     assert.ok(/cortado: 6 letras más/.test(pageText('abcdefghij', { max: 4 })));
     assert.ok(/Sin resultados/.test(pageText('hola', { find: 'x' })));
+    assert.ok(looksCss("input[name='v']") && looksCss('#main') && looksCss('.btn') && looksCss('button.ok'));
+    assert.ok(!looksCss('Aceptar') && !looksCss('a la venta') && !looksCss('Label: x') && !looksCss('c12') && !looksCss('#1 en ventas') && !looksCss('[Nuevo] correo'));
+    assert.strictEqual(actionParams('click', ['click', 'Guardar cambios']).text, 'Guardar cambios');
+    assert.strictEqual(actionParams('type', ['type', '#q', 'hola']).selector, '#q');
+    assert.ok(/wa-send/.test(usage()) && /vista/.test(usage()));
     assert.deepStrictEqual(splitStep('type c5 "Ana Pérez" --enter'), ['type', 'c5', 'Ana Pérez', '--enter']);
     assert.deepStrictEqual(splitStep("click 'Crear cuenta'"), ['click', 'Crear cuenta']);
     assert.deepStrictEqual(actionParams('click', ['click', 'c3', '12']), { ref: 'c3', tabId: 12 });
@@ -510,7 +525,12 @@ async function main() {
   } else if (cmd === 'vista') {
     // vista <url> [--anchos 390,1280] [--partes 3]: cómo se ve en celular y escritorio, sin cambiar tu pestaña.
     const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : '');
-    if (!args[1]) throw new Error('Uso: vista <url o archivo.html> [--anchos 390,1280] [--partes 3]');
+    if (!args[1] || args[1].startsWith('--')) {
+      const t = ((await call('/api/ext/exec', 'POST', { action: 'tabs', params: {} })).data || []).find((x) => x.active && /^https?:/.test(x.url));
+      if (!t) throw new Error('Uso: vista <url o archivo.html> [--anchos 390,1280] [--partes 3]');
+      args.splice(1, 0, t.url);
+      console.log(`Página: ${t.url}`);
+    }
     const local = await serveFile(args[1]);
     params = { url: local?.url || args[1], widths: (opt('--anchos') || '390,1280').split(',').map(Number), maxParts: Number(opt('--partes')) || 3 };
     const { data: d } = await call('/api/ext/exec', 'POST', { action: 'views', params }).finally(() => local?.close());
@@ -527,7 +547,13 @@ async function main() {
     return;
   } else if (cmd === 'screenshot') {
     params = { tabId: parseTabArg(args[1]) };
-    const r = await call('/api/ext/exec', 'POST', { action: 'screenshot', params });
+    const shot = () => call('/api/ext/exec', 'POST', { action: 'screenshot', params });
+    // Chrome no captura una ventana tapada o detrás de un juego; a veces basta con repetir.
+    const r = await shot().catch(async (e) => {
+      if (!/readback|Failed to capture/i.test(e.message)) throw e;
+      await new Promise((res) => setTimeout(res, 800));
+      return shot().catch(() => { throw new Error('No se puede capturar esa ventana ahora (está tapada o hay un juego encima). Usa: vista <url>, que captura en segundo plano.'); });
+    });
     if (r.data?.path) console.log(`[ARCHIVO: ${r.data.path}]`);
     console.log(JSON.stringify(r.data, null, 2));
     return;
@@ -777,10 +803,18 @@ async function main() {
     console.log(JSON.stringify(r.data, null, 2));
     return;
   } else {
-    throw new Error(`Comando desconocido: ${cmd}`);
+    throw new Error(`Comando desconocido: ${cmd}. Los que existen:\n${usage()}`);
   }
 
-  const r = await call('/api/ext/exec', 'POST', { action: cmd, params });
+  const r = await call('/api/ext/exec', 'POST', { action: cmd, params }).catch(async (e) => {
+    // No está el elemento: muestra de una vez qué hay, para no gastar otra vuelta en pedir snapshot.
+    if (!ACTION_CMDS.has(cmd) || NO_STATE || !/No encontré el elemento/.test(e.message)) throw e;
+    const d = await readState(params.tabId).catch(() => null);
+    if (!d) throw e;
+    console.log('--- NO SE HIZO: ese elemento no está. Esto hay en la página ---');
+    printCompact(d);
+    throw new Error(e.message.replace(/ Haz otro snapshot\.?/, ''));
+  });
   if (STATE_CMDS.has(cmd)) {
     console.log(ACTION_CMDS.has(cmd) ? actionSummary(cmd, params, r.data) : `OK ${cmd}`);
     await printStateAfter(r.data?.tabId || r.data?.id || params.tabId);

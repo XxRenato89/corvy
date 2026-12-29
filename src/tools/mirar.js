@@ -82,7 +82,11 @@ function merge(ranges) {
   return out;
 }
 
-const show = (lines, [a, b]) => lines.slice(a, b + 1).map((l, k) => `${a + k + 1}: ${l.length > 400 ? `${l.slice(0, 400)}…` : l}`).join('\n');
+// Claves escritas dentro de un archivo común: se tapan al mostrar.
+const KEYS = /\b(AIza[\w-]{30,}|sk-[\w-]{20,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|eyJ[\w-]{15,}\.[\w-]{10,}\.[\w-]+|AKIA[A-Z\d]{16}|xox[abps]-[\w-]{10,}|APP_USR-[\w-]{20,})|-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
+const ASSIGNED = /((?:pass(?:word|wd)?|contrase[nñ]a|clave|secret|token|api[_-]?key)\w*["']?\s*[:=]\s*["'])([^"'\s$<{]{8,})(?=["'])/gi;
+const mask = (l) => l.replace(KEYS, '[clave oculta]').replace(ASSIGNED, '$1[clave oculta]');
+const show = (lines, [a, b]) => lines.slice(a, b + 1).map(mask).map((l, k) => `${a + k + 1}: ${l.length > 400 ? `${l.slice(0, 400)}…` : l}`).join('\n');
 const DEF = /^\s*(export\s+)?(default\s+)?(async\s+)?(function|class|const|let|var|def|interface|type|enum|fun|func)\b/;
 
 function search(files, patterns, { root, max = 12000, listOnly = false } = {}) {
@@ -149,7 +153,12 @@ function main(argv) {
   if (plain.length === 1 && !out.length) throw new Error('Falta qué buscar. Uso: mirar.js "<carpeta o archivo>" "texto" ["otro"…] | "<archivo>:10-80"…');
   if (plain.length > 1) {
     const [target, ...patterns] = plain;
-    if (!fs.existsSync(target)) throw new Error(`No existe: ${target}`);
+    if (!fs.existsSync(target)) {
+      let up = path.resolve(target);
+      while (!fs.existsSync(up) && path.dirname(up) !== up) up = path.dirname(up);
+      const inside = fs.readdirSync(up).filter((n) => !SKIP_DIR.test(n) && !n.startsWith('.')).slice(0, 40).join(', ');
+      throw new Error(`No existe: ${target}\nLo más cercano que existe es ${up} y contiene: ${inside}`);
+    }
     const isDir = fs.statSync(target).isDirectory();
     let files = isDir ? listFiles(target) : [target];
     if (only) { const r = new RegExp(only.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\//g, '[\\\\/]')).join('.*') + (only.endsWith('*') ? '' : '$'), 'i'); files = files.filter((f) => r.test(f)); }
@@ -178,6 +187,10 @@ if (require.main === module) {
     assert.ok(/a\.js: 7/.test(main([dir, 'avisar', '--lista'])));
     assert.ok(/Sin resultados/.test(main([dir, 'avisar', '--solo', '*.vue'])));
     assert.ok(/No se muestra/.test(main([`${path.join(dir, '.env')}:1-3`])));
+    fs.writeFileSync(path.join(dir, 'k.js'), `const cfg = {\n  apiKey: 'abcdefgh12345',\n  g: 'AIza${'x'.repeat(35)}',\n  token: process.env.TOKEN,\n};`);
+    const k = main([dir, 'apiKey']);
+    assert.ok(/clave oculta/.test(k) && !/abcdefgh|AIzax/.test(k) && /process\.env\.TOKEN/.test(k), 'tapa claves escritas en el código');
+    assert.throws(() => main([path.join(dir, 'nada', 'x'), 'a']), /contiene: .*a\.js/);
     assert.ok(/a\.js/.test(main([dir, 'suma(a'])), 'un paréntesis suelto se busca como texto');
     assert.ok(isSecret(path.join(CORVY_DATA, 'config.json')) && isSecret('x/.env.local') && isSecret('x/llave.p8') && !isSecret('x/src/auth.js'));
     fs.rmSync(dir, { recursive: true, force: true });

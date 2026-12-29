@@ -11,7 +11,7 @@ description: Estado y ajustes del PC Windows - CPU, RAM, disco, GPU (uso, temper
   - `top`: procesos con más RAM.
 - Ventanas (funcionan desde segundo plano, sin tareas programadas ni SendKeys):
   `node "$env:CORVY_DIR\src\server\actions.js" pc.windows` lista las abiertas;
-  `pc.focus '{"title":"brave"}'`, `pc.close '{"title":"notepad"}'`, `pc.move '{"title":"emulator","monitor":2}'` (1 = principal; `title` es parte del título o del proceso, o usa `id` con el PID).
+  `pc.focus title="brave"`, `pc.close title="notepad"`, `pc.move title="emulator" monitor=2` (1 = principal; `title` es parte del título o del proceso, o usa `id` con el PID).
   No crees tareas programadas para enfocar, mover o abrir ventanas: la guardia las bloquea y estas acciones ya lo hacen.
 - Cerrar un programa: `Stop-Process -Name <nombre>` solo si el usuario lo pidió; nunca procesos del sistema (svchost, csrss, winlogon, dwm, explorer) ni node/powershell de Corvy.
 - Volumen, energía, bloquear o apagar pantalla: el panel ya tiene botones; si lo pide por chat, hazlo con PowerShell y confirma en una línea.

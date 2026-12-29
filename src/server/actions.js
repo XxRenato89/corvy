@@ -365,6 +365,32 @@ async function classifyActionWithAI(text, liveContext, runJsonClassifier) {
 
 module.exports = { CATALOG, runAction, matchQuickAction, classifyActionWithAI };
 
+/*
+ * Parámetros por consola: clave="valor" clave2="valor". PowerShell 5.1 le quita las comillas al JSON ({"q":"x"} llega
+ * como {q:x}), así que el JSON solo sirve con \" escapadas; con una sola clave se entiende igual.
+ */
+const LIST_KEYS = new Set(['rules']);
+const NUMBER_KEYS = /^(n|monitor|days|limit|max|count|minutes|seconds|hours|level|volume|value|width|height|x|y|port|percent|brightness|delta|index|timeoutMs|nodeId)$/i; // lo demás queda como texto: title="2048"
+function parseCliParams(args) {
+  if (!args.length) return {};
+  const value = (v, k) => (v === 'true' ? true : v === 'false' ? false : NUMBER_KEYS.test(k) && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v);
+  const text = args.join(' ').trim();
+  if (text.startsWith('{')) {
+    try { return JSON.parse(text); } catch { /* comillas perdidas */ }
+    const one = text.match(/^\{\s*(\w+)\s*:\s*([^{}[\]]*)\}$/);
+    if (one && !/,\s*\w+\s*:/.test(one[2])) return { [one[1]]: value(one[2].trim(), one[1]) };
+    throw new Error('PowerShell le quitó las comillas al JSON. Escríbelo así: actions.js <acción> clave="valor" otra="valor"');
+  }
+  const out = {};
+  for (const a of args) {
+    const m = a.match(/^(\w+)=([\s\S]*)$/);
+    if (!m) throw new Error(`No entiendo "${a.slice(0, 60)}". Escríbelo así: actions.js <acción> clave="valor" otra="valor"`);
+    if (m[1] in out || LIST_KEYS.has(m[1])) out[m[1]] = [].concat(out[m[1]] ?? [], value(m[2], m[1]));
+    else out[m[1]] = value(m[2], m[1]);
+  }
+  return out;
+}
+
 if (require.main === module) {
   const rawArgs = process.argv.slice(2);
   const asJson = rawArgs.includes('--json');
@@ -382,10 +408,17 @@ if (require.main === module) {
     assert.deepStrictEqual(matchQuickAction('apaga las luces de icue'), { action: 'rgb.off', params: {} });
     assert.deepStrictEqual(matchQuickAction('prende las luces rgb'), { action: 'rgb.on', params: {} });
     assert.deepStrictEqual(matchQuickAction('activa modo apagado simulado'), { action: 'pc.stealth', params: {} });
+    assert.deepStrictEqual(parseCliParams(['q=from:ana, tema: x', 'n=2']), { q: 'from:ana, tema: x', n: 2 });
+    assert.deepStrictEqual(parseCliParams(['title=2048', 'monitor=2']), { title: '2048', monitor: 2 });
+    assert.deepStrictEqual(parseCliParams(['rules=Regla 1']), { rules: ['Regla 1'] });
+    assert.deepStrictEqual(parseCliParams(['id=198000000000000001']), { id: '198000000000000001' }, 'un id largo no se redondea');
+    assert.deepStrictEqual(parseCliParams(['{"a":{"b":1}}']), { a: { b: 1 } });
+    assert.deepStrictEqual(parseCliParams(['{q:from:ana}']), { q: 'from:ana' });
+    assert.throws(() => parseCliParams(['{to:ana,body:hola, nota: x}']), /comillas/, 'si es ambiguo no se adivina');
     console.log('OK actions.js');
     process.exit(0);
   }
-  const params = posArgs[1] ? JSON.parse(posArgs[1]) : {};
+  const params = parseCliParams(posArgs.slice(1));
   const DAEMON_MAP = { 'rgb.off': 'rgb_off', 'rgb.on': 'rgb_on', 'pc.stealth': 'stealth_on', 'pc.wake': 'stealth_off' };
   const LOL_ACTIONS = new Set(['lol.watch.start', 'lol.watch.stop', 'lol.watch.status', 'lol.search', 'lol.ban', 'lol.pick', 'lol.runes']);
 

@@ -9,7 +9,7 @@ Los gustos de cada usuario viven en `data/ui.json` (no se publica y las actualiz
 
 - Ver lo actual: `node "$env:CORVY_DIR\src\server\actions.js" ui.get`
 - Cambiar (se mezcla con lo que ya había): `node "$env:CORVY_DIR\src\server\actions.js" ui.set '<json>'`
-- Volver a lo de fábrica: `ui.set '{"reset":true}'`
+- Volver a lo de fábrica: `ui.set reset=true`
 
 Campos:
 - `accent`: color principal `"#rrggbb"`. Elige uno con buen contraste sobre fondo oscuro (#0f172a); si el usuario dice un color por nombre, tradúcelo a hex.
