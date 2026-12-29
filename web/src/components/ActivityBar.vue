@@ -33,6 +33,7 @@
             </p>
           </div>
           <div class="shrink-0 flex items-center gap-1.5">
+            <button v-if="hasSteps(it)" type="button" class="min-h-9 px-2.5 rounded-sm border border-border bg-transparent text-xs text-foreground cursor-pointer" :aria-expanded="shown === it.id" @click="shown = shown === it.id ? '' : it.id">Pasos</button>
             <button v-if="it.chatId" type="button" class="min-h-9 px-2.5 rounded-sm border border-border bg-transparent text-xs text-foreground cursor-pointer" @click="openChat(it.chatId)">Abrir</button>
             <button
               v-if="it.canStop"
@@ -44,6 +45,7 @@
             >{{ stopLabel(it) }}</button>
           </div>
         </div>
+        <div v-if="shown === it.id" class="px-3 pb-3"><RequestTimeline :id="it.id" live start-open /></div>
         <Bar v-if="it.status === 'running'" :item="it" :label="`Avance de ${it.title}`" />
       </li>
     </ul>
@@ -54,8 +56,11 @@
 import { computed, h, onUnmounted, ref } from 'vue';
 import { ChevronDown } from 'lucide-vue-next';
 import { api, store, toast } from '@/store';
+import RequestTimeline from '@/components/RequestTimeline.vue';
 
 const open = ref(false);
+const shown = ref('');
+const hasSteps = (it) => it.chatId && it.status === 'running';
 const confirming = ref('');
 const stopping = ref('');
 let confirmTimer = null;

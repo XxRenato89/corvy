@@ -8,6 +8,7 @@ const { cleanChatText } = require('../../reply-text');
 const { getForegroundContext } = require('../../panel/system');
 const { pushChatDone } = require('../../panel/chat-push');
 const { isLocalDesktop } = require('../../panel/auth');
+const { track } = require('../../panel/request-tracker');
 
 module.exports = (ctx) => {
   const {
@@ -35,15 +36,19 @@ module.exports = (ctx) => {
     const job = { id: jobId, chatId, chatTitle: chat.title, status: 'queued', engine, task: route.task, reason: route.reason, text: promptText, attachments, message: '', actions: [], partial: '', step: '', createdAt: Date.now() };
     chatJobs.set(jobId, job);
     const turnActions = [];
+    let request = null;
     job.taskId = enqueueTask({
       title: `corvyOS: ${promptText.slice(0, 30)}`,
       engine,
       chatId,
       onCancel: () => { job.status = 'cancelled'; job.step = ''; job.message = 'Cancelado de la cola.'; },
+      // Un error inesperado también cierra el pedido: si no, el panel lo mostraría corriendo para siempre.
+      onFail: async (err) => { job.status = 'error'; job.step = ''; job.message = `No pude completar eso: ${err.message}`; await request?.end('error'); },
       runFn: async () => {
         job.status = 'running';
         job.startedAt = Date.now();
         signal(job);
+        request = track(job, { projectsDir: PROYECTOS_DIR });
         const prompt = buildChatPrompt(promptText, attachments, chatId);
         if (retry) {
           const mins = Math.max(1, Math.round((Date.now() - Date.parse(retry.t)) / 60000));
@@ -76,12 +81,13 @@ module.exports = (ctx) => {
           task: route.task,
           userText: promptText,
           explicitEngine: Boolean(body.engine && ENGINE_LABELS[body.engine]),
-          onSwitch: (model, why) => { job.engine = model; job.reason = why; signal(job); },
+          onSwitch: (model, why) => { job.engine = model; job.reason = why; request.engine(model, why); signal(job); },
+          onUsage: (u) => request.usage(u),
           getDelta: (sinceSeq) => brain.deltaChatContext(chatId, sinceSeq),
           onDelta: (t) => { job.partial = t; job.step = ''; signal(job); },
           onTool: (name, state, detail, fullCmd, file) => {
             signal(job);
-            if (state === 'DONE') tracker.tool(name, file, fullCmd);
+            if (state === 'DONE') { tracker.tool(name, file, fullCmd); request.tool(name, { detail, command: fullCmd, file }); }
             if (state === 'DONE' && fullCmd) (job.commands ||= []).push(fullCmd);
             job.step = state === 'ACTIVE' ? name : '';
             job.stepDetail = state === 'ACTIVE' ? detail : '';
@@ -126,6 +132,7 @@ module.exports = (ctx) => {
           job.partial = '';
           signal(job);
           turnActions.push('revisión propia');
+          request.note('Reviso mi propio trabajo antes de entregar');
           const prompt2 = buildChatPrompt(promptText, [], chatId);
           prompt2.message = selfReview.reviewPrompt({ request: promptText, reply: firstReply, gap });
           const reviewed = await executeWithEngine(job.engine || engine, prompt2, PROYECTOS_DIR, execHooks).catch(() => '');
@@ -135,11 +142,13 @@ module.exports = (ctx) => {
         }
         return firstReply;
       },
-      onDone: (reply) => {
-        if (!brain.getChat(chatId)) { job.status = 'cancelled'; job.step = ''; return; }
+      onDone: async (reply) => {
+        // La foto final se espera al salir, no antes de responder: así el próximo pedido del chat no se mezcla con este.
+        const closing = request.end(job.stopped ? 'stopped' : /^(Error\b|No pude completar)/.test(reply) ? 'error' : 'done').then((c) => { job.changes = c.length; }).catch(() => {});
+        if (!brain.getChat(chatId)) { job.status = 'cancelled'; job.step = ''; return closing; }
         const clean = job.stopped ? 'Detuve esta tarea a tu pedido.' : cleanChatText(reply);
         const { chat: updated, turn } = brain.appendChatTurn(chatId, {
-          q: promptText, a: clean, attachments, engine: job.engine, task: route.task, actions: turnActions
+          q: promptText, a: clean, attachments, engine: job.engine, task: route.task, actions: turnActions, requestId: jobId
         });
         agy.markSessionSeq(job.engine, chatId, turn.seq);
         brain.maybeSummarizeChat(chatId).catch(() => {});
@@ -151,6 +160,7 @@ module.exports = (ctx) => {
         job.ms = Date.now() - (job.startedAt || job.createdAt);
         job.status = 'done';
         if (!job.stopped) pushChatDone(chatId, updated.title, clean, { fromPc: isLocalDesktop(req), ms: job.ms });
+        return closing;
       }
     });
     return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: chat.title, engine, task: route.task, reason: route.reason });

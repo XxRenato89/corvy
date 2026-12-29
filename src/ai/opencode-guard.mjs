@@ -12,7 +12,8 @@ export const CorvyGuard = async ({ directory }) => ({
     const out = review({
       toolCall: { name: input.tool, args: output.args || {} },
       lastUserInput: `Mensaje del usuario: ${process.env.CORVY_USER_ORDER || ''}`,
-      cwd: directory
+      cwd: directory,
+      logSteps: true
     });
     if (out.decision === 'deny') throw new Error(out.reason);
   }

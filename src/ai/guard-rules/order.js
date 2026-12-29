@@ -4,7 +4,7 @@
  * si no, una nota con la palabra "publicar" autorizaría un push.
  */
 const ORDER_MARK = 'Mensaje del usuario:';
-// Textos que Corvy agrega DESPUÉS del mensaje (bot.js). No son órdenes del usuario.
+// Textos que Corvy agrega DESPUÉS del mensaje (src/server/app/prompt.js). No son órdenes del usuario.
 const APPENDED = /\n\s*(?:\[Este trabajo se cortó|\[Otro modelo empezó|Nota: en este turno)/;
 // Sin \b: en JS \b no ve la "í" como letra y "Sí," nunca contaba como confirmación.
 const YES = /^\s*(s[ií]p?|dale|ok(ay)?|confirmo|confirmado|hazlo|adelante|de una)(?![\p{L}\d])/iu;

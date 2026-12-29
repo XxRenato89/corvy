@@ -13,6 +13,7 @@ const practica = require('../../../academic/practice');
 const backup = require('../../../projects/backup');
 const github = require('../../../projects/github');
 const undo = require('../../../ai/undo');
+const teach = require('../../../teach/recorder');
 const { isAllowedPath } = require('../../panel/files');
 const { NEXT } = require('../next');
 
@@ -25,8 +26,18 @@ module.exports = (ctx) => {
   return async function step(turn) {
     const { res, text, promptText, chatId, jobId, localReply, plain, here } = turn;
 
-    // «Deshaz lo último»: devuelve los archivos que editó el último pedido (copias de src/ai/undo.js).
-    if (here && undo.matchIntent(text)) return localReply(undo.undoLast(), 'Deshacer', 'files', 'undo:last');
+    // «Deshaz lo último»: devuelve todo lo que cambió el último pedido (src/ai/undo.js).
+    if (here && undo.matchIntent(text)) return localReply(await undo.undoLast(), 'Deshacer', 'files', 'undo:last');
+    // «Mira cómo lo hago» … «listo»: aprender una tarea mirando (src/teach). Se revisa y nombra en Herramientas.
+    if (here && teach.matchStart(text)) {
+      const reply = await teach.start().then(() => 'Te estoy mirando. Haz la tarea en el PC y al terminar escríbeme «listo». No grabo contraseñas.', (e) => e.message);
+      return localReply(reply, 'Aprender', 'pc', 'teach:start');
+    }
+    if (here && teach.matchStop(text)) {
+      const { steps } = await teach.stop();
+      const reply = steps.length ? `Vi ${steps.length} pasos:\n${teach.view(steps).slice(0, 20).map((s, i) => `${i + 1}. ${s.text}`).join('\n')}\n\nEn Herramientas, «Enséñame una tarea», quita lo que sobre y ponle nombre para guardarla.` : 'No vi ningún paso, así que no guardé nada.';
+      return localReply(reply, 'Aprender', 'pc', 'teach:stop');
+    }
     // Pendientes y recordatorios ("recuérdame en 20 min…", "anota pendiente…", "mis pendientes", "listo 2").
     const taskIntent = plain ? tasks.matchIntent(text) : null;
     if (taskIntent) return localReply(tasks.apply(taskIntent), 'Pendientes', 'chat', `tasks:${taskIntent.type}`);

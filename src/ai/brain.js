@@ -191,7 +191,7 @@ function rateTurn(chatId, seq, rating, note = '') {
   return { rating: turn.rating || null, note: cleanNote, q: turn.q };
 }
 
-function appendChatTurn(chatId,{ q = '', a = '', attachments = [], engine = '', task = '', actions = [], files = [], missionId = '' } = {}) {
+function appendChatTurn(chatId,{ q = '', a = '', attachments = [], engine = '', task = '', actions = [], files = [], missionId = '', requestId = '' } = {}) {
   const chat = ensureChat(chatId);
   const seq = (chat.turns[chat.turns.length - 1]?.seq || 0) + 1;
   const now = new Date().toISOString();
@@ -207,7 +207,8 @@ function appendChatTurn(chatId,{ q = '', a = '', attachments = [], engine = '', 
     task: String(task || ''),
     actions: cleanActions,
     files: mergedFiles,
-    ...(missionId ? { missionId: String(missionId) } : {})
+    ...(missionId ? { missionId: String(missionId) } : {}),
+    ...(requestId ? { requestId: String(requestId) } : {})
   };
   chat.turns.push(turn);
   if (chat.turns.length > 120) chat.turns = chat.turns.slice(-120);

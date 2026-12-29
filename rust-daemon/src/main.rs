@@ -1,8 +1,10 @@
 mod ocr;
 mod levels;
+mod live;
 mod orb;
 mod overlay;
 mod uia;
+mod record;
 mod win32;
 
 use serde_json::{json, Value};
@@ -345,6 +347,42 @@ fn dispatch(cmd: &str, args: &Value) -> Value {
                 Err(e) => json!({ "ok": false, "error": e }),
             }
         }
+        "monitors_list" => json!({
+            "ok": true,
+            "monitors": win32::ordered_monitors().iter().enumerate().map(|(i, m)| json!({
+                "index": i, "primary": m.primary, "x": m.bounds.left, "y": m.bounds.top,
+                "w": m.bounds.right - m.bounds.left, "h": m.bounds.bottom - m.bounds.top
+            })).collect::<Vec<_>>()
+        }),
+        "frame" => match live::capture(
+            int_arg(args, "monitor", 0),
+            int_arg(args, "width", 1280) as i32,
+            int_arg(args, "quality", 60).clamp(20, 95) as u8,
+            &str_arg(args, "since"),
+        ) {
+            Ok(Some(f)) => json!({ "ok": true, "hash": f.hash, "w": f.width, "h": f.height, "jpeg": live::base64(&f.jpeg) }),
+            Ok(None) => json!({ "ok": true, "same": true }),
+            Err(e) => json!({ "ok": false, "error": e }),
+        },
+        "mouse_button" => {
+            win32::mouse_button(&str_arg(args, "button"), bool_arg(args, "down", false));
+            json!({ "ok": true })
+        }
+        "record_start" => {
+            let apps = args.get("singleKeyApps").and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_lowercase())).filter(|s| !s.is_empty()).collect())
+                .unwrap_or_default();
+            match record::start(int_arg(args, "maxSeconds", 600).max(5) as u64, apps) {
+                Ok(()) => json!({ "ok": true }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            }
+        }
+        "element_at" => match record::element_at_point(int_arg(args, "x", 0) as i32, int_arg(args, "y", 0) as i32) {
+            Ok(el) => json!({ "ok": true, "el": el }),
+            Err(e) => json!({ "ok": false, "error": e }),
+        },
+        "record_status" => record::status(int_arg(args, "since", 0).max(0) as usize),
+        "record_stop" => record::stop(),
         "screenshot" => {
             let mut out_path = str_arg(args, "path");
             if out_path.is_empty() {

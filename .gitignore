@@ -25,6 +25,8 @@ data/prod-health-state.json
 data/projects-accounts.json
 data/pc-ui-refs.json
 data/missions.json
+data/requests/
+data/teach/
 data/gaming.json
 data/mini-auth.json
 data/remote-kits.json

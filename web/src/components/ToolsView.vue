@@ -45,6 +45,8 @@
       </button>
     </div>
 
+    <TeachCard />
+
     <!-- Estudio rápido de Imagen y Voz (sin API key usando agy / Windows Speech, o Gemini API directo si hay clave) -->
     <div class="rounded-xl border border-border bg-surface-2 p-5 md:p-6 flex flex-col gap-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -107,6 +109,7 @@
 </template>
 
 <script setup>
+import TeachCard from '@/components/TeachCard.vue';
 import { computed, onMounted, ref } from 'vue';
 import { ArrowUpRight, Code2, Download, FileText, Globe, Image, LayoutGrid, PenLine, Sparkles } from 'lucide-vue-next';
 import { api, store, toast } from '@/store';

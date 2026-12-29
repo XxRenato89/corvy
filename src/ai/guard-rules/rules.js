@@ -76,6 +76,11 @@ const ASK = [
     words: /\bconfirm\w*/i
   },
   {
+    why: 'dar un paso delicado de una habilidad grabada',
+    re: /\breplay(?:\.js)?["']?\s[^;|\n]*--confirm\b/i,
+    words: new RegExp(`${SEND_WORDS.source}|\\b(confirm\\w*|publica\\w*|paga\\w*|compra\\w*|borra\\w*|elimina\\w*|sub[eaií]\\w*)`, 'i')
+  },
+  {
     why: 'llamar a Claude Code',
     re: /\bai[\\/]+claude\.js\b|\bclaude-rc\.ps1\b/i,
     words: /\bclaude\b/i
@@ -115,7 +120,7 @@ const HARD = [
   {
     // El panel acepta al propio PC sin token: por ahí el agente podría escribirse órdenes "del usuario".
     why: 'darse órdenes por el panel', reason: 'esa ruta del panel es solo para el usuario; usa las herramientas de Corvy.',
-    re: /(?:127\.0\.0\.1|localhost|\[::1\]):4322\/api\/(?:chat\/send|shell|action|sessions|pair|profile|voice-turn|auth)\b/i
+    re: /(?:127\.0\.0\.1|localhost|\[::1\]):4322\/api\/(?:chat\/send|shell|action|sessions|pair|profile|voice-turn|auth|remote|teach|requests)\b/i
   }
 ];
 

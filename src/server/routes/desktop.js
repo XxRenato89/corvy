@@ -125,7 +125,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
     }
     if (req.method === 'POST' && pathname === '/api/pc/media') {
       const body = JSON.parse(await readBody(req) || '{}');
-      const r = await gui.sendMediaKey(body.action);
+      const r = await gui.sendMediaKey(body.action || body.key);
       return sendJson(res, r.ok ? 200 : 400, r);
     }
     if (req.method === 'GET' && pathname === '/api/clipboard') {

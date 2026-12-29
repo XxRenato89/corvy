@@ -115,7 +115,7 @@ Lee [CONTRIBUTING.md](CONTRIBUTING.md): todo cambio debe funcionar en el PC de c
 ```text
 Corvy/
 ├── src/
-│   ├── server/          # bot.js (servidor, cola y planificador), panel-api.js, queue.js
+│   ├── server/          # bot.js (arranque), app/ (sus partes), panel-api.js, routes/, queue.js
 │   │   ├── routes/      # rutas del panel, un archivo por dominio (chat-send/: pasos de un mensaje)
 │   │   └── panel/       # autenticación, audio, consola, archivos y estado compartido de las rutas
 │   ├── ai/              # agy.js, router.js, ladder.js, opencode.js, brain.js, ask.js
@@ -218,7 +218,8 @@ Baja la última versión sin pisar nada tuyo (solo avance rápido), instala depe
 ## Panel
 
 - **Inicio:** CPU, RAM, disco, volumen, energía, acciones rápidas y **GPU**. Muestra uso, VRAM, temperatura, ventilador, reloj, consumo y procesos que la usan, más una alerta de temperatura.
-- **Chat:** respuestas en streaming, se ve qué herramienta está usando, adjuntos y dictado.
+- **Pantalla:** los monitores del PC en vivo en el celular. Tocar es clic, mantener es clic derecho, mantener y mover arrastra, deslizar usa la rueda y dos dedos amplían. Con teclas, texto y acciones rápidas propias.
+- **Chat:** cada respuesta trae su línea de tiempo (comandos, capturas, archivos, modelo y consumo) y «Deshacer este pedido». Respuestas en streaming, se ve qué herramienta está usando, adjuntos y dictado.
 - **IA:**
   - uso de tokens en torta (5 h, hoy, 7 días);
   - orquestador;
@@ -226,6 +227,7 @@ Baja la última versión sin pisar nada tuyo (solo avance rápido), instala depe
   - lista de modelos (los no publicados aparecen como "aún no disponible");
   - rutinas, memoria e instrucciones personalizadas.
 - **Consola, Hub** (Gmail, archivos y media, procesos y nube) y **buzón de avisos** (campana).
+- **Herramientas › Enséñame una tarea:** haz algo una vez en el PC y Corvy lo repite cuando se lo pidas. Se detiene antes de enviar, pagar o borrar.
 - **Ctrl+K:** paleta de comandos.
 - **Para ti ahora** (Inicio): lo que sueles pedir o tocar a esta hora y las ideas de atajos o rutinas que Corvy detectó.
 

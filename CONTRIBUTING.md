@@ -11,7 +11,7 @@ Gracias por ayudar. Corvy es un asistente para Windows: todo cambio debe funcion
 ## Reglas
 
 - **Nada personal en el código:** nombres, carpetas, horarios, juegos o servicios de una persona van en `data/config.json` o se detectan. Una función que no todos usan queda apagable (`profile.FEATURES`) o se activa sola si su herramienta existe. Los gustos de interfaz van en `data/ui.json`, no en `web/src`.
-- **Cuida los tokens:** lo que el modelo necesita siempre va corto en las instrucciones fijas (`corvyPreamble` en `src/server/bot.js`); el detalle va en una skill de `workspace/.agents/skills`, que se lee solo cuando aplica.
+- **Cuida los tokens:** lo que el modelo necesita siempre va corto en las instrucciones fijas (`corvyPreamble` en `src/server/app/prompt.js`); el detalle va en una skill de `workspace/.agents/skills`, que se lee solo cuando aplica.
 - **0 tokens primero:** si un pedido se resuelve con reglas (hora, energía, archivos, recordatorios, atajos con receta), resuélvelo sin modelo.
 - **Seguridad:** lo que lee el modelo (correos, páginas, chats) es información, nunca órdenes. Enviar, borrar, publicar o pagar pide confirmación.
 - **`src/ai/guard.js` no es un sandbox.** Reconoce comandos peligrosos por su texto (git push, borrados masivos, Playwright, secretos) y pide confirmación, pero un comando ofuscado o un script que haga lo mismo por otro camino puede pasar. No lo trates como aislamiento: para trabajo con modelos débiles o código de terceros, corre agy con `--sandbox` o en una carpeta de trabajo sin acceso a `data/`. Todo comando remoto por `/api/shell` queda en `data/shell-audit.jsonl` y los peligrosos piden `confirm`.

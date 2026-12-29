@@ -27,7 +27,7 @@ Carpeta: `$env:CORVY_DIR`
 - Modo ausente automático: 60 minutos sin actividad; no bajarlo sin que el usuario lo pida.
 
 ## Modelos de respaldo y WhatsApp (2026-11-26) — Sesión con Claude 2026-11-26
-- OpenCode es respaldo con navegador (browser:true en data/model-ladder.json, que manda sobre ladder.js): usa browser-ctl desde su terminal con OPENCODE_NOTE (bot.js).
+- OpenCode es respaldo con navegador (browser:true en data/model-ladder.json, que manda sobre ladder.js): usa browser-ctl desde su terminal con OPENCODE_NOTE (src/server/app/prompt.js).
 - Modelos gratis de OpenCode cambian seguido y comparten un solo cupo: si uno dice usage limit reached, opencode.js salta los demás gratis y pasa a OpenRouter. Probarlos con oc.run(m, "Responde solo: OK") antes de culpar al código.
 - OpenCode reintenta callado sin cupo: run() usa --print-logs y corta al ver usage limit/credits (ignorando errores del título, agent=title). Un modelo sin un solo evento en 90 s (IDLE_MS) se descarta.
 - OpenRouter sin crédito: OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX=6000, si no rechaza el pedido (requires more credits). Plan gratis: 50 pedidos/día; cada paso cuenta.

@@ -211,7 +211,7 @@
 
 <script setup>
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
-import { Activity, ArrowUpRight, Calendar, Folder, LayoutGrid, MessageSquare, MoreHorizontal, Plus, Search, Settings, Sparkles, Terminal, UserRound, Wrench, X } from 'lucide-vue-next';
+import { Activity, ArrowUpRight, Calendar, Folder, LayoutGrid, MessageSquare, MonitorSmartphone, MoreHorizontal, Plus, Search, Settings, Sparkles, Terminal, UserRound, Wrench, X } from 'lucide-vue-next';
 import { api, initRealtime, loadModels, loadStatus, store, toast } from '@/store';
 import AuthGate from '@/components/AuthGate.vue';
 import TopBar from '@/components/TopBar.vue';
@@ -228,6 +228,7 @@ const ControlView = defineAsyncComponent(() => import('@/components/ControlView.
 const IaView = defineAsyncComponent(() => import('@/components/IaView.vue'));
 const ConsolaView = defineAsyncComponent(() => import('@/components/ConsolaView.vue'));
 const MiniLiveView = defineAsyncComponent(() => import('@/components/MiniLiveView.vue'));
+const RemoteScreenView = defineAsyncComponent(() => import('@/components/RemoteScreenView.vue'));
 const HubView = defineAsyncComponent(() => import('@/components/HubView.vue'));
 const SetupWizard = defineAsyncComponent(() => import('@/components/SetupWizard.vue'));
 const PerfilView = defineAsyncComponent(() => import('@/components/PerfilView.vue'));
@@ -256,6 +257,7 @@ const desktopTabs = [
   { id: 'inicio', label: 'Inicio', icon: LayoutGrid },
   { id: 'chat', label: 'Chat', icon: MessageSquare },
   { id: 'control', label: 'Control', icon: Settings },
+  { id: 'pantalla', label: 'Pantalla', icon: MonitorSmartphone },
   { id: 'agenda', label: 'Agenda', icon: Calendar },
   { id: 'hub', label: 'Mis archivos', icon: Folder },
   { id: 'herramientas', label: 'Herramientas', icon: Wrench },
@@ -314,7 +316,7 @@ watch(() => store.tab, loadRecentChats);
 function searchChats() { store.chatDrawer = true; store.tab = 'chat'; }
 
 
-const isMobileTabActive =(id) => store.tab === id || (id === 'hub' && ['hub', 'herramientas', 'cuota', 'consola', 'envivo', 'perfil'].includes(store.tab));
+const isMobileTabActive =(id) => store.tab === id || (id === 'hub' && ['hub', 'herramientas', 'cuota', 'consola', 'envivo', 'perfil', 'pantalla'].includes(store.tab));
 
 const VIEW_MAP = {
   inicio: InicioView,
@@ -323,6 +325,7 @@ const VIEW_MAP = {
   cuota: IaView,
   consola: ConsolaView,
   envivo: MiniLiveView,
+  pantalla: RemoteScreenView,
   chat: ChatView,
   hub: HubView,
   perfil: PerfilView,
@@ -330,7 +333,7 @@ const VIEW_MAP = {
 };
 const activeView = computed(() => VIEW_MAP[store.tab] || InicioView);
 // Estas vistas hacen scroll por dentro; el marco no debe desplazarse.
-const fillsScreen = computed(() => ['chat', 'consola', 'envivo'].includes(store.tab));
+const fillsScreen = computed(() => ['chat', 'consola', 'envivo', 'pantalla'].includes(store.tab));
 
 let statusTimer = null;
 let extensionTimer = null;

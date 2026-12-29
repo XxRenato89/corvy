@@ -35,6 +35,7 @@ function createTaskQueue({ maxParallel = 2, onError } = {}) {
           const res = await job.runFn(job);
           if (job.onDone) await job.onDone(res);
         } catch (err) {
+          try { await job.onFail?.(err); } catch {}
           onError?.(job, err);
         } finally {
           active.delete(job);
@@ -44,7 +45,7 @@ function createTaskQueue({ maxParallel = 2, onError } = {}) {
     }
   }
 
-  function enqueue({ title, engine, chatId = null, background = false, runFn, onDone, onCancel }) {
+  function enqueue({ title, engine, chatId = null, background = false, runFn, onDone, onFail, onCancel }) {
     const job = {
       id: seq++,
       title,
@@ -53,6 +54,7 @@ function createTaskQueue({ maxParallel = 2, onError } = {}) {
       background: !!background,
       runFn,
       onDone,
+      onFail,
       onCancel,
       createdAt: new Date()
     };

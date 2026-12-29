@@ -1,98 +1,60 @@
 /**
- * Corvy — «Deshaz lo último»: antes de que el modelo edite o sobrescriba un archivo (write_file / edit_file),
- * la guardia guarda una copia en data/undo/. «deshaz lo último» devuelve los archivos que tocó el último pedido
- * a como estaban antes de ese pedido.
- *   backup(toolCall, turn)  copia el archivo si existe (lo llama src/ai/guard.js)
- *   undoLast()              restaura el último pedido y devuelve el texto para el chat
- *   matchIntent(text)       "deshaz lo último", "revierte eso"…
- * shortcut: solo cubre archivos que el modelo edita con sus herramientas; lo que borra o cambia por PowerShell no
- * queda respaldado (los borrados masivos ya piden confirmación). Si hace falta, sumar Remove-Item aquí.
+ * Corvy — «Deshaz lo último» y el botón Deshacer: devuelven todo lo que cambió un pedido, también lo que hizo por
+ * PowerShell y los archivos nuevos. Las fotos las saca checkpoint.js; a qué pedido pertenece cada acción lo dice
+ * request-log.js. Fuera de un pedido del chat (rutinas, ayudantes sueltos) no se respalda.
+ *   backup(toolCall, order, cwd)  antes de cada acción (lo llama src/ai/guard.js)
+ *   undoLast()                    deshace el pedido más reciente que cambió archivos y devuelve el texto para el chat
+ *   matchIntent(text)             "deshaz lo último", "revierte eso"…
  * Autotest: node src/ai/undo.js test
  */
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
+const checkpoint = require('./checkpoint');
+const requests = require('./request-log');
 
-let DIR = path.join(__dirname, '..', '..', 'data', 'undo');
-const LOG = () => path.join(DIR, 'log.jsonl');
-const MAX_BYTES = 20 * 1024 * 1024;
-const KEEP_DAYS = 7;
-const FILE_TOOLS = /write|edit|replace/i;
-const SKIP = /[\\/](node_modules|\.git|dist|build)[\\/]/i;
-
-const readLog = () => { try { return fs.readFileSync(LOG(), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
-
-function backup(toolCall, turn) {
-  if (!FILE_TOOLS.test(toolCall?.name || '')) return null;
-  const file = Object.entries(toolCall.args || {}).find(([k, v]) => typeof v === 'string' && /file|path/i.test(k) && !/content/i.test(k))?.[1];
-  if (!file || SKIP.test(file)) return null;
-  let st;
-  try { st = fs.statSync(file); } catch { return null; } // archivo nuevo: no hay nada que respaldar
-  if (!st.isFile() || st.size > MAX_BYTES) return null;
-  const turnKey = crypto.createHash('sha1').update(String(turn || '')).digest('hex').slice(0, 12);
-  const full = path.resolve(file);
-  // Dentro de un mismo pedido basta la primera copia: es el estado de antes del pedido.
-  if (readLog().some((e) => e.turn === turnKey && e.src === full)) return null;
-  fs.mkdirSync(DIR, { recursive: true });
-  const copy = path.join(DIR, `${Date.now()}-${path.basename(full)}`);
-  fs.copyFileSync(full, copy);
-  fs.appendFileSync(LOG(), JSON.stringify({ at: new Date().toISOString(), turn: turnKey, src: full, copy }) + '\n');
-  prune();
-  return copy;
+function backup(toolCall, order, cwd) {
+  const active = requests.findActive(order);
+  if (active) checkpoint.beforeTool(active.id, toolCall, cwd);
+  return active?.id || null;
 }
 
-function prune(now = Date.now()) {
-  const keep = [];
-  for (const e of readLog()) {
-    if (now - Date.parse(e.at) < KEEP_DAYS * 864e5) keep.push(e);
-    else try { fs.unlinkSync(e.copy); } catch {}
-  }
-  fs.writeFileSync(LOG(), keep.map((e) => JSON.stringify(e)).join('\n') + (keep.length ? '\n' : ''));
+async function undoLast() {
+  const id = checkpoint.latest();
+  if (!id) return 'No tengo cambios guardados para deshacer (guardo los de los últimos 7 días).';
+  const title = requests.read(id)?.title;
+  const r = await checkpoint.applyAsync(id, 'undo');
+  if (r?.ok) requests.add(id, { type: 'undo', text: `Deshecho: ${r.done.length} archivo(s)` });
+  return [title ? `Pedido: «${title.slice(0, 120)}».` : '', r?.message || 'No pude deshacer ese pedido.'].filter(Boolean).join('\n');
 }
 
-function undoLast() {
-  const log = readLog();
-  if (!log.length) return 'No tengo cambios guardados para deshacer (guardo los de los últimos 7 días).';
-  const turn = log[log.length - 1].turn;
-  const batch = log.filter((e) => e.turn === turn);
-  const done = [];
-  const failed = [];
-  for (const e of batch) {
-    try { fs.copyFileSync(e.copy, e.src); done.push(path.basename(e.src)); } catch (err) { failed.push(`${path.basename(e.src)} (${err.code || err.message})`); }
-  }
-  // Ya restaurado: sale del registro para que el próximo «deshaz» vaya al pedido anterior.
-  const rest = log.filter((e) => e.turn !== turn);
-  fs.writeFileSync(LOG(), rest.map((e) => JSON.stringify(e)).join('\n') + (rest.length ? '\n' : ''));
-  for (const e of batch) try { fs.unlinkSync(e.copy); } catch {}
-  const lines = [`Listo, dejé ${done.length} archivo(s) como estaban antes del último pedido: ${done.join(', ')}.`];
-  if (failed.length) lines.push(`No pude restaurar: ${failed.join(', ')}.`);
-  lines.push('Los archivos nuevos que creó ese pedido siguen ahí.');
-  return lines.join('\n');
-}
-
-const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[¿?¡!.]/g, '').trim();
-const matchIntent = (text) => (/^(deshaz|deshacer|revierte|revertir|vuelve atras)( (lo ultimo|el ultimo cambio|eso|los cambios))?$/.test(norm(text)) ? { type: 'undo' } : null);
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[¿?¡!.]/g, '').trim();
+const matchIntent = (text) => (/^(deshaz|deshacer|revierte|revertir|vuelve atras)( (lo ultimo|el ultimo (cambio|pedido)|todo el pedido|eso|los cambios))?$/.test(norm(text)) ? { type: 'undo' } : null);
 
 module.exports = { backup, undoLast, matchIntent };
 
-if (require.main === module && process.argv[2] === 'test') {
+if (require.main === module && process.argv[2] === 'test') (async () => {
   const assert = require('assert');
-  const os = require('os');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'corvy-undo-'));
-  DIR = path.join(tmp, 'undo');
+  const fs = require('fs');
+  const path = require('path');
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(require('os').tmpdir(), 'corvy-undo-')));
+  requests._setDir(path.join(tmp, 'requests'));
+  checkpoint._setTest(path.join(tmp, 'undo'), path.join(tmp, 'Proyectos'));
   const f = path.join(tmp, 'a.txt');
   fs.writeFileSync(f, 'v1');
-  assert.ok(backup({ name: 'edit_file', args: { TargetFile: f } }, 'pedido 1'));
+  const edit = { name: 'edit_file', args: { TargetFile: f } };
+  assert.strictEqual(backup(edit, 'pedido 1'), null, 'sin un pedido en curso no se respalda');
+  requests.start({ id: 'j1', title: 'pedido 1' });
+  assert.strictEqual(backup(edit, 'pedido 1'), 'j1');
   fs.writeFileSync(f, 'v2');
-  assert.strictEqual(backup({ name: 'edit_file', args: { TargetFile: f } }, 'pedido 1'), null, 'una copia por pedido');
+  backup(edit, 'pedido 1');
   fs.writeFileSync(f, 'v3');
-  assert.strictEqual(backup({ name: 'read_file', args: { AbsolutePath: f } }, 'pedido 1'), null, 'leer no respalda');
-  assert.strictEqual(backup({ name: 'write_file', args: { TargetFile: path.join(tmp, 'nuevo.txt') } }, 'pedido 1'), null);
-  assert.ok(/1 archivo/.test(undoLast()));
-  assert.strictEqual(fs.readFileSync(f, 'utf8'), 'v1', 'vuelve a como estaba antes del pedido');
-  assert.ok(/No tengo cambios/.test(undoLast()));
+  requests.finish('j1');
+  assert.deepStrictEqual(checkpoint.after('j1').map((c) => c.status), ['edited']);
+  const r = checkpoint.apply('j1');
+  assert.ok(r.ok, r.message);
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), 'v1', 'vuelve a como estaba antes del pedido, no al paso anterior');
+  assert.ok(/No tengo cambios/.test(await undoLast()));
   assert.deepStrictEqual(matchIntent('¡Deshaz lo último!'), { type: 'undo' });
+  assert.deepStrictEqual(matchIntent('deshaz el último pedido'), { type: 'undo' });
   assert.strictEqual(matchIntent('deshaz la maleta'), null);
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('OK undo.js');
-}
+})();

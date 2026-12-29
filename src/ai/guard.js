@@ -69,9 +69,20 @@ function review(input) {
   if (out.decision === 'deny') { logBlock(out, toolCall); return out; }
   const order = userOrder(lastUserInput);
   if (taint.readsForeign(toolCall?.name, actionText(toolCall?.args))) taint.mark(order);
-  // Copia para «deshaz lo último»; si falla, la edición sigue igual.
-  try { require('./undo').backup(toolCall, order); } catch {}
+  // Foto para deshacer el pedido entero; si falla, la acción sigue igual.
+  let request = null;
+  try { request = require('./undo').backup(toolCall, order, input?.cwd); } catch {}
+  // agy avisa sus pasos al servidor; de opencode solo se saben aquí (ver opencode-guard.mjs).
+  if (input?.logSteps && request) logStep(request, toolCall);
   return out;
+}
+
+function logStep(id, toolCall) {
+  const { add, toolEvent } = require('./request-log');
+  const args = Object.entries(toolCall?.args || {}).filter(([, v]) => typeof v === 'string');
+  add(id, toolEvent(toolCall?.name, {
+    command: args.find(([k]) => /command/i.test(k))?.[1], file: args.find(([k]) => /file|path/i.test(k))?.[1], detail: args[0]?.[1]
+  }));
 }
 
 const BLOCKS_FILE = require('path').join(__dirname, '..', '..', 'data', 'guard-blocks.jsonl');

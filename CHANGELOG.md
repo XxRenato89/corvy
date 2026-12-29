@@ -2,6 +2,13 @@
 
 ## Sin publicar
 
+- **Deshacer un pedido completo:** cada respuesta que cambió archivos trae «Deshacer este pedido», y se puede rehacer. Lo que cambió después no se toca sin preguntar (`src/ai/checkpoint.js`).
+- **Línea de tiempo:** en el chat y en la barra de actividad se ve paso a paso lo que hace: comandos, capturas, archivos, modelo, tokens y tiempo, con botón para detener (`src/ai/request-log.js`).
+- **La pantalla del PC en el celular:** uno o ambos monitores en vivo; tocar hace clic en el PC. También arrastra, desplaza, amplía, escribe y tiene acciones rápidas, incluidas las tuyas (`src/pc/remote-control.js`).
+- **Aprende mirándote:** «mira cómo lo hago», haces la tarea una vez y queda como habilidad que se repite sin IA. No graba contraseñas y se detiene antes de enviar, pagar o borrar (`src/teach/`).
+- **Servidor y planificador por partes:** `bot.js` quedó como arranque y sus partes están en `src/server/app/`; las del planificador, en `src/ai/planner/`.
+- **Rotar el token** actualiza sola la extensión del navegador de este PC.
+- **Arreglado:** los botones multimedia de Control (pausa, siguiente, volumen) no hacían nada.
 - **Modela en 3D:** Modeler Corvy crea piezas y escenas en Blender sin abrir su ventana, revisa medidas y mallas, saca vistas para comprobar la forma y exporta GLB, STL, FBX u OBJ (`src/creative/blender.js`, skill `3d-modeling`).
 - **Usa programas de edición con mouse y teclado:** Editor Corvy trabaja con ffmpeg o con el programa instalado (Photoshop, GIMP, Paint, DaVinci, CapCut, Audacity…). `pc-ctl` suma trazos por varios puntos, figuras, botón central, Shift/Ctrl/Alt sostenidos y puntos relativos a la ventana (`50%,40%`, `@120,80`). Skill `creative-apps`.
 - **Guardia más estricta:** reconoce borrados masivos, envíos y subidas de archivos escritos de otras formas, lee los scripts sueltos antes de correrlos, desconfía de lo que viene de webs y correos, y protege las credenciales. Solo autoriza lo que escribió el usuario. También cubre a opencode (`src/ai/guard-rules/`, `src/ai/opencode-guard.mjs`).

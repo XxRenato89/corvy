@@ -4,7 +4,7 @@ const authGuard = require('../auth-guard');
 const { NEXT } = require('./next');
 
 module.exports = (ctx) => {
-  const { config, saveConfig, sendJson, readBody, getTunnelUrl } = ctx;
+  const { config, saveConfig, sendJson, readBody, getTunnelUrl, syncClients, browserBridge } = ctx;
 
   return async function handle(req, res, { pathname, localDesk }) {
     // Vinculación y dispositivos: código de un solo uso para el QR, lista de sesiones, revocar y rotar el token.
@@ -26,7 +26,11 @@ module.exports = (ctx) => {
         config.panelToken = crypto.randomBytes(24).toString('hex');
         saveConfig(config);
         authGuard.revokeAll();
-        return sendJson(res, 200, { ok: true, message: 'Token del panel rotado y sesiones cerradas. Vuelve a vincular la app y la extensión.' });
+        // La extensión de este PC lee el token de un archivo local: se reescribe y se recarga sola.
+        syncClients?.();
+        const extension = !!browserBridge?.status().connected;
+        if (extension) browserBridge.exec('reload_ext', {}, 5000).catch(() => {});
+        return sendJson(res, 200, { ok: true, message: `Token del panel rotado y sesiones cerradas. Vuelve a vincular el teléfono y los otros PC.${extension ? '' : ' Recarga también la extensión del navegador.'}` });
       }
       return sendJson(res, 400, { ok: false, message: 'Acción no válida.' });
     }

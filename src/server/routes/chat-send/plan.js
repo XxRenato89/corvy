@@ -1,6 +1,7 @@
 /** Corvy — Paso del chat. Pedidos de varios pasos: arma y corre una misión. */
 const planner = require('../../../ai/planner');
 const { cleanChatText } = require('../../reply-text');
+const { track } = require('../../panel/request-tracker');
 const { NEXT } = require('../next');
 
 module.exports = (ctx) => {
@@ -22,12 +23,17 @@ module.exports = (ctx) => {
         step: 'Armando plan y asignando especialistas…', mission: null, createdAt: Date.now()
       };
       chatJobs.set(jobId, job);
+      const request = track(job, { projectsDir: PROYECTOS_DIR });
+      const hooks = {
+        onUsage: (u) => request.usage(u),
+        onTool: (name, state, detail, command, file) => { if (state === 'DONE') request.tool(name, { detail, command, file }); }
+      };
       (async () => {
         try {
           const plan = await planner.generatePlan(planCheck.goal, { projectsDir: PROYECTOS_DIR });
           const corvyRunner = async (stepPrompt, stepDir) => {
             const r = routeRequest(stepPrompt);
-            return executeWithEngine(r.model, buildChatPrompt(stepPrompt, [], chatId), stepDir || PROYECTOS_DIR, { warm: false, task: r.task });
+            return executeWithEngine(r.model, buildChatPrompt(stepPrompt, [], chatId), stepDir || PROYECTOS_DIR, { ...hooks, warm: false, task: r.task });
           };
           // Nunca crear una tarjeta "1/1 misión" en auto-plan: si solo hay 1 paso real, se ejecuta directo como respuesta normal.
           if (!planCheck.waitApproval && (!plan.steps || plan.steps.length < 2)) {
@@ -37,6 +43,7 @@ module.exports = (ctx) => {
             job.step = 'Ejecutando…';
             signal(job);
             let out = await executeWithEngine(r.model, buildChatPrompt(planCheck.goal, [], chatId), PROYECTOS_DIR, {
+              ...hooks,
               chatId,
               task: r.task,
               userText: planCheck.goal,
@@ -53,10 +60,11 @@ module.exports = (ctx) => {
             job.status = 'done';
             job.message = clean;
             job.ms = Date.now() - job.createdAt;
-            brain.appendChatTurn(chatId, { q: promptText, a: clean, engine: job.engine, task: r.task, actions: [] });
+            brain.appendChatTurn(chatId, { q: promptText, a: clean, engine: job.engine, task: r.task, actions: [], requestId: jobId });
             signal(job);
             return;
           }
+          let lastStep = null;
           let mission = planner.createMission({ goal: planCheck.goal, chatId, plan, waitApproval: planCheck.waitApproval });
           job.mission = mission;
           signal(job);
@@ -67,6 +75,7 @@ module.exports = (ctx) => {
             onUpdate: (m) => {
               job.mission = m;
               const cur = m.steps.find((s) => s.id === m.currentStepId);
+              if (cur && cur.id !== lastStep) { lastStep = cur.id; request.note(`${planner.ownerLabel(cur.owner)}: ${cur.title}`); }
               job.activeAgent = m.status === 'running' && cur
                 ? { slug: cur.owner, title: planner.ownerLabel(cur.owner) }
                 : { slug: 'planner', title: 'Planificador' };
@@ -83,13 +92,15 @@ module.exports = (ctx) => {
             ? `Plan listo: ${mission.title}. Revisa los pasos y aprueba para continuar (o escribe "continúa").`
             : (mission.summary || planner.formatSummary(mission));
           job.ms = Date.now() - job.createdAt;
-          brain.appendChatTurn(chatId, { q: promptText, a: job.message, engine: 'Planificador', task: 'plan', actions: ['planner'], missionId: mission.id });
+          brain.appendChatTurn(chatId, { q: promptText, a: job.message, engine: 'Planificador', task: 'plan', actions: ['planner'], missionId: mission.id, requestId: jobId });
           signal(job);
         } catch (err) {
           job.status = 'error';
           job.step = '';
           job.message = `No pude armar el plan: ${err.message}`;
           signal(job);
+        } finally {
+          job.changes = (await request.end(job.stopped ? 'stopped' : job.status).catch(() => [])).length;
         }
       })();
       return sendJson(res, 200, { ok: true, jobId, chatId, chatTitle: chat.title, engine: 'Planificador', task: 'plan' });

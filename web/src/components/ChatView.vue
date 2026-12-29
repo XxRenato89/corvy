@@ -396,7 +396,8 @@
           >Continuar donde quedó →</button>
         </div>
 
-        <details v-if="m.actions?.length" class="group/acc mt-2.5 w-fit max-w-full rounded-xl border border-border bg-surface/60 text-xs">
+        <RequestTimeline v-if="m.role === 'bot' && !DEMO && (m.requestId || (m.jobId && m.jobStatus === 'running'))" :id="m.requestId || m.jobId" :live="m.streaming" :count="m.actions?.length || 0" />
+        <details v-else-if="m.actions?.length" class="group/acc mt-2.5 w-fit max-w-full rounded-xl border border-border bg-surface/60 text-xs">
           <summary class="list-none [&::-webkit-details-marker]:hidden flex items-center gap-2 min-h-9 px-3 cursor-pointer text-muted-foreground hover:text-foreground">
             <Zap class="size-3.5 text-primary" aria-hidden="true" />
             <span class="font-medium">{{ m.actions.length }} acci{{ m.actions.length > 1 ? 'ones' : 'ón' }} en tu PC</span>
@@ -675,6 +676,7 @@ import { FATAL_SPEECH, cleanDictation, fixTerms, joinText, mergeResults, needsSm
 import FileCards from '@/components/FileCards.vue';
 import { plainText } from '@/markdown';
 import AudioCard from '@/components/AudioCard.vue';
+import RequestTimeline from '@/components/RequestTimeline.vue';
 import MissionCard from '@/components/MissionCard.vue';
 import ChatMarkdown from '@/components/ChatMarkdown.vue';
 import ConversationList from '@/components/ConversationList.vue';
@@ -1066,7 +1068,7 @@ function turnsToMessages(turns = []) {
     const attTxt = t.attachments?.length ? `\n[Adjuntos: ${t.attachments.map(baseName).join(', ')}]` : '';
     const turn = loaded.length;
     if (t.q) loaded.push({ ...makeMsg('user', `${t.q}${attTxt}`, (t.t || '').slice(11, 16), [], t.attachments || []), key: `t-${turn}-u` });
-    if (t.a) loaded.push({ ...makeMsg('bot', t.a, [t.engine || 'Corvy', t.task].filter(Boolean).join(' · '), t.actions || []), key: `t-${turn}-b`, seq: t.seq, rating: t.rating || null, missionId: t.missionId || '', noteOpen: false, note: '' });
+    if (t.a) loaded.push({ ...makeMsg('bot', t.a, [t.engine || 'Corvy', t.task].filter(Boolean).join(' · '), t.actions || []), key: `t-${turn}-b`, seq: t.seq, rating: t.rating || null, missionId: t.missionId || '', requestId: t.requestId || '', noteOpen: false, note: '' });
   }
   return loaded;
 }

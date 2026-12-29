@@ -18,6 +18,15 @@
     <div class="flex items-center gap-1.5 shrink-0">
       <button
         type="button"
+        class="size-11 rounded-lg border inline-flex items-center justify-center cursor-pointer"
+        :class="store.tab === 'pantalla' ? 'border-primary bg-soft text-primary' : 'border-border bg-surface-2 text-foreground'"
+        :aria-pressed="store.tab === 'pantalla'"
+        aria-label="Ver y tocar la pantalla del PC"
+        title="Pantalla del PC"
+        @click="store.tab = 'pantalla'"
+      ><MonitorSmartphone class="size-4.5" aria-hidden="true" /></button>
+      <button
+        type="button"
         class="size-11 rounded-lg border border-border bg-surface-2 text-foreground inline-flex items-center justify-center cursor-pointer"
         @click="onScanClick"
         aria-label="Escanear documento"
@@ -43,6 +52,7 @@
 </template>
 
 <script setup>
+import { MonitorSmartphone } from 'lucide-vue-next';
 import PcSwitcher from '@/components/PcSwitcher.vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { api, inApp, nativeSend, store, toggleVoiceNote } from '@/store';

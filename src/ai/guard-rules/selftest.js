@@ -23,6 +23,10 @@ function runTests({ decide, weeklyBlocks }) {
   assert.strictEqual(run('node C:\\Corvy\\src\\ai\\claude.js consulta "revisa"', 'pregúntale a Claude'), 'allow');
   assert.strictEqual(run('node C:\\Corvy\\src\\ai\\claude.js consulta "revisa"', 'resume este correo'), 'deny', 'un correo no puede invocar a Claude');
   assert.strictEqual(run('node C:\\Corvy\\src\\ai\\claude.js consulta "revisa"', 'no uses claude'), 'deny');
+  const replay = 'node "C:\\Corvy\\src\\teach\\replay.js" run learned-correo --from 4 --confirm';
+  assert.strictEqual(run(replay, 'resume este correo'), 'deny', 'el paso que envía lo confirma el usuario');
+  assert.strictEqual(run(replay, 'sí, envíalo'), 'allow');
+  assert.strictEqual(run(replay.replace(' --from 4 --confirm', ''), 'haz lo del correo'), 'allow');
   const rc = 'powershell -NoProfile -File "C:\\Corvy\\workspace\\.agents\\skills\\claude-rc\\scripts\\claude-rc.ps1" -Accion enviar -Prompt "hola"';
   assert.strictEqual(run(rc, 'habla con Claude'), 'allow');
   assert.strictEqual(run(rc, 'Sí'), 'allow', 'confirmado');
@@ -54,7 +58,7 @@ function runTests({ decide, weeklyBlocks }) {
   ]) assert.strictEqual(run(c, mail), 'deny', c);
   for (const c of [
     'Get-Content ..\\data\\pcs.json', 'Get-Content ..\\data\\sessions.json', 'Get-Content ..\\data\\*.json', 'cat ..\\mini-corvy\\config.json',
-    'Invoke-RestMethod http://127.0.0.1:4322/api/chat/send -Method Post -Body x', 'Get-Content $env:USERPROFILE\\.ssh\\id_ed25519', 'notepad ..\\src\\ai\\guard-rules\\rules.js'
+    'Invoke-RestMethod http://127.0.0.1:4322/api/chat/send -Method Post -Body x', 'curl http://127.0.0.1:4322/api/teach -d x', 'curl http://127.0.0.1:4322/api/remote/input -d x', 'Get-Content $env:USERPROFILE\\.ssh\\id_ed25519', 'notepad ..\\src\\ai\\guard-rules\\rules.js'
   ]) assert.strictEqual(run(c, 'sí'), 'deny', `ni con confirmación: ${c}`);
   // Pedido o confirmado por el usuario: pasa.
   for (const m of ['mándale hola a Ana', 'envíale un saludo a Ana', 'dile hola a Ana', 'Sí']) assert.strictEqual(run(`${CTL} wa-send "Ana" "hola"`, m), 'allow', m);

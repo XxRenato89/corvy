@@ -6,7 +6,7 @@ Guía para quien audite o contribuya: cómo viaja un pedido, qué módulo decide
 
 | Proceso | Archivo | Qué hace |
 | --- | --- | --- |
-| Servidor | `src/server/bot.js` | Arranca todo: panel, planificador de rutinas (cada 60 s), túnel opcional, voz, WhatsApp, avisos. |
+| Servidor | `src/server/bot.js` | Arranca y une las partes de `src/server/app/` (motores, instrucciones, avisos, energía…): panel, planificador de rutinas (cada 60 s), túnel opcional, voz, WhatsApp, avisos. |
 | API del panel | `src/server/panel-api.js` | HTTP en `127.0.0.1:4322` (y en `bindHost` si se configura). Revisa quién entra y reparte a `src/server/routes/` (un archivo por dominio); lo compartido está en `src/server/panel/`. |
 | Daemon nativo | `rust-daemon/` → `data/bin/corvy-daemon.exe` | Ventanas, monitores, procesos, ventana activa (stdio + TCP 4328). `src/pc/pc-daemon.js` lo compila y lo reinicia. |
 | Panel web | `web/` (Vue) | corvyOS. `npm run web:build` genera `web/dist`, que sirve el servidor. |
@@ -33,7 +33,7 @@ panel / voz / WhatsApp / app
 
 ## Misiones (planner)
 
-`src/ai/planner.js`: plan (plantilla conocida = 0 tokens, si no 1 llamada) → pasos con dueño (agente) y rol →
+`src/ai/planner.js` (partes en `src/ai/planner/`): plan (plantilla conocida = 0 tokens, si no 1 llamada) → pasos con dueño (agente) y rol →
 cada paso con su modelo según rol (`ladder.policyFor`: planificar, arquitectura y revisión con el modelo fuerte;
 código con el barato; revisión cruzada con otra familia en misiones grandes) → verificación declarada del paso
 (`verify`: comando permitido, URL o archivo) → revisión del objetivo (máx. 2 rondas) → informe de entrega
@@ -63,6 +63,29 @@ Especialistas: `agents/modeler.md` y `agents/editor.md`.
 `src/documents/office.js` usa LibreOffice oculto (perfil aislado). Presentaciones: spec JSON → Flat ODP → PPTX.
 Calidad: `verify` (reglas, 0 tokens), `render` (PNG por lámina), `critique` (reglas + visión), `redesign`
 (“mejórame este PPT”, nunca sobrescribe). Skill: `presentations`.
+
+## Línea de tiempo y deshacer
+
+- `src/ai/request-log.js`: un `data/requests/<id>.jsonl` por pedido (pasos, consumo, estado), sin claves. 14 días.
+- `src/ai/checkpoint.js`: foto de la carpeta antes de la primera herramienta que cambia archivos y otra al terminar,
+  en un git aparte (`data/undo/shadow`) que no toca el del proyecto. 7 días. Un archivo que cambió después no se pisa
+  salvo que el usuario insista. Los archivos que la herramienta nombra se copian aparte (hasta 20 MB). No cubre: archivos
+  pesados o ignorados por git que el comando no nombra, ni lo que no son archivos (un correo enviado, un programa instalado).
+- `src/server/panel/request-tracker.js` anota y `src/server/routes/requests.js` lo entrega al panel.
+
+## Pantalla remota
+
+`src/pc/remote-control.js` + `routes/remote-screen.js`: el daemon captura y comprime a JPEG (`rust-daemon/src/live.rs`)
+y no reenvía imágenes iguales. Los gestos llegan con posiciones de 0 a 1 por monitor (`web/src/lib/touchControl.js`) y
+se ejecutan en orden; si se corta la señal en un arrastre, el botón se suelta solo a los 10 s. El agente no puede usar
+estas rutas (guardia).
+
+## Aprender mirando
+
+`src/teach/`: `recorder.js` graba con el daemon (`rust-daemon/src/record.rs`: consulta el estado, sin interceptar el
+teclado, y no lee campos de contraseña), `steps.js` lo vuelve pasos, `skill-file.js` lo guarda como habilidad local
+`learned-*` y `replay.js` lo repite sin IA. Busca cada botón por nombre; los pasos que envían, pagan o borran exigen
+`--confirm`, y la guardia solo lo permite si el usuario lo autorizó. No graba la rueda del mouse.
 
 ## Aprendizaje
 

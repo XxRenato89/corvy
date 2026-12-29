@@ -39,7 +39,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, mouse_event, MapVirtualKeyW, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD,
-    KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, MOUSEEVENTF_LEFTDOWN,
+    KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, MOUSEEVENTF_LEFTDOWN,
     MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
     VIRTUAL_KEY,
 };
@@ -608,10 +608,30 @@ fn button_flags(button: &str) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS) {
     }
 }
 
+/// Aprieta o suelta un botón donde esté el puntero: para arrastrar en vivo desde el teléfono.
+pub fn mouse_button(button: &str, down: bool) {
+    let (d, u) = button_flags(button);
+    unsafe { mouse_event(if down { d } else { u }, 0, 0, 0, 0) };
+}
+
+/// Título y proceso de una ventana.
+pub fn window_identity(hwnd: HWND) -> (String, String) {
+    unsafe {
+        let mut buf = [0u16; 256];
+        let n = GetWindowTextW(hwnd, &mut buf);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        (String::from_utf16_lossy(&buf[..n.max(0) as usize]), process_name_for_pid(pid))
+    }
+}
+
 /// Presiona o suelta una tecla con su código físico: programas como Blender lo leen directo.
 unsafe fn key_event(vk: u8, up: bool) {
     let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u8;
     let flags = if up { KEYEVENTF_KEYUP } else { Default::default() };
+    // Flechas, Inicio, Fin, Insert, Supr y Win van marcadas: sin eso Windows las toma por el teclado numérico y anula Mayús.
+    let extended = matches!(vk, 0x21..=0x28 | 0x2C..=0x2E | 0x5B..=0x5D | 0xA6..=0xB7);
+    let flags = if extended { flags | KEYEVENTF_EXTENDEDKEY } else { flags };
     keybd_event(vk, scan, flags, 0);
 }
 
