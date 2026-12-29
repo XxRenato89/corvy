@@ -5,6 +5,7 @@
  *
  *   node src/tools/mirar.js "<carpeta o archivo>" "texto" ["otro texto"…]   (texto o expresión regular)
  *   node src/tools/mirar.js "<archivo>:120-180" ["<otro archivo>:1-60"…]    (tramos exactos; se pueden mezclar)
+ *   node src/tools/mirar.js "<carpeta>"   (qué hay dentro, compacto: subcarpetas con su cantidad y archivos)
  *   Opciones: --solo "*.vue" (filtra por nombre o ruta) · --lista (solo archivo y línea) · --max N (letras, por defecto 12000)
  *
  * No muestra archivos ignorados por git ni con claves (.env, credenciales, configuración de Corvy).
@@ -129,6 +130,29 @@ function search(files, patterns, { root, max = 12000, listOnly = false } = {}) {
   return out.join('\n');
 }
 
+/** Mapa compacto de una carpeta: una línea por subcarpeta con sus archivos, sin rutas repetidas. */
+function tree(dir, files, max) {
+  const by = new Map();
+  for (const f of files) {
+    const r = path.relative(dir, f);
+    const d = path.dirname(r);
+    if (!by.has(d)) by.set(d, []);
+    by.get(d).push(path.basename(r));
+  }
+  const rows = [...by].sort((a, b) => a[0].split(path.sep).length - b[0].split(path.sep).length || a[0].localeCompare(b[0]));
+  const out = [`${dir}: ${files.length} archivo(s)`];
+  const rest = new Map();
+  let used = 0;
+  for (const [d, names] of rows) {
+    const line = `${d === '.' ? '(raíz)' : d}/ ${names.slice(0, 40).join(', ')}${names.length > 40 ? ` … y ${names.length - 40} más` : ''}`;
+    if (used + line.length <= max) { used += line.length; out.push(line); continue; }
+    const top = d.split(path.sep).slice(0, 2).join(path.sep);
+    rest.set(top, (rest.get(top) || 0) + names.length);
+  }
+  if (rest.size) out.push(`No cupieron: ${[...rest].slice(0, 30).map(([d, n]) => `${d} (${n})`).join(', ')}`);
+  return out.join('\n');
+}
+
 function readRange(file, a, b, max) {
   if (isSecret(file)) return `=== ${file}\nNo se muestra: es un archivo de claves o de datos de Corvy.`;
   let lines;
@@ -150,7 +174,8 @@ function main(argv) {
     const m = a.match(/^(.+):(\d+)-(\d+)$/);
     if (m && fs.existsSync(m[1])) out.push(readRange(m[1], Number(m[2]), Number(m[3]), max)); else plain.push(a);
   }
-  if (plain.length === 1 && !out.length) throw new Error('Falta qué buscar. Uso: mirar.js "<carpeta o archivo>" "texto" ["otro"…] | "<archivo>:10-80"…');
+  if (plain.length === 1 && fs.existsSync(plain[0]) && fs.statSync(plain[0]).isDirectory()) out.push(tree(plain[0], listFiles(plain[0]), Math.min(max, 6000)));
+  else if (plain.length === 1 && !out.length) throw new Error('Falta qué buscar. Uso: mirar.js "<carpeta o archivo>" "texto" ["otro"…] | "<archivo>:10-80"…');
   if (plain.length > 1) {
     const [target, ...patterns] = plain;
     if (!fs.existsSync(target)) {
@@ -187,6 +212,7 @@ if (require.main === module) {
     assert.ok(/a\.js: 7/.test(main([dir, 'avisar', '--lista'])));
     assert.ok(/Sin resultados/.test(main([dir, 'avisar', '--solo', '*.vue'])));
     assert.ok(/No se muestra/.test(main([`${path.join(dir, '.env')}:1-3`])));
+    assert.ok(/\(raíz\)\/ .*a\.js/.test(main([dir])) && !/b\.js/.test(main([dir])));
     fs.writeFileSync(path.join(dir, 'k.js'), `const cfg = {\n  apiKey: 'abcdefgh12345',\n  g: 'AIza${'x'.repeat(35)}',\n  token: process.env.TOKEN,\n};`);
     const k = main([dir, 'apiKey']);
     assert.ok(/clave oculta/.test(k) && !/abcdefgh|AIzax/.test(k) && /process\.env\.TOKEN/.test(k), 'tapa claves escritas en el código');

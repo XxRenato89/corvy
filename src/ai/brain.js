@@ -488,7 +488,17 @@ const isCorrection = (text) => {
     || (n.length < 60 && !/\b(mi|el|la)\s+(wifi|internet|pc|mouse|teclado|audio|microfono)\b/.test(n) && /\bno\s+(funciona|sirve|anda)\b/.test(n));
 };
 
-function findRetry(chatId, text, isAiEngine, now = Date.now()) {
+// Lo que se dice muchas veces sin que nada haya fallado: "sí", "listo", "continúa", "haz push", "reinicia".
+const GO_ON = '(?:si|ya|ok|okey|dale|bueno|listo|adelante|perfecto|hazlo|sigue|continua|continuemos|sigamos|prosigue)';
+const GO_ON_RE = new RegExp(`^${GO_ON}(?: (?:${GO_ON}|por favor|porfa|con eso|con todo|asi|nomas|no mas))*$`);
+const REPEATABLE_RE = new RegExp(`^(?:${GO_ON} )*(?:(?:dile a \\w+ que )?(?:haz|hace|hacer|haga)(?: un| el)? (?:commit|push|deploy|build)|commit\\w*|push\\w*|sub(?:e|ir|elo)|public\\w+|despliega\\w*|reinicia\\w*|actualiza\\w*|compila\\w*|siguiente|otr[oa]|prueba\\w*|revisa(?:lo)? de nuevo)\\b`);
+const isGoOn = (text) => GO_ON_RE.test(normReq(text));
+// Datos concretos del pedido (hash, número, enlace): si cambian, es otro pedido con la misma redacción.
+const specifics = (s) => (normReq(s).match(/\b\w*\d\w*\b/g) || []).sort().join(' ');
+const ATTACH_ONLY = 'Analiza los archivos adjuntos y dime qué contienen o qué puedo hacer con ellos.';
+const attachKey = (list) => (list || []).map((p) => path.basename(String(p?.path || p))).sort().join('|');
+
+function findRetry(chatId, text, isAiEngine, now = Date.now(), attachments = []) {
   const chat = getChat(chatId);
   if (!chat) return null;
   const correction = isCorrection(text);
@@ -497,7 +507,11 @@ function findRetry(chatId, text, isAiEngine, now = Date.now()) {
     if (now - Date.parse(t.t) > (correction ? 30 : 15) * 60000) break;
     if (!isAiEngine(t.engine)) continue;
     if (correction) return { ...t, correction: true };
-    if (similarRequest(t.q, text)) return t;
+    if (!similarRequest(t.q, text)) continue;
+    if (isGoOn(text) || REPEATABLE_RE.test(normReq(text)) || specifics(t.q) !== specifics(text)) return null;
+    if (attachKey(t.attachments) !== attachKey(attachments)) return null; // otra captura, otro pedido
+    if (/^Detuve esta tarea/.test(String(t.a || ''))) return null; // lo paró el usuario: no falló
+    return t;
   }
   return null;
 }
@@ -717,7 +731,7 @@ function forNow(now = new Date(), { history = null, events = null } = {}) {
 module.exports = {
   MEMORY_PATH, HISTORY_PATH, ROUTINES_PATH, CHATS_DIR, RECENT_FILES_PATH, SHORTCUTS_PATH,
   init, scrubPersonal, backupMemory, logTurn, logEvent, recentTurns, historyCount, context, chatContext, deltaChatContext, maybeSummarizeChat, summarizeTurnOneLine,
-  similarRequest, findRetry, isCorrection, matchTeach, applyTeach, expandShortcut, findShortcut, sameIntent, loadShortcuts, addShortcut, deleteShortcut, ideas, acceptIdea, dismissIdea, forNow,
+  similarRequest, findRetry, isGoOn, isCorrection, matchTeach, applyTeach, expandShortcut, findShortcut, sameIntent, loadShortcuts, addShortcut, deleteShortcut, ideas, acceptIdea, dismissIdea, forNow,
   getRecentFiles, recordRecentFile,
   listChats, getChat, createChat, ensureChat, namedChat, renameChat, deleteChat, clearChat, appendChatTurn, rateTurn,
   dueRoutines, routineKey, loadRoutines, loadState, setState, markDone, dayKey
@@ -776,6 +790,15 @@ if (require.main === module) {
     assert.ok(findRetry(rc.id, 'Pásame el APK de corvyOS', (e) => e.startsWith('gemini')));
     assert.strictEqual(findRetry(rc.id, 'Pásame el APK de corvyOS', () => false), null, 'respuestas sin IA no cuentan');
     assert.strictEqual(findRetry(rc.id, 'pasame el apk', (e) => true, Date.now() + 16 * 60000), null, 'pasados 15 min ya no');
+    // Repetir la frase no es reintentar: "sí", "continúa", otra captura, otro commit.
+    const add = (q, attachments = [], a = 'Listo.') => { rc.turns.push({ seq: rc.turns.length + 1, t: new Date().toISOString(), q, a, engine: 'gemini-x', actions: [], files: [], attachments }); saveChat(rc); };
+    for (const q of ['Sí', 'listo', 'Continúa', 'Sí, haz commit y push', 'Sí, commitear y subir', 'reinicia el servidor']) { add(q); assert.strictEqual(findRetry(rc.id, q, () => true), null, q); }
+    add('sube a main el commit local abc1234'); assert.strictEqual(findRetry(rc.id, 'sube a main el commit local def5678', () => true), null);
+    add(ATTACH_ONLY, ['C:/x/a.png']);
+    assert.strictEqual(findRetry(rc.id, ATTACH_ONLY, () => true, Date.now(), ['C:/x/b.png']), null, 'otra captura');
+    assert.ok(findRetry(rc.id, ATTACH_ONLY, () => true, Date.now(), ['C:/x/a.png']), 'la misma captura sí');
+    add('busca la guia de redes', [], 'Detuve esta tarea a tu pedido.'); assert.strictEqual(findRetry(rc.id, 'busca la guia de redes', () => true), null);
+    assert.ok(isGoOn('Sí, dale') && isGoOn('continúa porfa') && !isGoOn('sí, pero cambia el color') && !isGoOn('ya no funciona'));
     // Correcciones reales: cuentan como reintento aunque no se parezcan al pedido anterior.
     for (const q of ['No lo hiciste', 'Te equivocaste de video el primer video es otro', 'Ni siquiera abriste en la web en brave', 'Eso revisa eso, no funciona', 'Está todo descuadrado verifica todo'])
       assert.ok(findRetry(rc.id, q, () => true)?.correction, q);

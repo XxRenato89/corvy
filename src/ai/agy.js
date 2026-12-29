@@ -41,8 +41,7 @@ const AGENT_NAME = 'corvy';
 const AGENT_PATH = path.join(HOME, '.gemini', 'antigravity-cli', 'agents', `${AGENT_NAME}.md`);
 const AGENT_TOOLS = [
   'run_command', 'manage_task', 'read_file', 'write_file', 'edit_file',
-  'ask_question', 'search_web', 'invoke_subagent', 'define_subagent',
-  'manage_subagents', 'send_message', 'schedule'
+  'ask_question', 'search_web', 'invoke_subagent', 'schedule' // cada una viaja en todos los pasos: solo las que usa
 ];
 
 // Qué hereda el agente. repo_and_org: solo lo de workspace/.agents (skills de Corvy y la guardia de hooks.json), sin los

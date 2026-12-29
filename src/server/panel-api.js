@@ -2937,10 +2937,13 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
 
       // Mismo pedido en <15 min que ya fue a la IA: la respuesta no le sirvió. Va al modelo de tareas pesadas
       // (salvo que eligiera uno a mano) y con la respuesta anterior a la vista para que cambie de enfoque.
-      const retry = brain.findRetry(chatId, promptText, (e) => !!ENGINE_LABELS[e]);
+      const retry = brain.findRetry(chatId, promptText, (e) => !!ENGINE_LABELS[e], Date.now(), attachments);
+      // "Sí", "continúa": sigue la tarea que estaba en curso, con el modelo de esa tarea y no el de charla.
+      const going = !attachments.length && brain.isGoOn(promptText) ? brain.getChat(chatId)?.turns.at(-1) : null;
+      const goingTask = going && ['code', 'heavy', 'web', 'pc'].includes(going.task) && Date.now() - Date.parse(going.t) < 3600000 ? going.task : null;
       let route = body.engine && ENGINE_LABELS[body.engine]
         ? { model: body.engine, task: router.classify(promptText, { attachments }), reason: 'elegido en el chat' }
-        : routeRequest(promptText, { attachments });
+        : routeRequest(promptText, { attachments, task: goingTask });
       if (retry && !(body.engine && ENGINE_LABELS[body.engine])) {
         const strong = routeRequest(promptText, { attachments, task: 'heavy' });
         route = { ...route, model: strong.model, reason: `${retry.correction ? 'corrección' : 'reintento'}: ${retry.engine === strong.model ? 'mismo modelo, otro enfoque' : 'modelo más fuerte'}` };
