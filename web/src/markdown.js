@@ -1,5 +1,12 @@
 // Markdown básico de las respuestas, como datos: se dibuja con nodos de Vue y nunca como HTML.
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n](?:[^\n]*?[^*\n])?\*\*)|(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))|(https?:\/\/[^\s<>)\]]+)|(?<![\w*])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?![\w*])/g;
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n](?:[^\n]*?[^*\n])?\*\*)|(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))|(https?:\/\/[^\s<>)\]]+)|(\[[^\]\n]+\]\(file:[^)\n]*\))|(?<![\w*])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?![\w*])/g;
+
+// Código citado: [soporte.js](file:///C:/…/soporte.js#L35-L42) -> nombre y línea, sin la ruta del PC.
+function fileRef(source) {
+  const [, label, href] = source.match(/^\[([^\]]+)\]\((.+)\)$/);
+  const line = href.match(/#?L(\d+)(?:-L?(\d+))?$/);
+  return { type: 'file', name: label.replace(/`/g, '').split(/[\\/]/).pop(), line: line ? `L${line[1]}${line[2] && line[2] !== line[1] ? `-${line[2]}` : ''}` : '' };
+}
 
 export function parseInline(text) {
   const source = String(text ?? '');
@@ -18,7 +25,8 @@ export function parseInline(text) {
       const href = match[4].replace(/[.,;:!?]+$/, '');
       end = match.index + href.length;
       nodes.push({ type: 'link', href, label: href });
-    } else nodes.push({ type: 'italic', children: parseInline(match[5]) });
+    } else if (match[5]) nodes.push(fileRef(match[5]));
+    else nodes.push({ type: 'italic', children: parseInline(match[6]) });
     last = end;
   }
   pushText(source.slice(last));
@@ -89,4 +97,21 @@ export function parseBlocks(text) {
     blocks.push({ type: 'p', children: parseInline(paragraph.join('\n')) });
   }
   return blocks;
+}
+
+const inlineText = (nodes) => nodes.map((n) => {
+  if (n.children) return inlineText(n.children);
+  if (n.type === 'file') return n.name;
+  if (n.type === 'link') return n.label === n.href ? n.href : `${n.label} (${n.href})`;
+  return n.value;
+}).join('');
+
+/** El mismo contenido sin marcas de formato: para copiar, leer en voz alta y avisos. */
+export function plainText(text) {
+  return parseBlocks(text).map((b) => {
+    if (b.type === 'code') return b.value;
+    if (b.type === 'rule') return '';
+    if (b.items) return b.items.map((item, i) => `${b.type === 'ol' ? `${b.start + i}.` : '•'} ${inlineText(item)}`).join('\n');
+    return inlineText(b.children);
+  }).filter(Boolean).join('\n\n');
 }

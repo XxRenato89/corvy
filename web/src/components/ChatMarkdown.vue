@@ -17,6 +17,7 @@ const blocks = computed(() => parseBlocks(props.text));
 
 function inlineNode(node, key) {
   if (node.type === 'code') return h('code', { key, class: 'px-1.5 py-0.5 rounded-md bg-primary/10 text-primary font-mono text-[0.88em]' }, node.value);
+  if (node.type === 'file') return h('span', { key, class: 'px-1.5 py-0.5 rounded-md bg-primary/10 text-primary font-mono text-[0.88em]' }, node.line ? `${node.name} · ${node.line}` : node.name);
   if (node.type === 'bold') return h('strong', { key, class: 'font-semibold' }, inline(node.children));
   if (node.type === 'italic') return h('em', { key }, inline(node.children));
   if (node.type === 'link') return h('a', { key, href: node.href, target: '_blank', rel: 'noopener noreferrer', class: 'text-primary underline underline-offset-2 break-all' }, node.label);

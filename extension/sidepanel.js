@@ -48,7 +48,17 @@ function extractFiles(raw) {
   });
   return files;
 }
-const cleanText = (text) => String(text || '').replace(/\[ARCHIVO:\s*([^\]]+)\]\s*/gi, (_, p) => `${p.trim()}\n`).trim();
+// Texto simple: sin la ruta del archivo (sale como enlace de descarga) ni marcas de markdown.
+const cleanText = (text) => String(text || '')
+  .replace(/\[ARCHIVO:[^\]]*\][ \t]*/gi, '')
+  .replace(/\[([^\]\n]+)\]\(file:[^)\n]*\)/gi, '$1')
+  .replace(/^[ \t]*```.*$\n?/gm, '')
+  .replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
+  .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+  .replace(/`/g, '')
+  .replace(/^[ \t]*[-*][ \t]+/gm, '• ')
+  .replace(/\n{3,}/g, '\n\n')
+  .trim();
 
 async function activeTab() {
   try { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); return tab || null; } catch { return null; }
@@ -183,7 +193,7 @@ async function sendText(rawText) {
       await new Promise((r) => setTimeout(r, 450));
       const job = await api(`/api/chat/job?id=${encodeURIComponent(start.jobId)}`);
       if (job.status === 'running') {
-        if (job.partial) { holder.body.textContent = job.partial; scrollEnd(); }
+        if (job.partial) { holder.body.textContent = cleanText(job.partial); scrollEnd(); }
         const s = Math.round((Date.now() - t0) / 1000);
         stepEl.textContent = job.step ? `${job.step}${job.stepDetail ? `: ${job.stepDetail}` : ''} · ${s}s` : `Trabajando… ${s}s`;
       }

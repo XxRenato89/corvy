@@ -73,6 +73,7 @@ const planner = require('../ai/planner');
 const selfReview = require('../ai/self-review');
 const pcCtl = require('../pc/pc-ctl');
 const activity = require('./activity');
+const { cleanChatText } = require('./reply-text');
 
 // MAC y broadcast de la tarjeta Ethernet: la APK los guarda para encender el PC con Wake-on-LAN cuando está apagado.
 function wolInfo() {
@@ -621,7 +622,7 @@ function createPanelHandler(deps) {
       ...j,
       ctl: undefined,
       queuePos,
-      partial: j.status === 'done' || j.status === 'cancelled' ? '' : cleanPlainText(j.partial || '').replace(/^Listo\.$/, '')
+      partial: j.status === 'done' || j.status === 'cancelled' ? '' : cleanChatText(j.partial || '').replace(/^Listo\.$/, '')
     };
   }
 
@@ -1941,6 +1942,23 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
       return sendJson(res, 200, { ok: true, dir: target, entries: listDirectoryEntries(target, mediaTools) });
     }
 
+    // Peso de los archivos que el chat entrega como tarjeta. Lo bloqueado o inexistente se responde igual: sin datos.
+    if (req.method === 'POST' && pathname === '/api/files/info') {
+      const body = JSON.parse(await readBody(req, 32000) || '{}');
+      const files = {};
+      for (const p of (Array.isArray(body.paths) ? body.paths : []).slice(0, 40)) {
+        if (typeof p !== 'string') continue;
+        files[p] = null;
+        try {
+          const full = path.resolve(p);
+          if (!isAllowedPath(full, allowedRoots) || BLOCKED_FILES.test(full)) continue;
+          const st = fs.statSync(full);
+          if (st.isFile()) files[p] = { size: st.size };
+        } catch {}
+      }
+      return sendJson(res, 200, { ok: true, files });
+    }
+
     if (req.method === 'GET' && pathname === '/api/download') {
       const filePath = path.resolve(urlObj.searchParams.get('path') || '');
       if (!isAllowedPath(filePath, allowedRoots) || BLOCKED_FILES.test(filePath) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
@@ -2870,7 +2888,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
                 const cont = await executeWithEngine(r.model, buildChatPrompt(`Tu respuesta anterior quedó en curso:\n${String(out).slice(-400)}\n\nTermina lo que quedó pendiente ahora mismo y entrega el resultado final ya completado, sin pedir confirmación.`, [], chatId), PROYECTOS_DIR, { chatId, task: r.task });
                 if (cont && !/^Error:/i.test(cont)) out = `${out}\n\n${cont}`.trim();
               }
-              const clean = job.stopped ? 'Detuve esta tarea a tu pedido.' : cleanPlainText(out);
+              const clean = job.stopped ? 'Detuve esta tarea a tu pedido.' : cleanChatText(out);
               job.step = '';
               job.status = 'done';
               job.message = clean;
@@ -3033,7 +3051,7 @@ Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 16 Id,
         },
         onDone: (reply) => {
           if (!brain.getChat(chatId)) { job.status = 'cancelled'; job.step = ''; return; }
-          const clean = job.stopped ? 'Detuve esta tarea a tu pedido.' : cleanPlainText(reply);
+          const clean = job.stopped ? 'Detuve esta tarea a tu pedido.' : cleanChatText(reply);
           const { chat: updated, turn } = brain.appendChatTurn(chatId, {
             q: promptText, a: clean, attachments, engine: job.engine, task: route.task, actions: turnActions
           });

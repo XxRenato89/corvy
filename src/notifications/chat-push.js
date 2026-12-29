@@ -4,6 +4,7 @@
  * Va como mensaje FCM solo de datos: la app arma la notificación con botones (mobile/App.js).
  * Autotest: node src/notifications/chat-push.js
  */
+const { stripMarkdown } = require('../server/reply-text');
 const Q_RE = /^[ \t•-]*\[PREGUNTA(\+)?\][ \t]*(.+)$/gim;
 const REC_RE = /^\((?:recomendad[oa]|recommended)\)\s*/i;
 const MAX_OPTIONS = 2; // Android muestra 3 botones: 2 opciones + "Responder"
@@ -15,7 +16,7 @@ function buildChatPush({ chatId, chatTitle = '', reply = '' }) {
     if (q) questions.push({ q, multi: !!plus, options: opts.map((o) => o.replace(REC_RE, '').trim()).filter(Boolean) });
     return '';
   });
-  const plain = text
+  const plain = stripMarkdown(text)
     .replace(/^[ \t•-]*\[OPCION\*?\].*$/gim, '')
     .replace(/\[(ARCHIVO|AUDIO):[^\]]*\]/gi, '')
     .replace(/\s+/g, ' ')
@@ -47,6 +48,7 @@ if (require.main === module) {
   assert.strictEqual(done.title, 'Corvy terminó · Informe');
   assert.strictEqual(done.body, 'Listo, quedó el informe.');
   assert.deepStrictEqual(JSON.parse(done.data.options), []);
+  assert.strictEqual(buildChatPush({ chatId: 'c1', reply: '## Hecho\n**Todo** en `a.js`' }).body, 'Hecho Todo en a.js', 'el aviso va sin markdown');
   const ask = buildChatPush({ chatId: 'c1', reply: 'Falta un dato.\n[PREGUNTA] ¿Hago push? | (Recomendado) Sí, haz push | No, déjalo local | Otra cosa' });
   assert.strictEqual(ask.title, 'Corvy necesita tu respuesta');
   assert.strictEqual(ask.body, '¿Hago push?');

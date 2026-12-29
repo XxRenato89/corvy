@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { parseBlocks, parseInline } from './markdown.js';
+import { parseBlocks, parseInline, plainText } from './markdown.js';
 
 assert.deepStrictEqual(parseInline('hola **mundo**')[1], { type: 'bold', children: [{ type: 'text', value: 'mundo' }] });
 assert.deepStrictEqual(parseInline('usa `npm test`')[1], { type: 'code', value: 'npm test' });
@@ -20,4 +20,8 @@ assert.strictEqual(parseBlocks('```\nsin cerrar').at(0).value, 'sin cerrar', 'fu
 assert.strictEqual(parseBlocks('3. tres\n4. cuatro')[0].start, 3);
 assert.deepStrictEqual(parseBlocks('• punto')[0].type, 'ul');
 assert.deepStrictEqual(parseBlocks(''), []);
+assert.deepStrictEqual(parseInline('en [soporte.js](file:///C:/x/soporte.jsL35-L42) hoy')[1], { type: 'file', name: 'soporte.js', line: 'L35-42' }, 'código citado sin la ruta');
+assert.deepStrictEqual(parseInline('[a.js](file:///C:/x/a.js#L7)')[0], { type: 'file', name: 'a.js', line: 'L7' });
+assert.strictEqual(parseInline('[a.js](file:///C:/x/a.js)')[0].line, '');
+assert.strictEqual(plainText('## Hecho\n- **Uno** en `a.js`\n- [b.js](file:///C:/x/b.js)\n\n```\n# nota\n```'), 'Hecho\n\n• Uno en a.js\n• b.js\n\n# nota');
 console.log('OK markdown.js');

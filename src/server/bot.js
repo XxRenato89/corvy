@@ -132,27 +132,7 @@ const ROOT_SHORTCUTS = {
 process.on('uncaughtException', (err) => console.error('Uncaught:', err.message));
 process.on('unhandledRejection', (err) => console.error('Unhandled:', err && err.message ? err.message : err));
 
-const PROGRESS_LINE_RE = /^(?:estoy|ahora\s+estoy|sigo|voy\s+a|lanc[eé]|revisando|armando|probando|comprobando|esperando|abriendo|cargando)\b[^\n]{0,400}$/i;
-
-function cleanPlainText(raw) {
-  let text = String(raw || '').trim();
-  text = text.replace(/\n*---\s*\n*\*?Omitido[\s\S]*$/i, '');
-  text = text.replace(/\n*\*?Omitido:[\s\S]*$/i, '');
-  // La regla global de agy (GEMINI.md) a veces agrega la coletilla en inglés.
-  text = text.replace(/\n*(?:---\s*\n*)?\*?(?:Skipped|Risk|Riesgo):\*?[\s\S]*$/i, '');
-  // Nota corta pegada al final tras una línea "---" (misma regla global, otra redacción).
-  text = text.replace(/\n+-{3,}\s*\n[^\n]{0,300}\s*$/, '');
-  // Avisos de progreso que el modelo escribió mientras trabajaba ("Estoy probando…; te aviso apenas responda") quedan
-  // pegados antes del resultado. Se quitan solo si después viene el resultado de verdad.
-  const lines = text.split('\n');
-  let skip = 0;
-  while (skip < lines.length - 1 && PROGRESS_LINE_RE.test(lines[skip].trim())) skip++;
-  if (skip > 0 && lines.slice(skip).join('\n').trim().length >= 40) text = lines.slice(skip).join('\n').trim();
-  text = text.replace(/[*`#]/g, '');
-  text = text.replace(/^[ \t]*-\s+/gm, '• ');
-  text = text.replace(/\n{3,}/g, '\n\n');
-  return text.trim() || 'Listo.';
-}
+const { cleanPlainText } = require('./reply-text');
 
 // ============================================================================
 // MULTI-ENGINE AI ROUTER + CLAUDE REMOTE CONTROL + OLLAMA + OPENROUTER
@@ -729,8 +709,8 @@ function corvyPreamble() {
     ``,
     `CÓMO RESPONDES`,
     `Primero la respuesta o el resultado; nada de saludos, relleno ni despedidas. Español natural, como un amigo que sabe de computadores. Breve: 1 a 4 líneas si basta; más solo si el contenido lo exige. Si hiciste varias cosas, resume qué hiciste y cómo quedó, sin narrar cada paso.`,
-    `Formato: texto plano. Sin asteriscos, almohadillas ni comillas invertidas. Para listas usa "•" al inicio de la línea. No agregues líneas finales de Omitido, Skipped, Riesgo ni Risk.`,
-    `Archivos: está prohibido escribir rutas o ubicaciones locales en el texto. Para entregar un archivo pon en una línea aparte [ARCHIVO: ruta_absoluta_exacta]; el sistema lo envía descargable. Enlaces web: URL completa https://...`,
+    `Formato: markdown liviano, pensado para leerse en un celular. **Negrita** solo en el dato clave, listas con "- " de frases cortas y \`código\` para comandos o nombres de archivo. Títulos con ## solo si la respuesta es larga; sin tablas. No agregues líneas finales de Omitido, Skipped, Riesgo ni Risk.`,
+    `Archivos: está prohibido escribir rutas o ubicaciones locales en el texto, tampoco como enlaces file:///; si citas código, escribe solo el nombre y la línea (\`soporte.js:35\`). Para entregar un archivo pon en una línea aparte [ARCHIVO: ruta_absoluta_exacta]; el sistema lo envía descargable. Enlaces web: URL completa https://...`,
     ``,
     `PREGUNTAS CON OPCIONES (el panel las muestra como botones; así haces el grill-me)`,
     `Primero 1 a 3 líneas: qué entendiste y qué falta definir. Luego cada pregunta en su propia línea, al final:`,

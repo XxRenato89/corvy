@@ -2,6 +2,7 @@
 
 ## Sin publicar
 
+- **Respuestas más bonitas en el celular:** los archivos llegan en tarjetas a todo el ancho con tipo, peso y botones grandes; varias capturas se deslizan con el dedo; el código citado se ve como «soporte.js · L35», sin rutas del PC. El chat conserva negritas, listas y código, y la voz, los avisos y la extensión reciben el texto limpio (`src/server/reply-text.js`).
 - **Abre y ejecuta mucho más, al instante y sin IA** (`src/pc/launcher.js`): sitios («abre render», «abre nic.cl», «busca lofi en youtube»), carpetas y «la última descarga», proyectos en su editor o en una terminal («abre MiTaller en antigravity»), apps en un monitor, maximizadas o como administrador, varias a la vez («abre spotify, discord y steam»), ajustes de Windows, capturas, monitores, pestañas y apagar o reiniciar el PC (siempre pregunta antes). También levanta servidores locales («levanta la web de MiTaller») y corre pruebas o builds de un proyecto. «Qué órdenes rápidas tienes» muestra la lista.
 - **Entiende mejor lo que dictas:** ignora «porfa», «nada más» o «en el pc», reconoce apps mal transcritas («after werner» por MSI Afterburner) y puedes enseñarle sitios («aprende que mihosting significa abre cpanel.mihosting.cl»).
 - **Arreglado: órdenes para otro PC que se ejecutaban en este.** Con otro equipo elegido en el chat, «apaga la pantalla» o «abre Chrome» actuaban aquí. También funcionan por fin las escenas propias (`data/fast-scenes.json`), y apagar un servidor local ya no puede cerrar un proceso ajeno que reutilizó su número.

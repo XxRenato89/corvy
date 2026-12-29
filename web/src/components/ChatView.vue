@@ -269,93 +269,24 @@
           :streaming="m.streaming"
         />
 
-        <div v-if="imagesOf(m).length" class="mt-2.5 grid gap-2 whitespace-normal" :class="imagesOf(m).length > 1 ? 'grid-cols-2' : 'grid-cols-1 max-w-105'">
-          <a v-for="f in imagesOf(m)" :key="f" :href="imageHref(f)" target="_blank" class="block rounded-xl overflow-hidden border border-border bg-background" :aria-label="`Ver imagen ${baseName(f)}`" @click.prevent="openViewer(f)">
-            <img :src="imageHref(f)" :alt="baseName(f)" loading="lazy" class="w-full max-h-[45dvh] object-contain">
+        <!-- Una imagen va a todo el ancho; varias se deslizan con el dedo. -->
+        <div
+          v-if="imagesOf(m).length"
+          class="mt-2.5 w-full whitespace-normal"
+          :class="imagesOf(m).length > 1 ? 'flex gap-2 overflow-x-auto overscroll-x-contain snap-x snap-mandatory pb-1.5' : 'max-w-110'"
+          :tabindex="imagesOf(m).length > 1 ? 0 : undefined"
+          :role="imagesOf(m).length > 1 ? 'group' : undefined"
+          :aria-label="imagesOf(m).length > 1 ? `${imagesOf(m).length} imágenes` : undefined"
+        >
+          <a v-for="(f, i) in imagesOf(m)" :key="f" :href="imageHref(f)" target="_blank" class="relative block rounded-xl overflow-hidden border border-border bg-background" :class="imagesOf(m).length > 1 && 'shrink-0 snap-start w-[86%] @xl/thread:w-[48%]'" :aria-label="`Ver imagen ${baseName(f)}`" @click.prevent="openViewer(f)">
+            <img :src="imageHref(f)" :alt="baseName(f)" loading="lazy" class="w-full max-h-[55dvh] object-contain">
+            <span v-if="imagesOf(m).length > 1" class="absolute right-2 top-2 rounded-full bg-background/85 px-2 py-0.5 text-2xs font-semibold tabular-nums text-foreground" aria-hidden="true">{{ i + 1 }}/{{ imagesOf(m).length }}</span>
           </a>
         </div>
 
         <AudioCard v-for="a in (m.streaming ? [] : m.audios || [])" :key="a.path" :path="a.path" :quote="a.quote" />
 
-        <div v-if="chipFiles(m).length" class="flex flex-wrap gap-2 mt-2.5" :class="m.role === 'user' && 'justify-end'">
-          <template v-for="f in chipFiles(m)" :key="f">
-            <div
-              v-if="isPreviewableFile(f)"
-              class="inline-flex max-w-full min-w-0 items-stretch rounded-xl border border-border bg-surface hover:border-primary/50 overflow-hidden transition-colors"
-            >
-              <button
-                type="button"
-                class="inline-flex min-w-0 items-center gap-2.5 pl-1.5 pr-3 py-1.5 bg-transparent border-0 text-left text-foreground cursor-pointer hover:bg-muted/50 transition-colors"
-                :aria-label="`${fileViewerMeta(f).action}: ${baseName(f)}`"
-                :title="`${fileViewerMeta(f).action}: ${baseName(f)}`"
-                @click="openViewer(f)"
-              >
-                <span class="size-8 shrink-0 inline-flex items-center justify-center rounded-lg" :class="fileViewerMeta(f).tone">
-                  <component :is="fileChipIcon(f)" class="size-4" aria-hidden="true" />
-                </span>
-                <span class="min-w-0 flex flex-col leading-tight">
-                  <span class="truncate text-xs font-medium">{{ baseName(f) }}</span>
-                  <span class="text-2xs text-primary inline-flex items-center gap-1">
-                    <component :is="getFileViewerKind(f) === 'video' ? Play : Eye" class="size-3" aria-hidden="true" />
-                    {{ fileViewerMeta(f).action }}
-                  </span>
-                </span>
-              </button>
-              <button
-                v-if="inApp"
-                type="button"
-                class="inline-flex items-center justify-center px-3 border-l border-border bg-transparent text-muted-foreground hover:text-foreground hover:bg-muted/50 border-y-0 border-r-0 cursor-pointer transition-colors"
-                :aria-label="`Guardar o compartir ${baseName(f)}`"
-                :title="`Guardar o compartir ${baseName(f)}`"
-                @click="shareToPhone(f)"
-              >
-                <Share2 class="size-4" aria-hidden="true" />
-              </button>
-              <a
-                v-else
-                :href="downloadHref(f)"
-                :download="baseName(f)"
-                class="inline-flex items-center justify-center px-2.5 border-l border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 no-underline transition-colors"
-                :aria-label="`Descargar ${baseName(f)}`"
-                :title="`Descargar ${baseName(f)}`"
-              >
-                <Download class="size-3.5" aria-hidden="true" />
-              </a>
-            </div>
-            <div
-              v-else
-              class="inline-flex max-w-full min-w-0 items-stretch rounded-xl border border-border bg-surface hover:border-primary/50 overflow-hidden transition-colors"
-            >
-              <a
-                v-if="!inApp"
-                :href="downloadHref(f)"
-                :download="baseName(f)"
-                class="inline-flex max-w-full min-w-0 items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 text-foreground no-underline transition-colors hover:bg-muted/50"
-                :aria-label="`Descargar ${baseName(f)}`"
-                :title="`Descargar ${baseName(f)}`"
-              >
-                <span class="size-8 shrink-0 inline-flex items-center justify-center rounded-lg bg-primary/10 text-primary"><FileText class="size-4" aria-hidden="true" /></span>
-                <span class="min-w-0 flex flex-col leading-tight">
-                  <span class="truncate text-xs font-medium">{{ baseName(f) }}</span>
-                  <span class="text-2xs text-muted-foreground inline-flex items-center gap-1"><Download class="size-3" aria-hidden="true" />Descargar</span>
-                </span>
-              </a>
-              <button
-                v-else
-                type="button"
-                class="inline-flex max-w-full min-w-0 items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 bg-transparent border-0 text-left text-foreground cursor-pointer hover:bg-muted/50 transition-colors"
-                :aria-label="`Guardar o compartir ${baseName(f)}`"
-                @click="shareToPhone(f)"
-              >
-                <span class="size-8 shrink-0 inline-flex items-center justify-center rounded-lg bg-primary/10 text-primary"><FileText class="size-4" aria-hidden="true" /></span>
-                <span class="min-w-0 flex flex-col leading-tight">
-                  <span class="truncate text-xs font-medium">{{ baseName(f) }}</span>
-                  <span class="text-2xs text-primary inline-flex items-center gap-1"><Share2 class="size-3" aria-hidden="true" />Guardar / compartir</span>
-                </span>
-              </button>
-            </div>
-          </template>
-        </div>
+        <FileCards v-if="chipFiles(m).length" :files="chipFiles(m)" @open="openViewer" @share="shareToPhone" />
 
         <div v-if="m.options?.length && !m.streaming" class="mt-3 grid grid-cols-1 @sm/thread:grid-cols-2 @2xl/thread:grid-cols-3 gap-2 whitespace-normal">
           <button
@@ -493,7 +424,7 @@
               :class="ICON_BTN"
               :aria-label="m.role === 'bot' ? 'Copiar respuesta' : 'Copiar mensaje'"
               title="Copiar"
-              @click="copyText(m.role === 'bot' ? m.raw : m.displayText)"
+              @click="copyText(m.role === 'bot' ? plainText(m.raw) : m.displayText)"
             >
               <Copy class="size-3.5" aria-hidden="true" />
             </button>
@@ -736,11 +667,13 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, ChevronDown, Globe, Copy, Sparkles, Cpu, Eye, Film, FolderGit2, Image as ImageIcon, Mail, Monitor, Play, Presentation, Zap, Download, FileText, Info, ListPlus, Menu, Mic, Paperclip, Pencil, Share2, Square, SquarePen, ThumbsDown, ThumbsUp, Volume2, VolumeX, X } from 'lucide-vue-next';
-import { IMG_RE, baseName, downloadHref, fileViewerMeta, getFileViewerKind, inlineHref, isPreviewableFile, openFileViewer } from '@/lib/fileViewer';
+import { ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, ChevronDown, Globe, Copy, Sparkles, Cpu, FolderGit2, Mail, Monitor, Zap, FileText, Info, ListPlus, Menu, Mic, Paperclip, Pencil, Square, SquarePen, ThumbsDown, ThumbsUp, Volume2, VolumeX, X } from 'lucide-vue-next';
+import { IMG_RE, baseName, downloadHref, inlineHref, isPreviewableFile, openFileViewer } from '@/lib/fileViewer';
 import { api, copyToClipboard, groupFamilies, inApp, nativeSend, showOsNotification, store, toast, LOCALE, featureOn, loadStatus } from '@/store';
 import { answersToText, parseOptions, parseQuestions } from '@/questions';
 import { FATAL_SPEECH, cleanDictation, fixTerms, joinText, mergeResults, needsSmartFormat, punctuate } from '@/dictation';
+import FileCards from '@/components/FileCards.vue';
+import { plainText } from '@/markdown';
 import AudioCard from '@/components/AudioCard.vue';
 import MissionCard from '@/components/MissionCard.vue';
 import ChatMarkdown from '@/components/ChatMarkdown.vue';
@@ -898,7 +831,7 @@ const displayedMessages = computed(() => {
     list.push(u);
 
     const secs = Math.max(0, Math.round((nowTick.value - (j.startedAt || j.createdAt)) / 1000));
-    const partial = j.partial ? parseOptions(parseQuestions(j.partial).text).text : '';
+    const partial = j.partial ? parseOptions(parseQuestions(j.partial).text).text.replace(/\[(?:ARCHIVO|AUDIO):[^\]]*\]?/gi, '').trim() : '';
     const bot = makeMsg('bot', '', [j.engine || 'Corvy', j.task].filter(Boolean).join(' · '));
     bot.key = `b-${j.id}`;
     bot.displayText = partial;
@@ -936,7 +869,7 @@ function parseMessageParts(raw) {
   for (const f of files) if (AUDIO_RE.test(f) && !audios.some((a) => a.path === f)) audios.push({ path: f, quote: '' });
   const displayText = s
     .replace(/\[AUDIO:[^\]]*\]\s*/gi, '')
-    .replace(/\[ARCHIVO:\s*([^\]]+)\]\s*/gi, (_, p) => (IMG_RE.test(p.trim()) || AUDIO_RE.test(p.trim()) ? '' : `${p.trim()}\n`)).trim();
+    .replace(/\[ARCHIVO:[^\]]*\][ \t]*/gi, '').replace(/\n{3,}/g, '\n\n').trim();
   const links = [...new Set(s.replace(/^.*\[OPCION\*?\].*$/gim, '').match(/https?:\/\/[^\s<)]+/g) || [])];
   return { displayText, files, links, audios };
 }
@@ -990,14 +923,6 @@ const AUDIO_RE = /\.(ogg|oga|opus|m4a|mp3|wav|aac)$/i;
 const chipFiles = (m) => [...new Set([...(m.files || []), ...(m.attachPaths || []).filter((f) => !IMG_RE.test(f))])].filter((f) => !AUDIO_RE.test(f));
 const imagesOf = (m) => [...new Set([...(m.files || []), ...(m.attachPaths || [])])].filter((f) => IMG_RE.test(f));
 const imageHref = inlineHref;
-
-function fileChipIcon(f) {
-  const k = getFileViewerKind(f);
-  if (k === 'pptx' || k === 'legacy-ppt') return Presentation;
-  if (k === 'video') return Film;
-  if (k === 'image') return ImageIcon;
-  return FileText;
-}
 
 function openViewer(f) {
   if (IMG_RE.test(f)) {
@@ -1337,7 +1262,7 @@ function handleFinishedJob(j) {
     return;
   }
   const msg = makeMsg('bot', j.message);
-  const spoken = msg.questions.length ? `${msg.displayText}\n${msg.questions.map((x) => x.q).join('\n')}` : msg.displayText;
+  const spoken = spokenText(msg);
   if (!isCurrent) toast(`Corvy respondió en «${j.chatTitle || 'otro chat'}»`);
   if (document.hidden) showOsNotification(msg.questions.length ? 'Corvy tiene preguntas' : `Corvy · ${j.chatTitle || 'Chat'}`, spoken, j.id);
   if (isCurrent && ttsEnabled.value && 'speechSynthesis' in window) {
@@ -1507,8 +1432,9 @@ async function send() {
 async function copyText(txt) { toast(await copyToClipboard(txt) ? 'Respuesta copiada' : 'No pude copiar'); }
 const playingMsgId = ref(null);
 let botAudioEl = null;
+const spokenText = (m) => [plainText(m.displayText), ...(m.questions || []).map((x) => x.q)].filter(Boolean).join('\n');
 async function speakBotMessage(m) {
-  const txt = String(m?.raw || '').trim();
+  const txt = m ? spokenText(m) : '';
   if (!txt) return;
   if (botAudioEl) { try { botAudioEl.pause(); } catch {} botAudioEl = null; }
   if (playingMsgId.value === m.id) { playingMsgId.value = null; return; }
