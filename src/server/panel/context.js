@@ -25,7 +25,7 @@ function createContext(deps) {
   const nextJobSeq = () => chatJobSeq++;
 
   const AUDIO_DIRS = () => [config.downloadDir, path.join(os.homedir(), 'Downloads')];
-  const allowedRoots = [PROYECTOS_DIR, config.downloadDir, path.join(os.homedir(), 'Downloads'), path.join(os.homedir(), 'Desktop'), path.join(os.homedir(), 'Documents')];
+  const allowedRoots = [PROYECTOS_DIR, config.downloadDir, path.join(os.homedir(), 'Downloads'), path.join(os.homedir(), 'Desktop'), path.join(os.homedir(), 'Documents'), require('../../paths').videosDir()];
   const BLOCKED_FILES = /(\\|\/)(config\.json|\.env(\..*)?|.*\.pem|.*\.key|.*service-account.*\.json|fcm-tokens\.json|google-services\.json|local-config\.js|tunnel\.json|pcs\.json|remote-kits\.json|mini-auth\.json|.*\.keystore)$/i;
   const pendingPhoneActions = [];
   function queuePhoneAction(act, params = {}) {

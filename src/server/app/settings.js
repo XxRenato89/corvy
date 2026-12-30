@@ -72,11 +72,12 @@ module.exports = (core) => {
   fs.mkdirSync(config.downloadDir, { recursive: true });
   fs.writeFileSync(PID_PATH, String(process.pid), 'utf8');
   const HOME = os.homedir();
-  const FILE_ROOTS = () => [config.downloadDir, path.join(os.homedir(), 'Downloads'), path.join(os.homedir(), 'Documents'), PROYECTOS_DIR, path.join(os.homedir(), 'Desktop')].filter((d, i, a) => d && a.indexOf(d) === i);
+  const FILE_ROOTS = () => [config.downloadDir, path.join(os.homedir(), 'Downloads'), path.join(os.homedir(), 'Documents'), PROYECTOS_DIR, path.join(os.homedir(), 'Desktop'), require('../../paths').videosDir()].filter((d, i, a) => d && a.indexOf(d) === i);
   const ROOT_SHORTCUTS = {
     proyectos: PROYECTOS_DIR,
     downloads: path.join(HOME, 'Downloads'),
-    corvy: config.downloadDir
+    corvy: config.downloadDir,
+    videos: require('../../paths').videosDir()
   };
 
   // Otro puerto solo para pruebas aisladas.

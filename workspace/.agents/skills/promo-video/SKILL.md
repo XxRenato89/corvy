@@ -8,7 +8,7 @@ description: Crear videos promocionales, publicitarios o de anuncio con objetos 
 Tú solo escribes el guion; el programa dibuja, habla, pone música y monta. No escribas scripts de Blender ni de ffmpeg, no busques en internet ni leas el código del programa: aquí está todo.
 
 ## Hacerlo (sin preguntar nada si la idea se entiende)
-1. Escribe `C:\Users\<usuario>\Videos\Promos\<Nombre>\guion.json` (o la carpeta que pidan):
+1. Escribe `$env:CORVY_VIDEOS\Promos\<Nombre>\guion.json` (la carpeta de videos del usuario, o la que pida):
 ```json
 {"title":"Café Norte","brand":"cafe-norte","format":"vertical","style":"warm","voice":"female","music":"upbeat","scenes":[
 {"text":"¿Mañana *lenta*?","say":"¿Te cuesta partir la mañana?","object":"cup","motion":"drop"},

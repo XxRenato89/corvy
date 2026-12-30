@@ -8,7 +8,7 @@ description: Crear videos verticales de caricatura («monitos»), con personajes
 Tú solo escribes el guion; el programa dibuja, anima, habla, compone la música y monta. No escribas código, no busques en internet ni leas el programa: aquí está todo.
 
 ## Hacerlo (sin preguntar nada si la idea se entiende)
-1. Escribe `C:\Users\<usuario>\Videos\Monitos\<Nombre>\guion.json` (o la carpeta que pidan). Un "N tipos de…" completo se ve así:
+1. Escribe `$env:CORVY_VIDEOS\Monitos\<Nombre>\guion.json` (la carpeta de videos del usuario, o la que pida). Un "N tipos de…" completo se ve así:
 ```json
 {"title":"Los 5 copilotos","brand":"arriendo-mi-auto-ya","scenes":[
 {"title":["5 copilotos","¿Cuál eres tú?"],"sky":"day","seconds":3.2,"left":["sleepy","dj","grandpa"],"right":"driver bored","beats":[{"at":1.5,"say":"¿Cuál eres tú?"}]},

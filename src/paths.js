@@ -4,6 +4,7 @@
  *   projectsDir    carpeta de proyectos (config.projectsDir, CORVY_PROJECTS_DIR, ~/Desktop/Proyectos o ~/Proyectos)
  *   backupDir      destino de respaldos (config.backupDir, "Respaldos Corvy\Proyectos" en otro disco, o ~/Respaldos Corvy)
  *   dbSnapDir      respaldos de bases de datos (config.dbSnapDir, "Respaldos\db" en otro disco, o ~/Documents/Corvy-DB-Snaps)
+ *   videosDir      videos que hace Corvy (config.videosDir, CORVY_VIDEOS, "Videos Corvy" en otro disco, o ~/Videos)
  *   gpuProfilesDir perfiles XML de la GPU (config.gpuProfilesDir, "Backup" en otro disco, o data/gpu-profiles)
  *   programs(...)  un programa instalado, en cualquiera de las carpetas de programas de este Windows
  *   onDrives(...)  una carpeta que puede estar en cualquier disco (D:, E:…)
@@ -51,6 +52,10 @@ function drives() {
   return driveList;
 }
 const onDrives = (...rel) => firstExisting(drives().map((d) => path.join(d, ...rel))) || null;
+
+// Las skills guardan ahí con $env:CORVY_VIDEOS, igual que CORVY_DIR.
+const videosDir = () => config().videosDir || process.env.CORVY_VIDEOS || onDrives('Videos Corvy') || path.join(os.homedir(), 'Videos');
+process.env.CORVY_VIDEOS = videosDir();
 
 const BROWSERS = {
   brave: ['BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'],
@@ -112,7 +117,7 @@ function libreofficePython() {
 }
 
 module.exports = {
-  ROOT, DATA_DIR, projectsDir, backupDir, dbSnapDir, gpuProfilesDir, whisperPython, WHISPER_ENV, ffmpeg, libreoffice, libreofficePython,
+  ROOT, DATA_DIR, projectsDir, backupDir, dbSnapDir, videosDir, gpuProfilesDir, whisperPython, WHISPER_ENV, ffmpeg, libreoffice, libreofficePython,
   programs, drives, onDrives, browserExe
 };
 
@@ -137,6 +142,7 @@ if (require.main === module) {
     assert.strictEqual(browserExe(['edge', 'brave']), edge);
     assert.strictEqual(programs('NoExiste', 'x.exe'), null);
     assert.strictEqual(onDrives('corvy-carpeta-que-no-existe'), null);
+    assert.ok(path.isAbsolute(videosDir()) && process.env.CORVY_VIDEOS, 'las skills saben dónde dejar los videos');
     if (process.platform === 'win32') assert.ok(drives().includes(`${SYSTEM_DRIVE.toUpperCase()}\\`));
   } finally {
     keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });

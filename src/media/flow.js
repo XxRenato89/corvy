@@ -327,7 +327,7 @@ if (require.main === module) {
     }
     if (cmd === 'make') {
       const o = args.indexOf('--out');
-      const out = o >= 0 ? args.splice(o, 2)[1] : path.join(os.homedir(), 'Videos', 'Flow', `clip-${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.mp4`);
+      const out = o >= 0 ? args.splice(o, 2)[1] : path.join(require('../paths').videosDir(), 'Flow', `clip-${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.mp4`);
       const vertical = args.includes('--vertical');
       const r = await make(args.filter((a) => !a.startsWith('--')).join(' '), path.resolve(out), { vertical, onStep: (m) => console.error(m) });
       return `[ARCHIVO: ${r.file}]\nFlow: ${r.usedToday} de ${r.limit} créditos usados hoy.`;
