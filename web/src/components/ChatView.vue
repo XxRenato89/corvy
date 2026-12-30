@@ -235,6 +235,8 @@
         </div>
         <MissionCard v-if="m.role === 'bot' && (m.mission || m.missionId)" :mission="m.mission" :mission-id="m.missionId" />
 
+        <ProgressCard v-if="m.progress" :progress="m.progress" />
+
         <!-- Estado mientras trabaja: muestra qué agente está activo y su acción actual en tiempo real -->
         <div v-if="m.step" class="mt-2 mb-2 inline-flex flex-wrap w-fit max-w-full items-center gap-2 pl-2.5 pr-2 py-1.5 rounded-lg bg-surface border border-border text-xs" :title="m.step" role="status">
           <span class="relative flex size-3 shrink-0 items-center justify-center" aria-hidden="true">
@@ -679,6 +681,7 @@ import { plainText } from '@/markdown';
 import AudioCard from '@/components/AudioCard.vue';
 import RequestTimeline from '@/components/RequestTimeline.vue';
 import MissionCard from '@/components/MissionCard.vue';
+import ProgressCard from '@/components/ProgressCard.vue';
 import ChatMarkdown from '@/components/ChatMarkdown.vue';
 import ConversationList from '@/components/ConversationList.vue';
 import Button from '@/components/ui/Button.vue';
@@ -842,6 +845,7 @@ const displayedMessages = computed(() => {
     bot.jobId = j.id;
     bot.jobStatus = j.status;
     bot.mission = j.mission || null;
+    bot.progress = j.progress || null;
     bot.activeAgent = j.activeAgent || { slug: 'corvy', title: j.engine === 'Planificador' ? 'Planificador' : 'Corvy' };
     if (j.pendingPost) {
       bot.step = 'Enviando a la cola…';
@@ -917,6 +921,7 @@ Más detalles en https://ejemplo.cl/mirador`, 'gemini-4-hydrogen-medium · code'
 [ARCHIVO: C:\\Proyectos\\Mirador\\v7-portada.html]`, 'gemini-pro-orchestrator-neon · heavy'), { key: 'd5' }),
     at(makeMsg('user', 'perfecto, ahora adáptalo a celular', 'Ahora'), { key: 'd6' }),
     at(makeMsg('bot', 'Revisando la versión 7 a 390 px…', 'gemini-4-hydrogen-medium · code'), { key: 'd7', streaming: true, jobId: 'demo', jobStatus: 'running', step: 'Editando archivo: v7-portada.html · 0:42' }),
+    at(makeMsg('bot', 'Estoy haciendo el video.', 'gemini-4-hydrogen-medium · code'), { key: 'd7v', streaming: true, jobId: 'demo3', jobStatus: 'running', step: 'Ejecutando comando… · 3:10', progress: { title: 'Video: Los 5 copilotos', pct: 47, detail: 'Dibujando la escena 4 de 8', eta: 190, stages: [{ name: 'Voz', state: 'done' }, { name: 'Nube', state: 'done' }, { name: 'Dibujo', state: 'now' }, { name: 'Sonido', state: 'wait' }, { name: 'Revisión', state: 'wait' }] } }),
     at(makeMsg('user', 'y súbelo a Vercel cuando termines', 'En cola'), { key: 'd8' }),
     at(makeMsg('bot', '', 'Corvy'), { key: 'd9', streaming: true, jobId: 'demo2', jobStatus: 'queued', step: 'En cola (#1)… 0:05' }),
   ];

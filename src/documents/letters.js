@@ -112,7 +112,7 @@ async function makeLetters({ template, data, out, name, pdf: pdfOut }) {
   }
 }
 
-module.exports = { makeLetters, parseCsv, fill };
+module.exports = { makeLetters, parseCsv, fill, readRows };
 
 async function selftest() {
   const assert = require('assert');

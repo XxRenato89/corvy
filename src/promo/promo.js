@@ -19,6 +19,9 @@ const { parseFlags } = require('../lib/cli-flags');
 const { findBlender } = require('../creative/blender');
 const { normalize, applyChanges, OBJECTS, MOTIONS, FORMATS, STYLES, MUSIC } = require('./script');
 const { buildAss } = require('./overlay');
+const people = require('./clips');
+const { getPhoto } = require('../media/photos');
+const { flowClip } = require('../media/flow');
 
 const FONT = path.join(process.env.SystemRoot || 'C:\\Windows', 'Fonts', 'seguibl.ttf');
 // scale: tamaño del 3D respecto al video final. Los textos siempre van a tamaño completo.
@@ -48,7 +51,7 @@ async function duration(file) {
 /** Voz de cada escena: { file, seconds, words }. Lo ya grabado no se repite. */
 async function voices(p, cache, warnings) {
   if (!p.voice) return p.scenes.map(() => null);
-  const list = p.scenes.map((s) => (s.say ? { text: s.say, voice: p.voice, rate: '+4%', out: path.join(cache, `voz-${sha([p.voice, s.say])}`) } : null));
+  const list = p.scenes.map((s) => (s.say && !s.speech ? { text: s.say, voice: p.voice, rate: '+4%', out: path.join(cache, `voz-${sha([p.voice, s.say])}`) } : null));
   const ready = (j) => ['.mp3', '.wav'].map((e) => j.out + e).find((f) => fs.existsSync(f) && fs.existsSync(`${j.out}.json`));
   const pending = [...new Map(list.filter((j) => j && !ready(j)).map((j) => [j.out, j])).values()];
   if (pending.length) {
@@ -87,6 +90,7 @@ async function render(p, q, cache, onStep) {
   const code = sha(['scene.py', 'objects.py'].map((f) => fileSha(path.join(__dirname, f))).join());
   const missing = [];
   const clips = p.scenes.map((s, i) => {
+    if (s.clip) return null;
     const look = sha([code, W, H, q.fps, q.samples, p.colors, s.object, s.motion, s.color, s.confetti, fileSha(s.object), fileSha(s.image)]);
     const have = fs.readdirSync(cache).map((f) => new RegExp(`^escena-${look}-(\\d+)\\.mp4$`).exec(f)).filter(Boolean).sort((a, b) => a[1] - b[1]).find((m) => m[1] / 10 >= s.length);
     if (have) return { file: path.join(cache, have[0]), reused: true };
@@ -195,6 +199,12 @@ async function assemble(p, q, clips, spoken, out, cache) {
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 }
 
+/** Sin video de archivo, la escena sale con su objeto 3D de respaldo. */
+function useObject(p, s, why) {
+  p.warnings.push(`Escena ${p.scenes.indexOf(s) + 1}: usé el objeto "${s.object}" porque ${why.charAt(0).toLowerCase()}${why.slice(1)}`);
+  delete s.search;
+}
+
 async function make(file, { quality = 'normal', onStep } = {}) {
   const q = QUALITY[quality];
   if (!q) throw new Error(`--quality debe ser ${Object.keys(QUALITY).join(', ')}.`);
@@ -203,23 +213,66 @@ async function make(file, { quality = 'normal', onStep } = {}) {
   const p = normalize(JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\ufeff/, '')), dir);
   const cache = path.join(dir, '.promo-cache');
   fs.mkdirSync(cache, { recursive: true });
+  for (const s of p.scenes) {
+    if (!s.search || people.pexelsKey()) continue;
+    if (!s.object) throw new Error('Falta la clave gratuita de Pexels para buscar personas. Se pide en https://www.pexels.com/api/ ; con la clave copiada, corre: node src/promo/clips.js key. Mientras, usa videos propios ("clip":"ruta.mp4") u objetos.');
+    useObject(p, s, 'falta la clave gratuita de Pexels (https://www.pexels.com/api/ y luego: node src/promo/clips.js key)');
+  }
   const spoken = await voices(p, cache, p.warnings);
+  for (const [i, s] of p.scenes.entries()) if (s.speech) { onStep?.(`Escuchando la escena ${i + 1}`); spoken[i] = await people.speech(s, cache); s.say = spoken[i].say; }
   let at = 0;
   p.scenes.forEach((s, i) => {
     const v = spoken[i];
     const read = 1.3 + s.text.length * 0.055;
-    s.length = Math.max(s.seconds || 0, v ? LEAD + v.seconds + TAIL : Math.max(2.2, read), 1.8) + (i < p.scenes.length - 1 ? CROSS : 0.5);
-    Object.assign(s, { start: at, end: at + s.length, voiceAt: at + LEAD, words: v?.words });
+    // Quien habla a cámara manda la duración: la escena dura lo que dura su toma.
+    s.length = v?.own ? v.seconds : Math.max(s.seconds || 0, v ? LEAD + v.seconds + TAIL : Math.max(2.2, read), 1.8) + (i < p.scenes.length - 1 ? CROSS : 0.5);
+    Object.assign(s, { start: at, end: at + s.length, voiceAt: v?.own ? at : at + LEAD, words: v?.words });
     at = s.end - CROSS;
   });
-  const clips = await render(p, q, cache, onStep);
+  const size = quality === 'draft' ? FORMATS[p.format].map((n) => Math.round(n / 4) * 2) : FORMATS[p.format];
+  const used = new Set();
+  const credits = [];
+  for (const [i, s] of p.scenes.entries()) {
+    if (s.flow) {
+      try {
+        const r = await flowClip(s.flow, { cache, vertical: p.format !== 'wide', pick: s.pick, onStep: (m) => onStep?.(`Escena ${i + 1}: ${m}`) });
+        s.clip = r.file;
+        p.warnings.push(`Escena ${i + 1}: el video es creado con IA en Google Flow${r.reused ? '' : ` (hoy: ${r.usedToday} de ${r.limit} créditos)`}; no lo presentes como un cliente o local real.`);
+      } catch (e) {
+        if (!s.object) throw new Error(`Escena ${i + 1}: ${e.message}`);
+        useObject(p, s, e.message);
+      }
+    }
+    if (s.create) {
+      onStep?.(`Creando la imagen de la escena ${i + 1}`);
+      try { s.clip = (await getPhoto(s.create, { cache, wide: p.format === 'wide', pick: s.pick })).file; p.warnings.push(`Escena ${i + 1}: la imagen es creada con IA; no la presentes como un cliente o local real.`); } catch (e) {
+        if (!s.object) throw new Error(`Escena ${i + 1}: ${e.message}`);
+        useObject(p, s, e.message);
+      }
+    }
+    if (!s.search) continue;
+    onStep?.(`Buscando video para la escena ${i + 1}`);
+    try {
+      const c = await people.stock(s.search, { format: p.format, need: s.length, pick: s.pick, used, cache, size: FORMATS[p.format] });
+      s.clip = c.file;
+      credits.push(`Escena ${i + 1}: video de ${c.author} en Pexels — ${c.url}`);
+    } catch (e) {
+      if (!s.object) throw new Error(`Escena ${i + 1}: ${e.message}`);
+      useObject(p, s, e.message);
+    }
+  }
+  const real = await Promise.all(p.scenes.map((s, i) => (s.clip ? people.prepare(s, { size, fps: q.fps, cache, warnings: p.warnings, n: i + 1 }) : null)));
+  for (const s of p.scenes) s.onVideo = Boolean(s.clip);
+  const clips = (await render(p, q, cache, onStep)).map((c, i) => c || real[i]);
   onStep?.('Uniendo escenas, voz y música');
   const name = p.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'promo';
   const out = path.join(dir, `${name}${quality === 'draft' ? '-borrador' : ''}.mp4`);
+  const credit = path.join(dir, `${name}-creditos.txt`);
+  if (credits.length) fs.writeFileSync(credit, `Videos de archivo de Pexels (https://www.pexels.com)\r\n${credits.join('\r\n')}\r\n`);
   const { total, sheet } = await assemble(p, q, clips, spoken, out, cache);
   for (const f of fs.readdirSync(cache)) if (/\.local\.wav$/.test(f)) fs.rmSync(path.join(cache, f), { force: true });
   if (total > 60) p.warnings.push(`Dura ${Math.round(total)} s: para redes conviene menos de 30.`);
-  return { video: out, vista: sheet, segundos: Number(total.toFixed(1)), escenas: clips.map((c, i) => `${i + 1} ${c.reused ? 'reutilizada' : 'nueva'}`).join(', '), demoro_s: Math.round((Date.now() - started) / 1000), ...(p.warnings.length ? { REVISAR: p.warnings } : {}) };
+  return { video: out, vista: sheet, segundos: Number(total.toFixed(1)), escenas: clips.map((c, i) => `${i + 1} ${c.reused ? 'reutilizada' : 'nueva'}`).join(', '), demoro_s: Math.round((Date.now() - started) / 1000), ...(credits.length ? { creditos: credits } : {}), ...(p.warnings.length ? { REVISAR: p.warnings } : {}) };
 }
 
 async function fix(file, changes, opts) {
@@ -233,10 +286,10 @@ async function fix(file, changes, opts) {
 function show(file) {
   const s = JSON.parse(fs.readFileSync(file, 'utf8'));
   return [`${s.title || 'promo'} · ${s.format || 'vertical'} · estilo ${typeof s.style === 'object' ? JSON.stringify(s.style) : s.style || 'night'} · música ${s.music || 'upbeat'} · voz ${s.voice || 'female'}`,
-    ...s.scenes.map((x, i) => `${i + 1}. [${x.object || 'star'}${x.motion ? `, ${x.motion}` : ''}] «${x.text || ''}» — ${x.say || '(sin voz)'}`)].join('\n');
+    ...s.scenes.map((x, i) => `${i + 1}. [${x.clip || x.object || 'star'}${x.motion ? `, ${x.motion}` : ''}] «${x.text || ''}» — ${x.say || (x.speech ? '(habla en el video)' : '(sin voz)')}`)].join('\n');
 }
 
-const options = () => [`object: ${OBJECTS.join(', ')} · "text:-30%" (letras 3D) · ruta a un modelo .glb/.blend/.stl/.fbx/.obj`, `motion: ${MOTIONS.join(', ')}`, `style: ${Object.keys(STYLES).join(', ')} · o {"base":"night","accent":"#ff0000"} con ${Object.keys(STYLES.night).join(', ')}`, `music: ${MUSIC.join(', ')} · o un archivo`, `format: ${Object.keys(FORMATS).join(', ')}`, 'voice: female, male, none'].join('\n');
+const options = () => [`object: ${OBJECTS.join(', ')} · "text:-30%" (letras 3D) · ruta a un modelo .glb/.blend/.stl/.fbx/.obj`, `motion: ${MOTIONS.join(', ')}`, `style: ${Object.keys(STYLES).join(', ')} · o {"base":"night","accent":"#ff0000"} con ${Object.keys(STYLES.night).join(', ')}`, `music: ${MUSIC.join(', ')} · o un archivo`, 'clip: ruta a un video o foto · "search: woman drinking coffee" (Pexels) · con from, focus (left/center/right), pick, speech', `format: ${Object.keys(FORMATS).join(', ')}`, 'voice: female, male, none'].join('\n');
 
 async function selftest() {
   const assert = require('assert');
@@ -256,7 +309,7 @@ async function selftest() {
   return 'OK promo.js';
 }
 
-module.exports = { make, fix, show };
+module.exports = { make, fix, show, voices };
 
 async function main([cmd, ...argv]) {
   if (cmd === 'test') return selftest();

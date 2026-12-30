@@ -4,10 +4,13 @@ import sys
 
 import numpy as np
 import onnxruntime as ort
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
-model, src, out, background, trim = sys.argv[1:6]
-img = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
+model, src, out, background, trim, solid = sys.argv[1:7]
+raw = ImageOps.exif_transpose(Image.open(src))
+ready = raw.convert("RGBA").getchannel("A") if "A" in raw.getbands() or "transparency" in raw.info else None
+ready = ready if ready is not None and ready.getextrema()[0] < 40 else None
+img = raw.convert("RGB")
 x = np.asarray(img.resize((1024, 1024), Image.Resampling.LANCZOS), dtype=np.float32)
 x = (x / max(float(x.max()), 1e-6) - 0.5).transpose(2, 0, 1)[None]
 opts = ort.SessionOptions()
@@ -43,6 +46,16 @@ def plain_background(image):
 plain = plain_background(img) if doubt > 0.2 or subject < 0.01 else None
 if plain is not None:
     mask, doubt = plain, 0.0
+if ready is not None:
+    # Ya venía sin fondo: se respeta su recorte.
+    mask, doubt, plain = ready, 0.0, None
+if solid == "1":
+    # Objeto macizo: un hueco interior (una etiqueta blanca) es parte de él.
+    pad = Image.new("L", (img.width + 2, img.height + 2), 0)
+    pad.paste(mask.point(lambda v: 255 if v > 128 else 0), (1, 1))
+    ImageDraw.floodfill(pad, (0, 0), 128)
+    hole = pad.crop((1, 1, img.width + 1, img.height + 1)).point(lambda v: 255 if v == 0 else 0).filter(ImageFilter.MaxFilter(9))
+    mask = ImageChops.lighter(mask, hole)
 result = img.convert("RGBA")
 result.putalpha(mask)
 box = mask.point(lambda v: 255 if v > 20 else 0).getbbox()

@@ -160,6 +160,54 @@ def decorations(colors, seed, confetti, fps, frames):
             ob.keyframe_insert("rotation_euler", frame=f)
 
 
+def turntable(job, sc):
+    """Solo el objeto, sin fondo, meciéndose en un ciclo que empalma. Para webs."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    s = bpy.context.scene
+    r = s.render
+    r.engine, r.film_transparent, r.fps = "BLENDER_EEVEE", True, job["fps"]
+    s.eevee.taa_render_samples = job["samples"]
+    r.resolution_x, r.resolution_y = job["width"], job["height"]
+    s.view_settings.view_transform = "Standard"
+    r.image_settings.file_format, r.image_settings.color_mode = "PNG", "RGBA"
+    c = sc["colors"]
+    w = bpy.data.worlds.new("w")
+    s.world, w.use_nodes = w, True
+    w.node_tree.nodes["Background"].inputs[0].default_value = (1, 1, 1, 1)
+    w.node_tree.nodes["Background"].inputs[1].default_value = 0.65
+    light("AREA", (-3.2, -4.5, 5.2), 420, 3.5)
+    light("AREA", (4.2, -3, 2.2), 160, 3)
+    light("AREA", (2.2, 3.6, 4.6), 300, 2)
+    before = set(bpy.context.collection.objects)
+    lib.build(sc, {"main": c["main"], "second": c["second"], "font": job["font"], "image": sc.get("image")})
+    control = group(before, lib.START_ANGLE.get(sc["object"], 0))
+    cam = bpy.data.cameras.new("c")
+    cam.lens = 72
+    co = bpy.data.objects.new("c", cam)
+    bpy.context.collection.objects.link(co)
+    s.camera = co
+    co.location = (0, -6.6, 1.9)
+    co.rotation_euler = (Vector((0, 0, 1.2)) - co.location).to_track_quat("-Z", "Y").to_euler()
+    for f in range(1, sc["frames"] + 1):
+        a = 2 * math.pi * (f - 1) / sc["frames"]
+        control.location.z = 0.03 + 0.05 * math.sin(a)
+        sweep = sc.get("sweep")
+        if sweep:
+            # Recorrido para el desplazamiento: parte y termina mostrando la cara buena, inclinado hacia quien mira.
+            t = (f - 1) / (sc["frames"] - 1)
+            turn = 360 * t if sweep == 360 else -sweep * math.cos(math.pi * t)
+            control.location.z = 0.1 + 0.16 * math.sin(math.pi * t)
+            control.rotation_euler = (math.radians(10) * math.sin(2 * math.pi * t), math.radians(-9 + 18 * t), math.radians(turn))
+        else:
+            control.rotation_euler = (0, 0, math.radians(26) * math.sin(a))
+        control.keyframe_insert("location", frame=f)
+        control.keyframe_insert("rotation_euler", frame=f)
+    s.frame_start, s.frame_end = 1, sc["frames"]
+    r.filepath = os.path.join(sc["out"], "f_")
+    bpy.ops.render.render(animation=True)
+    print("CORVY_ESCENA " + json.dumps({"n": sc["n"]}), flush=True)
+
+
 def make(job, sc):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     s = bpy.context.scene
@@ -215,5 +263,5 @@ if __name__ == "__main__":
     with open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8") as fh:
         data = json.load(fh)
     for item in data["scenes"]:
-        make(data, item)
+        (turntable if item.get("turntable") else make)(data, item)
     print("CORVY_LISTO", flush=True)

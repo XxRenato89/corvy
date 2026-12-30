@@ -11,6 +11,7 @@ const launcher = require('../../pc/launcher');
 const gui = require('../../pc/gui');
 const planner = require('../../ai/planner');
 const activity = require('../activity');
+const progress = require('../../lib/progress');
 const { cleanChatText } = require('../reply-text');
 const { getForegroundContext } = require('./system');
 const { signToken } = require('./auth');
@@ -111,6 +112,7 @@ function createContext(deps) {
       ...j,
       ctl: undefined,
       queuePos,
+      progress: j.status === 'running' ? progress.read(j.id) : null,
       partial: j.status === 'done' || j.status === 'cancelled' ? '' : cleanChatText(j.partial || '').replace(/^Listo\.$/, '')
     };
   }
@@ -119,7 +121,7 @@ function createContext(deps) {
   let activityTimer = null;
   let activityWasBusy = false;
   const activitySnapshot = () => activity.build({
-    jobs: [...chatJobs.values()],
+    jobs: [...chatJobs.values()].map((j) => (j.status === 'running' ? { ...j, progress: progress.read(j.id) } : j)),
     active: [...activeTasks],
     pending: taskQueue,
     positionOf: queue?.positionOf,

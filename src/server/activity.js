@@ -49,10 +49,10 @@ function jobItem(j, now, positionOf) {
   if (!running) return { ...base, state: 'queued', step: 'En cola', detail: '', pct: null, idleSec: 0, queuePos: positionOf?.(j.taskId) || 0, canStop: true };
   return {
     ...base,
-    ...health(toMs(j.lastSignalAt) || startedAt, now),
-    step: stepLabel(j.step, !!j.partial),
-    detail: String(j.stepDetail || ''),
-    pct: percentOf(j.step),
+    ...health(Math.max(toMs(j.lastSignalAt) || startedAt, j.progress?.updatedAt || 0), now),
+    step: j.progress ? j.progress.detail || j.progress.title : stepLabel(j.step, !!j.partial),
+    detail: j.progress ? '' : String(j.stepDetail || ''),
+    pct: j.progress ? j.progress.pct : percentOf(j.step),
     queuePos: 0,
     canStop: !ENGINES_WITHOUT_STOP.has(j.engine)
   };
@@ -124,6 +124,9 @@ if (require.main === module) {
   assert.strictEqual(out.items[0].canStop, true);
   assert.strictEqual(out.items[1].canStop, false, 'las rutinas no se detienen desde la barra');
   assert.strictEqual(out.items[2].queuePos, 1);
+
+  const film = build({ now, jobs: [{ id: 'v', taskId: 3, status: 'running', text: 'video', step: 'run_command', createdAt: now - 600000, startedAt: now - 600000, lastSignalAt: now - 590000, progress: { title: 'Video', detail: 'Dibujando la escena 2 de 7', pct: 41, updatedAt: now - 3000 } }] }).items[0];
+  assert.deepStrictEqual([film.state, film.pct, film.step], ['working', 41, 'Dibujando la escena 2 de 7'], 'un trabajo largo con avance no parece trabado');
 
   const auto = build({ now, meeting: { processing: 'a.wav (10%)', pct: 10, lastProgressAt: now - 1000, processingStartedAt: now - 60000 } });
   assert.strictEqual(auto.items[0].id, 'meeting');

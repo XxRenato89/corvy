@@ -233,7 +233,7 @@ function domAct(action, params) {
       if (byRef) return byRef;
     }
     if (params.selector) {
-      const bySel = queryDeep(document, params.selector)[0];
+      const bySel = queryDeep(document, params.selector)[Math.max(0, Number(params.nth) || 0)];
       if (bySel) return bySel;
     }
     if (params.text) {
@@ -704,6 +704,21 @@ async function handleAction(action, params = {}) {
     }
     return result || { ok: true };
   }
+  // Trae un archivo de la misma página abierta (por ejemplo un video recién creado) sin pasar por "Guardar como".
+  if (action === 'fetch_file') {
+    const tab = await getTargetTab(params.tabId);
+    if (payLevel(tab.url)) throw new Error('En páginas de pago o bancos no se bajan archivos.');
+    if (new URL(params.url).origin !== new URL(tab.url).origin) throw new Error('Solo se bajan archivos de la misma página.');
+    // Lo pide la extensión y no la página: estos videos redirigen a otro servidor y la página no puede leerlos.
+    const r = await fetch(params.url, { credentials: 'include' });
+    if (!r.ok) throw new Error(`La página respondió ${r.status}.`);
+    const blob = await r.blob();
+    if (blob.size > 60 * 1024 * 1024) throw new Error('El archivo pesa más de 60 MB.');
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+    return { dataUrl: `data:${blob.type || 'application/octet-stream'};base64,${btoa(bin)}`, size: blob.size, type: blob.type };
+  }
   if (action === 'snapshot') {
     const tab = await getTargetTab(params.tabId);
     showWorkFrame(tab.id, 'Leyendo página').catch(() => {});
@@ -732,7 +747,17 @@ async function handleAction(action, params = {}) {
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: (selector, fields, limit) => {
+        // 'deep': texto completo, también el que está dentro de componentes cerrados a innerText (visores de código).
+        const deep = (n) => {
+          if (n.nodeType === 3) return n.data;
+          if (n.nodeType !== 1 && n.nodeType !== 11) return '';
+          if (/^(?:STYLE|SCRIPT|SVG|TEMPLATE)$/i.test(n.nodeName)) return '';
+          const kids = n.nodeName === 'SLOT' && n.assignedNodes().length ? n.assignedNodes() : (n.shadowRoot || n).childNodes;
+          const t = [...kids].map(deep).join('');
+          return /^(?:DIV|P|LI|TR|PRE|BR|H\d|SECTION|ARTICLE|BUTTON)$/.test(n.nodeName) || (n.hasAttribute?.('data-line')) ? `${t.replace(/\n$/, '')}\n` : t;
+        };
         const pick = (el, f) => {
+          if (f === 'deep') return deep(el).replace(/\n{3,}/g, '\n\n').trim();
           if (f === 'text') return (el.innerText || el.textContent || '').trim().replace(/\s*\n\s*/g, ' ⏎ ');
           if (f === 'lines') return (el.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean).join(' ⏎ ');
           if (f === 'href' || f === 'src') return (el[f] || '').split('?')[0];

@@ -43,7 +43,8 @@ function info(file) {
   return new Promise((resolve, reject) => {
     execFile(FFMPEG, ['-hide_banner', '-i', file], { windowsHide: true, timeout: 30000 }, (_e, _o, err) => {
       const text = String(err);
-      const d = /Duration: (\d+):(\d+):([\d.]+)/.exec(text);
+      // Los PNG no traen duración: cuentan como 0 segundos.
+      const d = /Duration: (\d+):(\d+):([\d.]+)/.exec(text) || (/Duration: N\/A[\s\S]*Video: (?:png|webp|mjpeg)/.test(text) ? [0, 0, 0, 0] : null);
       if (!d) return reject(new Error(`No pude leer ${path.basename(file)} como video o audio.`));
       const v = /Video:.*?(\d{2,5})x(\d{2,5})/.exec(text);
       const turned = /rotation of -?90/.test(text);
@@ -237,7 +238,7 @@ async function selftest() {
   });
 }
 
-module.exports = { edit, join, gif, info, toSrt };
+module.exports = { edit, join, gif, info, toSrt, transcribe };
 
 async function main([cmd, ...argv]) {
   if (cmd === 'test') return selftest();

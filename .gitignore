@@ -8,6 +8,8 @@ data/inbox.json
 
 # Memoria, historial y rutinas personales
 data/memory.md
+data/gemini-voices.json
+data/progress/
 data/pcs.json
 data/remote-pc-chats.json
 data/history.jsonl
@@ -129,6 +131,8 @@ workspace/.agents/skills/*
 !workspace/.agents/skills/creative-apps/
 !workspace/.agents/skills/video-editing/
 !workspace/.agents/skills/promo-video/
+!workspace/.agents/skills/quick-site/
+!workspace/.agents/skills/toon-video/
 !workspace/.agents/skills/learning/
 !workspace/.agents/skills/panel-ui/
 !workspace/.agents/skills/files/
@@ -186,6 +190,8 @@ plan.json
 # Voz local: modelos, entorno Python y huella vocal
 data/voice/
 data/models/
+data/brands/
+data/fonts/
 
 # Seguridad, atajos y aprendizaje (datos personales de cada PC)
 data/sessions.json
@@ -203,3 +209,5 @@ data/study/
 
 # Estado de la actualización automática
 data/update-state.json
+data/flow.json
+data/flow.json.lock

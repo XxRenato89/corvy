@@ -2,6 +2,14 @@
 
 ## Sin publicar
 
+- **Videos de caricatura («monitos») desde una idea:** personajes con tinta gruesa en un auto o en la calle, globos, carteles numerados, música y efectos propios, y cierre con el logo. Corvy escribe un guion corto y su PC dibuja todo; al corregir solo se redibuja la escena que cambió. El dibujo se hace en Google Colab con tu cuenta, sin ocupar el PC; la voz es de Gemini con acento chileno, y al final un modelo chico que no conoce el guion mira el video y entrega las correcciones (`src/toon/`, skill `toon-video`).
+- **Barra de avance en el chat:** al hacer un video se ven las etapas, el porcentaje, la escena que va y cuánto falta (`src/lib/progress.js`).
+- **Webs desde una idea:** un guion corto se vuelve una página completa, con cinco direcciones visuales, portada que se mueve al bajar (objeto 3D o tu producto recortado), portada donde se cambia de producto, fichas, carrito con despacho por WhatsApp, recomendador, reservas, carruseles y pestañas, antes y después, catálogo desde Excel, mapa y datos para Google. Se revisa sola en celular y PC, y corregir cambia solo ese dato (`src/site/`, skill `quick-site`).
+- **Clips de video con IA:** con `flow: …` en una web o un promocional, Corvy pide el clip en Google Flow con tu plan, revisa el costo antes, respeta un tope diario y nunca paga dos veces el mismo (`src/media/flow.js`).
+- **Ficha de marca:** logo, colores y contacto de cada negocio, guardados una vez para webs, videos y documentos (`src/brand/brand.js`).
+- **Fotos sin claves ni pagos:** biblioteca libre con su crédito o imágenes creadas con IA, también como escenas de los promocionales (`src/media/photos.js`).
+- **Arreglado:** las capturas de `qa-web` no funcionaban con el Brave actual (`src/lib/headless.js`).
+- **Promocionales con personas:** escenas con videos o fotos propias, alguien hablando a cámara con subtítulos, y clips de archivo de Pexels con su crédito, mezclables con el 3D (`src/promo/clips.js`).
 - **Videos promocionales 3D desde una idea:** Corvy escribe un guion corto y su PC hace los objetos, la voz, la música, los textos y el montaje, sin gastar tokens. Al corregir solo se dibuja la escena que cambió (`src/promo/`, skill `promo-video`).
 - **Edita video de una vez:** recorta, pasa a vertical, pone texto, subtítulos automáticos y música, une clips, hace GIF y baja el peso (`src/media/video.js`, skill `video-editing`).
 - **PDF:** une, quita, numera, divide, gira, comprime, firma con imagen, marca y protege (`src/documents/pdf.js`).

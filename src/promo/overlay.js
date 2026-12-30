@@ -5,6 +5,12 @@
  */
 const time = (t) => { const cs = Math.max(0, Math.round(t * 100)); return `${Math.floor(cs / 360000)}:${String(Math.floor(cs / 6000) % 60).padStart(2, '0')}:${String(Math.floor(cs / 100) % 60).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`; };
 const color = (hex) => `&H${hex.slice(5, 7)}${hex.slice(3, 5)}${hex.slice(1, 3)}&`.toUpperCase();
+/** Aclara un color oscuro hasta que se lea sobre video. */
+function bright(hex) {
+  let c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  while (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 165) c = c.map((x) => Math.ceil(x + (255 - x) * 0.12));
+  return `#${c.map((x) => x.toString(16).padStart(2, '0')).join('')}`;
+}
 /** Nada del guion puede colarse como código de formato. */
 const clean = (s) => String(s).replace(/\\/g, '/').replace(/\{/g, '(').replace(/\}/g, ')').replace(/\s*\n\s*/g, ' ');
 
@@ -65,21 +71,25 @@ function buildAss({ format, colors, scenes, captions }) {
   const events = [];
   const line = (from, to, name, text) => events.push(`Dialogue: 0,${time(from)},${time(to)},${name},,0,0,0,,${text}`);
   for (const s of scenes) {
+    // Sobre video real, siempre blanco con borde oscuro: se lee con cualquier fondo.
+    const ink = s.onVideo ? '#ffffff' : colors.text;
+    const mark = s.onVideo ? bright(colors.accent) : colors.accent;
+    const over = s.onVideo ? '\\3c&H000000&\\4a&H60&' : '';
     if (s.text) {
       const { size, lines } = fit(clean(s.text), L.box, L.title);
       let on = false;
       // *palabra* va en el color de la marca.
-      const body = lines.map((l) => l.replace(/\*/g, () => { on = !on; return `{\\c${color(on ? colors.accent : colors.text)}}`; })).join('\\N');
+      const body = lines.map((l) => l.replace(/\*/g, () => { on = !on; return `{\\c${color(on ? mark : ink)}}`; })).join('\\N');
       const y = L.y;
-      line(s.start + 0.18, s.end - 0.08, 'Titulo', `{\\an${L.an}\\fs${size}\\move(${L.x},${y + 46},${L.x},${y},0,260)\\fad(140,140)\\fscx82\\fscy82\\t(0,210,\\fscx104\\fscy104)\\t(210,320,\\fscx100\\fscy100)}${body}`);
+      line(s.start + 0.18, s.end - 0.08, 'Titulo', `{\\an${L.an}\\c${color(ink)}${over}${over && '\\bord4\\shad3'}\\fs${size}\\move(${L.x},${y + 46},${L.x},${y},0,260)\\fad(140,140)\\fscx82\\fscy82\\t(0,210,\\fscx104\\fscy104)\\t(210,320,\\fscx100\\fscy100)}${body}`);
     }
     if (!captions || !s.words?.length) continue;
     const groups = groupWords(withPunctuation(s.words, s.say));
     groups.forEach((g, gi) => {
       const closes = Math.min(groups[gi + 1]?.[0][0] ?? g[g.length - 1][1] + 0.35, s.end - s.voiceAt);
       g.forEach((w, wi) => {
-        const text = g.map((x, k) => (k === wi ? `{\\c${color(colors.accent)}}${clean(x[2])}{\\c${color(colors.text)}}` : clean(x[2]))).join(' ');
-        line(s.voiceAt + w[0], s.voiceAt + (g[wi + 1]?.[0] ?? closes), 'Voz', `{\\an5\\pos(${L.w / 2},${L.capY})}${text}`);
+        const text = g.map((x, k) => (k === wi ? `{\\c${color(mark)}}${clean(x[2])}{\\c${color(ink)}}` : clean(x[2]))).join(' ');
+        line(s.voiceAt + w[0], s.voiceAt + (g[wi + 1]?.[0] ?? closes), 'Voz', `{\\an5\\c${color(ink)}${over}\\pos(${L.w / 2},${L.capY})}${text}`);
       });
     });
   }
@@ -91,6 +101,8 @@ module.exports = { buildAss, fit, groupWords, withPunctuation };
 if (require.main === module) {
   const assert = require('assert');
   assert.deepStrictEqual([time(61.239), color('#38bdf8')], ['0:01:01.24', '&HF8BD38&']);
+  assert.strictEqual(bright('#ffc247'), '#ffc247');
+  assert.match(bright('#000000'), /^#[a-f][0-9a-f]{5}$/);
   assert.strictEqual(fit('Hola', 920, 118).size, 118);
   const long = fit('Arrienda tu próximo automóvil extraordinariamente fácil', 920, 118);
   assert.ok(long.lines.length <= 3 && long.size < 118 && long.lines.every((l) => l.length * long.size * 0.56 <= 920));

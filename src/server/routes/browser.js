@@ -196,7 +196,7 @@ module.exports = (ctx) => {
           });
         }
         await quietIfBusy(action, params);
-        const data = await browserBridge.exec(action, params, action === 'wa_get_audios' ? 60000 : action === 'yt_videos' ? 25000 : action === 'fullscreen' ? 15000 : action === 'views' ? 60000 : 20000);
+        const data = await browserBridge.exec(action, params, action === 'wa_get_audios' ? 60000 : action === 'yt_videos' ? 25000 : action === 'fullscreen' ? 15000 : action === 'views' || action === 'fetch_file' ? 60000 : 20000);
         if (action === 'wa_get_audios' && Array.isArray(data?.audios)) {
           const audios = visionTools.saveWaAudios(data.audios, path.join(config.downloadDir, 'WhatsApp'));
           for (const a of audios) if (a.path) brain.recordRecentFile?.(a.path, 'descargado');

@@ -11,7 +11,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile } = require('child_process');
+const { withBrowser } = require('../lib/headless');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 const HEAVY = 400 * 1024;
@@ -64,8 +64,6 @@ async function links(start, depth = 1, max = 60) {
   return { broken, heavy };
 }
 
-const chromePath = () => require('../paths').browserExe(['chrome', 'brave', 'edge']);
-
 // Ventanas altas para ver casi toda la página en una sola imagen.
 const SIZES = [['celular', 390, 2400], ['pc', 1440, 2400]];
 const sizeLabel = (w) => (w < 600 ? 'celular' : w < 1024 ? 'tablet' : 'pc');
@@ -76,26 +74,21 @@ function parseWidths(str) {
 }
 
 async function shots(urls, outDir, sizes = SIZES) {
-  const bin = chromePath();
-  if (!bin) throw new Error('No encontré Chrome, Brave ni Edge');
   fs.mkdirSync(outDir, { recursive: true });
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'corvy-qa-'));
-  for (const [i, url] of urls.entries()) {
-    for (const [label, w, h] of sizes) {
-      const file = path.join(outDir, `qa-${i + 1}-${label}.png`);
-      // Chrome headless no baja de ~500 px de ancho: el celular se simula con un iframe de 390 px dentro de la página.
-      let target = url;
-      if (w < 500) {
-        const frame = path.join(profile, `frame-${i}.html`);
-        fs.writeFileSync(frame, `<!doctype html><body style="margin:0;background:#888"><iframe src="${url.replace(/"/g, '&quot;')}" style="width:${w}px;height:${h}px;border:0;background:#fff"></iframe></body>`);
-        target = `file:///${frame.replace(/\\/g, '/')}`;
+  await withBrowser(async ({ open }) => {
+    for (const [i, url] of urls.entries()) {
+      for (const [label, w, h] of sizes) {
+        const file = path.join(outDir, `qa-${i + 1}-${label}.png`);
+        try {
+          const page = await open(url, { width: w, height: h, mobile: w < 600 });
+          await new Promise((r) => setTimeout(r, 1200)); // animaciones y datos que llegan después de cargar
+          await page.shot(file);
+          await page.close();
+          console.log(`[ARCHIVO: ${file}]`);
+        } catch (e) { console.log(`FALLO captura ${label} ${url}: ${e.message}`); }
       }
-      await new Promise((res) => execFile(bin, ['--headless=new', '--disable-gpu', '--hide-scrollbars', `--user-data-dir=${profile}`,
-        `--window-size=${Math.max(w, 520)},${h}`, '--virtual-time-budget=8000', `--screenshot=${file}`, target], { timeout: 60000, windowsHide: true }, () => res()));
-      console.log(fs.existsSync(file) ? `[ARCHIVO: ${file}]` : `FALLO captura ${label} ${url}`);
     }
-  }
-  fs.rmSync(profile, { recursive: true, force: true });
+  }, { timeout: 40000 + urls.length * sizes.length * 40000 });
 }
 
 function selftest() {

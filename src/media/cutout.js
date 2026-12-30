@@ -34,13 +34,13 @@ async function ensureModel() {
   }
 }
 
-async function cutout(input, out, { background = '', trim = false } = {}) {
+async function cutout(input, out, { background = '', trim = false, solid = false } = {}) {
   if (!fs.existsSync(input)) throw new Error(`No existe: ${input}`);
   assertNotInput(out, [input]);
   if (!background && !/\.(?:png|webp)$/i.test(out)) throw new Error('Para dejar el fondo transparente la salida debe ser .png o .webp.');
   await ensureModel();
   fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
-  const r = JSON.parse(await runPython(path.join(__dirname, 'cutout.py'), [MODEL, path.resolve(input), path.resolve(out), background, trim ? '1' : '0'],
+  const r = JSON.parse(await runPython(path.join(__dirname, 'cutout.py'), [MODEL, path.resolve(input), path.resolve(out), background, trim ? '1' : '0', solid ? '1' : '0'],
     { deps: ['onnxruntime==1.23.2', 'numpy==2.3.5', 'pillow==12.0.0'], modules: ['onnxruntime', 'numpy', 'PIL'] }));
   const warning = r.sujeto_pct < 1 || r.sujeto_pct > 97 ? 'No distinguí bien el objeto del fondo.' : r.dudoso_pct > 25 ? 'Hay partes que no quedaron claras (vidrio, sombras o algo pegado al objeto): míralas.' : '';
   return { archivo: path.resolve(out), ...r, ...(warning ? { REVISAR: warning } : {}) };

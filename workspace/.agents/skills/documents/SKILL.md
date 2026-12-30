@@ -3,6 +3,8 @@ name: documents
 description: Leer, resumir, buscar dentro, convertir, crear o editar documentos Office (PDF, Word, Excel, PowerPoint, ODT, ODP, ODS, CSV) con LibreOffice; unir, dividir, numerar, comprimir, firmar o proteger PDF, y hacer cartas o documentos en serie desde una lista. Usar siempre que el pedido involucre un documento.
 ---
 
+> Si el documento es para un negocio con ficha (`node "$env:CORVY_DIR\src\brand\brand.js" show "<negocio>"`), usa su color en `accent` y sus datos de contacto.
+
 # Documentos (con LibreOffice)
 
 ## Leer o resumir (barato: texto local, sin abrir binarios)

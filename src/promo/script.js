@@ -22,6 +22,7 @@ const STYLES = {
 };
 const MODEL_RE = /\.(?:glb|gltf|blend|fbx|obj|stl)$/i;
 const IMAGE_RE = /\.(?:png|jpe?g|webp|bmp)$/i;
+const CLIP_RE = /\.(?:mp4|mov|m4v|webm|mkv|avi|png|jpe?g|webp|bmp)$/i;
 const HEX_RE = /^#[0-9a-f]{6}$/i;
 
 const oneOf = (value, list, what) => { if (!list.includes(value)) throw new Error(`${what}: no existe "${value}". Hay: ${list.join(', ')}.`); return value; };
@@ -36,35 +37,62 @@ function normalize(raw, dir = '.') {
   };
   if (!Array.isArray(raw.scenes) || !raw.scenes.length) throw new Error('El guion necesita "scenes" con al menos una escena.');
   if (raw.scenes.length > 12) throw new Error('Máximo 12 escenas: un promocional largo no se ve completo.');
+  // La ficha de marca pone todos los colores; del estilo queda solo si es claro u oscuro.
+  const brand = raw.brand ? require('../brand/brand').load(raw.brand) : null;
+  if (brand?.primary && (typeof raw.style !== 'object' || !raw.style)) {
+    const base = raw.style || 'night';
+    if (!STYLES[base]) oneOf(base, Object.keys(STYLES), 'style');
+    // Fondo y detalles salen del mismo color: el de un estilo ajeno (naranja, morado) chocaría con la marca.
+    const { mix, readable } = require('../lib/color');
+    const p = brand.primary;
+    const set = base === 'light' ? { bg: mix(p, '#ffffff', 0.86), glow: '#ffffff' } : { bg: mix(p, '#050608', 0.82), glow: mix(p, '#0b0d12', 0.42) };
+    const accent = base === 'light' ? readable(p, set.bg, 4) : readable(brand.secondary || mix(p, '#ffffff', 0.6), set.glow, 4);
+    raw = { ...raw, style: { base, ...set, accent, second: base === 'light' ? brand.secondary || mix(p, '#000000', 0.45) : '#fff3dc' } };
+  }
   const style = typeof raw.style === 'object' && raw.style ? { ...STYLES[raw.style.base] || STYLES.night, ...raw.style } : STYLES[oneOf(raw.style || 'night', Object.keys(STYLES), 'style')];
   const colors = Object.fromEntries(['bg', 'glow', 'accent', 'second', 'text'].map((k) => { if (!HEX_RE.test(style[k])) throw new Error(`style.${k} debe ser un color como #2563eb.`); return [k, style[k]]; }));
   const warnings = [];
   const scenes = raw.scenes.map((s, i) => {
     const at = `Escena ${i + 1}`;
     const text = String(s.text || '').trim();
+    const clip = String(s.clip || '').trim();
+    const speech = s.speech === true;
     const say = String(s.say || '').trim();
-    if (!text && !say) throw new Error(`${at}: falta "text" (lo que se lee) o "say" (lo que se escucha).`);
+    if (speech && (!clip || /^(?:search|create|flow):/i.test(clip) || !/\.(?:mp4|mov|m4v|webm|mkv|avi)$/i.test(clip))) throw new Error(`${at}: "speech" es para un video propio donde alguien habla.`);
+    if (speech && say) throw new Error(`${at}: usa "speech" (la voz del video) o "say" (la voz de Corvy), no ambas.`);
+    if (!text && !say && !speech) throw new Error(`${at}: falta "text" (lo que se lee) o "say" (lo que se escucha).`);
     if (text.replace(/\*/g, '').length > 48) warnings.push(`${at}: el texto es largo (${text.length} letras); hasta 40 se lee mejor.`);
     if (say.length > 260) warnings.push(`${at}: la voz es larga; mejor dividirla en dos escenas.`);
-    let object = String(s.object || 'star').trim();
-    if (MODEL_RE.test(object)) object = file(object, MODEL_RE, `${at}, object`);
+    let object = String(s.object || (clip ? '' : 'star')).trim();
+    if (!object) object = '';
+    else if (MODEL_RE.test(object)) object = file(object, MODEL_RE, `${at}, object`);
     else if (!/^text:\s*\S/.test(object)) {
       if (!OBJECTS.includes(object)) throw new Error(`${at}: no existe el objeto "${object}". Hay: ${OBJECTS.join(', ')}, "text:-30%" o un modelo propio (.glb, .blend, .stl).`);
     }
+    if (object === 'logo' && !s.image && brand?.logo) s = { ...s, image: brand.logo };
     if (object === 'logo' && !s.image) throw new Error(`${at}: el objeto "logo" necesita "image".`);
     if (s.image && !WITH_IMAGE.includes(object)) warnings.push(`${at}: "${object}" no muestra imágenes; sirven ${WITH_IMAGE.join(', ')}.`);
     if (s.color && !HEX_RE.test(s.color)) throw new Error(`${at}: color debe ser como #2563eb.`);
     const seconds = s.seconds === undefined ? 0 : Number(s.seconds);
-    if (!(seconds >= 0 && seconds <= 15)) throw new Error(`${at}: seconds va de 1 a 15.`);
+    if (!(seconds >= 0 && seconds <= (speech ? 60 : 15))) throw new Error(`${at}: seconds va de 1 a ${speech ? 60 : 15}.`);
+    const from = Number(s.from || 0);
+    const pick = Number(s.pick || 1);
+    if (!(from >= 0)) throw new Error(`${at}: from son los segundos donde parte el video.`);
+    if (!Number.isInteger(pick) || pick < 1 || pick > 20) throw new Error(`${at}: pick va de 1 a 20.`);
+    const query = /^search:\s*(.+)$/i.exec(clip)?.[1];
+    const create = /^create:\s*\S/i.test(clip);
+    const flow = /^flow:\s*\S/i.test(clip);
     return {
       text, say, object, motion: oneOf(s.motion || MOTIONS[[2, 0, 5, 1][i % 4]], MOTIONS, `${at}, motion`),
       ...(s.image && WITH_IMAGE.includes(object) ? { image: file(s.image, IMAGE_RE, `${at}, image`) } : {}),
-      ...(s.color ? { color: s.color } : {}), confetti: Boolean(s.confetti), seconds
+      ...(s.color ? { color: s.color } : {}), confetti: Boolean(s.confetti), seconds,
+      ...(flow ? { flow: clip, pick } : create ? { create: clip, pick } : query ? { search: query, pick } : clip ? { clip: file(clip, CLIP_RE, `${at}, clip`) } : {}),
+      ...(clip ? { from: query || create || flow ? 0 : from, speech, focus: oneOf(s.focus || 'center', ['left', 'center', 'right'], `${at}, focus`) } : {})
     };
   });
   const music = raw.music || 'upbeat';
   return {
-    title: String(raw.title || 'promo'), format: oneOf(raw.format || 'vertical', Object.keys(FORMATS), 'format'), colors, scenes, warnings,
+    title: String(raw.title || brand?.name || 'promo'), format: oneOf(raw.format || 'vertical', Object.keys(FORMATS), 'format'), colors, scenes, warnings,
     music: /[\\/.]/.test(music) ? file(music, /\.(?:mp3|wav|m4a|ogg|flac)$/i, 'music') : oneOf(music, MUSIC, 'music'),
     voice: raw.voice === 'none' ? '' : VOICES[raw.voice || 'female'] || (/^[a-z]{2}-[A-Z]{2}-\w+$/.test(raw.voice) ? raw.voice : oneOf(raw.voice, [...Object.keys(VOICES), 'none'], 'voice')),
     captions: raw.captions !== false
@@ -106,8 +134,11 @@ function applyChanges(script, changes) {
       target = target.style;
       parts.shift();
     }
-    const allowed = target === s ? ['title', 'format', 'style', 'voice', 'music', 'captions'] : target === s.style ? Object.keys(STYLES.night) : ['text', 'say', 'object', 'motion', 'image', 'color', 'confetti', 'seconds'];
+    const allowed = target === s ? ['title', 'brand', 'format', 'style', 'voice', 'music', 'captions'] : target === s.style ? Object.keys(STYLES.night) : ['text', 'say', 'object', 'motion', 'image', 'color', 'confetti', 'seconds', 'clip', 'from', 'focus', 'pick', 'speech'];
     if (parts.length !== 1 || !allowed.includes(parts[0])) throw new Error(`No existe el campo "${key}". Hay: ${allowed.join(', ')}.`);
+    // Pedir un objeto quita el video de la escena, y un video nuevo parte de cero.
+    if (parts[0] === 'object' && target !== s) delete target.clip;
+    if (['object', 'clip'].includes(parts[0]) && target !== s) for (const k of ['from', 'focus', 'pick', 'speech']) delete target[k];
     if (value === '') delete target[parts[0]];
     else target[parts[0]] = ['text', 'say', 'title'].includes(parts[0]) ? value : valueOf(value);
   }
@@ -132,6 +163,15 @@ if (require.main === module) {
   assert.throws(() => applyChanges(base, ['1.texto=x']), /No existe el campo/);
   assert.throws(() => applyChanges(base, ['9.text=x']), /No existe la escena 9/);
   assert.throws(() => applyChanges(base, ['order=1,2']), /todas las escenas/);
+  const people = normalize({ scenes: [{ text: 'a', clip: 'search: woman smiling' }, { text: 'b', clip: __filename.replace(/js$/, 'mp4'), object: 'cup' }].slice(0, 1) }).scenes[0];
+  assert.deepStrictEqual([people.search, people.pick, people.object, people.focus], ['woman smiling', 1, '', 'center']);
+  assert.match(normalize({ scenes: [{ text: 'a', clip: 'create: mujer doblando ropa' }] }).scenes[0].create, /mujer/);
+  assert.throws(() => normalize({ brand: 'no-existe-xyz', scenes: [{ text: 'a' }] }), /No hay ficha/);
+  assert.match(normalize({ scenes: [{ text: 'a', clip: 'flow: agua sobre café' }] }).scenes[0].flow, /agua/);
+  assert.throws(() => normalize({ scenes: [{ clip: 'search: x', speech: true }] }), /video propio/);
+  assert.throws(() => normalize({ scenes: [{ text: 'x', clip: 'nada.mp4' }] }), /no existe/);
+  assert.deepStrictEqual(applyChanges({ scenes: [{ text: 'a', clip: 'search: x', pick: 3 }] }, ['1.object=car']).scenes[0], { text: 'a', object: 'car' });
+  assert.deepStrictEqual(applyChanges({ scenes: [{ text: 'a', clip: 'search: x', pick: 3 }] }, ['1.clip=search: y']).scenes[0], { text: 'a', clip: 'search: y' });
   for (const o of OBJECTS) assert.ok(new RegExp(`\\b${o === 'box' ? 'package' : o}\\b`).test(fs.readFileSync(path.join(__dirname, 'objects.py'), 'utf8')), `falta dibujar ${o}`);
   console.log('OK script.js');
 }
