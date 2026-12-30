@@ -11,7 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +27,9 @@ jobs:
       - run: npm ci
       - run: npm ci --prefix web
       - run: npm run web:build
+      # ffmpeg (video e imágenes) y uv (piezas de Python): sin ellos esas pruebas no llegan a correr.
+      - run: choco install ffmpeg -y --no-progress
+      - run: python -m pip install --quiet uv
       - run: npm test
       # Ningún archivo publicado puede traer tokens, IPs privadas ni datos personales.
       - run: node scripts/check-publish.js --all
