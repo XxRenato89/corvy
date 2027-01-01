@@ -2,6 +2,7 @@
 
 ## Sin publicar
 
+- **Un «sí» vale solo para lo que se preguntó:** antes, «Sí, haz push» también dejaba borrar carpetas, enviar mensajes o forzar el push en ese turno. Ahora la guardia mira qué pregunta respondiste, forzar un push se pide aparte y un «sí» a una pregunta vaga no autoriza nada delicado. Además, el texto de un documento adjunto o de la respuesta anterior del modelo ya no puede pasar por orden tuya (`src/ai/guard-rules/order.js`).
 - **Videos de caricatura («monitos») desde una idea:** personajes con tinta gruesa en un auto o en la calle, globos, carteles numerados, música y efectos propios, y cierre con el logo. Corvy escribe un guion corto y su PC dibuja todo; al corregir solo se redibuja la escena que cambió. El dibujo se hace en Google Colab con tu cuenta, sin ocupar el PC; la voz es de Gemini con acento chileno, y al final un modelo chico que no conoce el guion mira el video y entrega las correcciones (`src/toon/`, skill `toon-video`).
 - **Carpeta propia para los videos:** «Videos Corvy» en otro disco si existe (o `videosDir` en la configuración); el panel ya puede mostrarlos y abrirlos.
 - **Barra de avance en el chat:** al hacer un video se ven las etapas, el porcentaje, la escena que va y cuánto falta (`src/lib/progress.js`).

@@ -11,6 +11,7 @@ const agenda = require('../../agenda/agenda');
 const gui = require('../../pc/gui');
 const skillNames = require('../../ai/skill-names');
 const agents = require('../../ai/agents');
+const { askedLine } = require('../../ai/guard-rules/order');
 const waDirect = require('../../browser/wa-direct');
 const cloudAccounts = require('../../projects/cloud-accounts');
 
@@ -87,6 +88,7 @@ module.exports = (core) => {
       `[PREGUNTA+] ¿Qué secciones necesita? | Menú | Pedidos | Reservas | Panel de administración`,
       `Reglas: [PREGUNTA+] permite elegir varias. De 1 a 5 preguntas por turno, de 2 a 4 opciones cortas (máximo 6 palabras) separadas por " | ", la recomendada primero con "(Recomendado)". El usuario siempre puede escribir otra respuesta, no agregues la opción "Otra". Pregunta solo lo que no puedes deducir; no repitas lo ya respondido. Después de preguntar, detente: no ejecutes nada hasta tener la respuesta.`,
       `Confirmaciones de riesgo con el mismo formato: [PREGUNTA] ¿Hago push de 3 commits a origin/main? | Sí, haz push | No, déjalo local`,
+      `Una sola confirmación de riesgo por turno, y que nombre la acción: el «sí» autoriza solo eso.`,
       ``,
       `TU ENTORNO`,
       `Proyectos="${PROYECTOS_DIR}"${projectFolders()}. ArchivosCorvy="${config.downloadDir}" (Documentos, Escaneos, Imagenes, Capturas, Notas de voz, Práctica, Transcripciones, Resumenes, Subidas).`,
@@ -140,7 +142,8 @@ module.exports = (core) => {
       : '';
     return {
       preamble: `${basePreamble}${liveBlock}`,
-      message: [attachBlock, vocabulary.hints(text), talkNote, `Mensaje del usuario: ${text}`].filter(Boolean).join('\n\n')
+      // askedLine va pegada al mensaje: así la guardia sabe a qué pregunta responde un "sí".
+      message: [attachBlock, vocabulary.hints(text), talkNote, chatId ? askedLine(text, brain.getChat(chatId)?.turns?.at(-1)?.a) : '', `Mensaje del usuario: ${text}`].filter(Boolean).join('\n\n')
     };
   }
 

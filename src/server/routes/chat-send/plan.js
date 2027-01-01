@@ -52,7 +52,10 @@ module.exports = (ctx) => {
             if (!job.stopped && planner.isIncompleteTail(out)) {
               job.step = 'Completando verificación final…';
               signal(job);
-              const cont = await executeWithEngine(r.model, buildChatPrompt(`Tu respuesta anterior quedó en curso:\n${String(out).slice(-400)}\n\nTermina lo que quedó pendiente ahora mismo y entrega el resultado final ya completado, sin pedir confirmación.`, [], chatId), PROYECTOS_DIR, { chatId, task: r.task });
+              const contPrompt = buildChatPrompt(planCheck.goal, [], chatId);
+              // Antes del mensaje: lo que escribió el modelo no cuenta como orden del usuario.
+              contPrompt.message = `[Tu respuesta anterior quedó en curso:\n${String(out).slice(-400)}\n\nTermina lo que quedó pendiente ahora mismo y entrega el resultado final ya completado, sin pedir confirmación.]\n\n${contPrompt.message}`;
+              const cont = await executeWithEngine(r.model, contPrompt, PROYECTOS_DIR, { chatId, task: r.task });
               if (cont && !/^Error:/i.test(cont)) out = `${out}\n\n${cont}`.trim();
             }
             const clean = job.stopped ? 'Detuve esta tarea a tu pedido.' : cleanChatText(out);

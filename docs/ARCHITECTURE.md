@@ -100,7 +100,8 @@ teclado, y no lee campos de contraseña), `steps.js` lo vuelve pasos, `skill-fil
   bloqueo por IP tras intentos fallidos, auditoría de `/api/shell`.
 - Túnel público solo si `config.tunnel === true`. `bindHost` limita la interfaz de red.
 - `src/ai/guard.js` (reglas en `guard-rules/`) reconoce comandos peligrosos por texto: **no es un sandbox** (ver CONTRIBUTING.md).
-  Solo cuenta como permiso lo que escribió el usuario. En agy corre como hook y en opencode como plugin (`opencode-guard.mjs`).
+  Solo cuenta como permiso lo que escribió el usuario. Un "sí" autoriza solo la acción que nombra la pregunta que responde:
+  `prompt.js` la pone pegada al mensaje (`[Corvy preguntó: «…»]`) y nada ajeno puede ir entre esa línea y el mensaje. En agy corre como hook y en opencode como plugin (`opencode-guard.mjs`).
 
 ## Datos locales (`data/`, nunca se versionan salvo `config.example.json`)
 

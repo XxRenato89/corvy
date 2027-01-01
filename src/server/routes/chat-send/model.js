@@ -72,7 +72,8 @@ module.exports = (ctx) => {
           job.step = 'Leyendo documento';
           const per = Math.floor(24000 / docs.length);
           const parts = await Promise.all(docs.map((p) => docTool.excerpt(p, { max: per }).then((r) => `--- ${path.basename(p)} (${r.total} letras${r.truncated ? ', recortado' : ''}) ---\n${r.text}`).catch((e) => `--- ${path.basename(p)}: no se pudo leer (${e.message}) ---`)));
-          prompt.message = `${prompt.message}\n\nContenido de los documentos (ya convertido a texto; no vuelvas a abrirlos salvo que falte una parte):\n${parts.join('\n\n')}`;
+          // Antes del mensaje y con cierre: lo que dice un documento no puede pasar por orden del usuario (guard-rules/order.js).
+          prompt.message = `Contenido de los documentos (ya convertido a texto; no vuelvas a abrirlos salvo que falte una parte):\n${parts.join('\n\n')}\n[Fin de los documentos]\n\n${prompt.message}`;
           turnActions.push(`read_docs: ${docs.map((d) => path.basename(d)).join(', ')}`);
           job.step = '';
         }
@@ -109,13 +110,12 @@ module.exports = (ctx) => {
           signal(job);
           const stalledNoTools = turnActions.length === 0;
           const strongEngine = stalledNoTools ? routeRequest(promptText, { task: 'code' }).model : (job.engine || engine);
-          const contPrompt = buildChatPrompt(
-            stalledNoTools
-              ? `Pedido original: "${promptText}"\n\nNo te detengas anunciando lo que vas a hacer ni cargues introducciones: EJECUTA los cambios, pruebas y capturas directamente ahora mismo y entrega el resultado final ya completado en español.`
-              : `Tu respuesta anterior quedó a medias:\n${String(firstReply).slice(-420)}\n\nTermina exactamente lo que dejaste en curso ahora mismo y entrega el resultado final completo (incluyendo capturas/archivos si corresponden), sin pedir permiso ni decir "apenas termine".`,
-            [],
-            chatId
-          );
+          // La nota va antes del mensaje: lo que escribió el modelo no cuenta como orden del usuario.
+          const contPrompt = buildChatPrompt(promptText, [], chatId);
+          const contNote = stalledNoTools
+            ? `No te detengas anunciando lo que vas a hacer ni cargues introducciones: EJECUTA los cambios, pruebas y capturas directamente ahora mismo y entrega el resultado final ya completado en español.`
+            : `Tu respuesta anterior quedó a medias:\n${String(firstReply).slice(-420)}\n\nTermina exactamente lo que dejaste en curso ahora mismo y entrega el resultado final completo (incluyendo capturas/archivos si corresponden), sin pedir permiso ni decir "apenas termine".`;
+          contPrompt.message = `[${contNote}]\n\n${contPrompt.message}`;
           const contReply = await executeWithEngine(strongEngine, contPrompt, PROYECTOS_DIR, {
             ...execHooks,
             task: stalledNoTools ? 'code' : execHooks.task,
